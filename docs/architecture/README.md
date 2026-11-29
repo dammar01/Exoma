@@ -74,7 +74,8 @@ provider. See [Security](../security.md) and [Known limitations](../limitations.
    (host hook: intent-gate-set
     writes marker; gate-check
     blocks bulk gather tools)
- 3 .workflow/run <cmd> --session <id> --task <task>
+ 3 .workflow/run.sh delegate-select --session <id> --task <cmd>  (returns generation)
+   .workflow/run.sh <cmd> --session <id> --request <gen> --task <task>
         │
         └──────────► 4  runner ► exoma await --job-command
                      5  submit ► JobManager (job record, heartbeat, recovery)
@@ -88,7 +89,7 @@ provider. See [Security](../security.md) and [Known limitations](../limitations.
                           knowledge     ◄ docs/project-knowledge/
                     10  PromptBuilder: prompt + sidecars
                     11  adapter from registry ─────────────────────► 12 read / search / trace
-                                                                        (optional sub-agent fan-out)
+                                                                        (optional /.fanout opt-in)
                     13  redact output        ◄───────────────────────   raw [EVIDENCE]+[DIGEST] text
                     14  contract check (shape only)
                           truncated? ► max 1 continuation
@@ -99,7 +100,8 @@ provider. See [Security](../security.md) and [Known limitations](../limitations.
                           explore/plan/analyze ► facts + evidence (immutable, anchored)
                           all delegated        ► usage + audit
                           progress             ► .workflow/current/
-                    17  job done ► await returns JSON envelope
+                    17  job done ► await returns compact pointer
+                                   read result.json ► delegate-ack
         ┌──────────────────┘
  18 read digest (verify critical anchors directly)
  19 reason, write code, verify
@@ -202,8 +204,8 @@ browser, and an incomplete Stage 2 browser run skips Stage 3 delegated review:
 ## 5. Side paths `[Implementation]`
 
 ```text
- local command (init/doctor/upgrade/clean/
-   inspect/provider/sweep/verify-prepare)   ► main.run                  (before Executor; no job, no await)
+ local command (init/doctor/upgrade/clean/inspect/provider/sweep/
+   verify-prepare/delegate-*/cancel/plan-record/execute-*/test) ► main.run  (no provider job)
  verify, verify_mode=syntax                 ► Executor ► quick_verify   (local parse check; no provider, no tests)
  promote-validate ► promote-verify ► promote-write ► docs/project-knowledge   (manual; write gated to production_branch)
  graphify update (external hook, fail-open) ► graphify-out/graph.json

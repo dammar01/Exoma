@@ -1,10 +1,12 @@
 <div align="center">
 
-<img src="https://raw.githubusercontent.com/dammar01/Exoma/main/docs/assets/banner.svg" alt="Exoma — Evidence-driven problem solving for AI coding agents. Five principles: Problem-Solving First, Context over Prescription, Evidence over Expectation, Effective Coordination, and Cognitive Extension." width="900">
+<img src="https://raw.githubusercontent.com/dammar01/Exoma/main/docs/assets/banner.svg" alt="Exoma — Evidence-Governed Problem-Solving Environment for AI coding agents. Make coding agents accountable, not just capable. Five principles: Problem-Solving First, Context over Prescription, Evidence over Expectation, Effective Coordination, and Cognitive Extension." width="900">
 
 # Exoma
 
-**Evidence-driven problem solving for AI coding agents.**
+**Evidence-governed problem-solving environment for AI coding agents.**
+
+*Make coding agents accountable, not just capable.*
 
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 [![Python](https://img.shields.io/badge/python-3.11%2B-blue.svg)](https://www.python.org/downloads/)
@@ -20,17 +22,52 @@
 
 ## Why Exoma?
 
-Coding agents on real repositories spend most of their context window hunting for files,
-tracing callers, and guessing conventions before making a single edit — or they follow a
-user's assumptions without checking the code.
+When working on real repositories, coding agents often fail in predictable ways:
 
-**Exoma** is a zero-dependency Python runtime and CLI (`exoma`) that sits around your primary
-coding agent (**Claude Code**, **Agy**, **Codex**, or **OpenCode**). It moves broad repository
-inspection to a secondary agent in a separate context, enforces deterministic plan/scope/verify
-boundaries, and returns structured, anchored **evidence candidates** (`digest` + `file:line`
-anchors + artifact reference) so the primary agent can focus on reasoning and implementation.
+- They declare work "done" when tests were skipped, requirements remain unmet, or regressions slipped in.
+- They edit files outside the agreed task scope.
+- Developers end up manually re-checking almost everything the agent read, changed, and claimed.
+- Agents guess conventions instead of grounding decisions in the actual codebase, and investigation context is lost across sessions.
+
+**Exoma** is a zero-dependency Python runtime and CLI (`exoma`) that wraps your primary coding agent
+(**Claude Code**, **Agy**, **Codex**, or **OpenCode**) with deterministic governance. It delegates
+broad repository exploration to a secondary agent in a separate context, checks cited `file:line`
+anchors, enforces plan/approval/scope boundaries, and separates agent completion claims from
+runtime-backed verification evidence.
+
+Exoma does not guarantee that a coding agent is always right. It makes the agent's work
+**inspectable, bounded, traceable, and accountable**.
 
 > **Give agents the context to solve, not the answer to repeat.**
+
+### Four core values
+
+1. **"Done" requires evidence, not an agent's claim.** Runtime verification tracks allowlisted test
+   execution, finding continuity across rounds (`[FOLLOWUP]`), coverage gaps, and derived verdicts
+   (`planned` ≠ `implemented` ≠ `verified`), while developers keep final acceptance authority.
+2. **Changes stay within inspectable boundaries.** Execution scope (`plan-record` / `execute-begin` /
+   `execute-end`), Git tree snapshots, `outside_scope` detection, and host file-write gates check
+   boundaries in the runtime rather than relying on prompt instructions alone (supported by
+   verification, since in-scope edits can still break behavior).
+3. **Developers remain decision-makers, not process babysitters.** Exoma manages investigation
+   delegation, test runs, and structured evidence so developers focus on goals, constraints,
+   blocking `open_questions`, evidence review, and acceptance decisions.
+4. **Agents work from repository context, not generic assumptions.** Delegated exploration,
+   certified `file:line` anchors, anchored project facts, and promoted project knowledge ground
+   decisions in the actual codebase (provenance shows where a claim came from; human/primary-agent
+   evaluation still verifies its interpretation).
+
+---
+
+## Who is Exoma for?
+
+Exoma is not meant for every developer or trivial edit — small, localized changes are faster directly
+with your coding agent ([when to use](docs/team-guide/when-to-use.md)). Exoma is most useful when
+complexity, risk, and verification needs require stronger control:
+
+- Repositories with many interacting components, conventions, and cross-module dependencies.
+- Teams using coding agents for cross-feature changes who need explicit approval and scope gates.
+- Workflows where traceability, evidence continuity across sessions, and verifiable completion matter.
 
 ---
 
@@ -46,7 +83,7 @@ anchors + artifact reference) so the primary agent can focus on reasoning and im
 
 | Participant | Primary authority | Role |
 | --- | --- | --- |
-| **Human** | Problem intent & authorization | Sets goals and constraints; approves execution (`/.execute -y`) and key trade-offs |
+| **Human** | Problem intent & authorization | Sets goals and constraints; approves execution (`/.execute -y`), trade-offs, and final acceptance |
 | **Evidence sources** | Observable facts | Repository code, Git state, tests, browser artifacts, and project config |
 | **Primary agent** | Semantic reasoning & edits | Evaluates evidence, weighs alternatives, writes code (`Claude Code`, `Agy`, `Codex`, `OpenCode`) |
 | **Exoma runtime** | Deterministic governance | Routing, sessions, locks, redaction, anchor checks, scope/approval gates, test & browser execution |
@@ -105,12 +142,13 @@ exoma install                # choose primary host & secondary provider
 ```
 
 Initialize inside a project (Claude Code / Agy: `/.init` & `/.doctor`; Codex: `$exoma-init` &
-`$exoma-doctor`; or CLI with `--host <host>`, e.g. `exoma init --work-dir . --host codex`):
+`$exoma-doctor`; OpenCode: `/exoma-init` & `/exoma-doctor`; or CLI with `--host <host>`, e.g.
+`exoma init --work-dir . --host codex`):
 
 ```text
 you:          where is the authentication logic in this project?
 primary:      [INTENT] explore — location question
-              (runs .workflow/run.sh explore --session '<SESSION_ID>' --task '...')
+              (runs delegate-select, then .workflow/run.sh explore --session '<SESSION_ID>' --request '<GEN>' --task '...')
 ```
 
 | Command | Type | Purpose |
@@ -127,20 +165,31 @@ execution. Full install, update, uninstall, and recovery steps:
 
 ---
 
-## Limitations (honest boundaries)
+## Limitations & evidence discipline
 
-Exoma is not free and does not guarantee correctness:
+Exoma is not free, does not guarantee correctness, and avoids unsubstantiated claims:
 
-- **Latency & cost:** delegated calls take seconds to minutes; localized, known edits are often
-  faster directly ([when to use](docs/team-guide/when-to-use.md)).
-- **Provenance ≠ semantic truth:** verified `file:line` anchors and schema checks do not prove
-  an agent's interpretation is right or eliminate model hallucinations.
+- **Latency & cost:** delegated calls take seconds to minutes; localized edits are often faster
+  directly ([when to use](docs/team-guide/when-to-use.md)).
+- **No unverified token-saving or superiority claims:** delegating to a second agent spends
+  secondary-provider tokens; Exoma does not claim net counterfactual token savings or general
+  superiority over other harnesses without controlled evidence ([metrics](docs/evaluation/metrics.md),
+  [why a second agent](docs/why-not-subagent.md)).
+- **Provenance ≠ semantic truth:** verified `file:line` anchors, passing runtime checks, and
+  derived verdicts do not prove an implementation meets all requirements or eliminate model
+  hallucinations; developers retain final review and acceptance authority.
 - **Uneven host & provider enforcement:** read-only boundaries, shell-write hooks, and sandbox
   grants differ by host and provider ([Security](docs/security.md)).
 - **Partial telemetry & stale persistence:** stored facts/knowledge can drift; task telemetry
   is not a complete semantic history of how a problem was solved.
 
-Full technical list: **[docs/limitations.md](docs/limitations.md)**.
+Full technical list: **[docs/limitations.md](docs/limitations.md)**. Real-use cohorts, ticket
+replays, and verification experiments (including negative and incomplete outcomes) are published
+in [agent-workflow](https://github.com/dammar01/agent-workflow/blob/main/docs/evaluation/README.md)
+([CASE-035](https://github.com/dammar01/agent-workflow/blob/main/docs/research/real-cases/CASE-035-ticket-publication-and-held-out-replay-results.yaml),
+[CASE-036](https://github.com/dammar01/agent-workflow/blob/main/docs/research/real-cases/CASE-036-real-use-exoma.yaml),
+[EXP-022](https://github.com/dammar01/agent-workflow/blob/main/docs/research/experiments/EXP-022-first-failure-at-verification-boundaries.yaml))
+and [docs/evaluation/verify-followup.md](docs/evaluation/verify-followup.md).
 
 ---
 
@@ -150,7 +199,10 @@ Contributions of every kind are welcome — bug fixes, reliability improvements,
 compatibility, performance work, and documentation clarity.
 
 - Start with **[CONTRIBUTING.md](CONTRIBUTING.md)** for repository layout, isolated local
-  setup, test commands, and our lightweight review process.
+  setup, test commands, and review expectations, and follow our **[Code of Conduct](CODE_OF_CONDUCT.md)**.
+- File reproducible bugs or bounded proposals using our **[Issue templates](.github/ISSUE_TEMPLATE/config.yml)**,
+  use the **[Pull Request template](.github/PULL_REQUEST_TEMPLATE.md)**, and report security issues
+  privately via **[SECURITY.md](SECURITY.md)**.
 - Exoma is the implementation source of truth; [agent-workflow](https://github.com/dammar01/agent-workflow)
   is its companion research and release-staging repository ([relationship policy](docs/development.md#development-and-research-relationship)).
 
@@ -170,6 +222,7 @@ compatibility, performance work, and documentation clarity.
 | [docs/limitations.md](docs/limitations.md) | Known epistemic, host, provider, and operational limits |
 | [docs/evaluation/metrics.md](docs/evaluation/metrics.md) | Implemented metric categories, versioned registry, and interpretation limits |
 | [CONTRIBUTING.md](CONTRIBUTING.md) / [docs/development.md](docs/development.md) | External contribution guide and maintainer/staging workflow |
+| [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) / [SECURITY.md](SECURITY.md) | Community standards and private vulnerability disclosure policy |
 | [CHANGELOG.md](CHANGELOG.md) / [RELEASE.md](RELEASE.md) | Release history and release procedure |
 
 Full index and documentation rules: [docs/README.md](docs/README.md).

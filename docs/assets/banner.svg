@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1200" height="520" viewBox="0 0 1200 520" role="img" aria-labelledby="t d">
-  <title id="t">Exoma — Evidence-driven problem solving for AI coding agents</title>
-  <desc id="d">Exoma banner showing how Exoma extends an AI coding agent across Human intent and approval, Primary Agent reasoning, deterministic Exoma Runtime governance, bounded Secondary Agent investigation, and traceable evidence and knowledge stores, backed by five philosophy principles: Problem-Solving First, Context over Prescription, Evidence over Expectation, Effective Coordination, and Cognitive Extension.</desc>
+  <title id="t">Exoma — Evidence-Governed Problem-Solving Environment for AI Coding Agents</title>
+  <desc id="d">Exoma banner: Make coding agents accountable, not just capable. Shows how Exoma governs an AI coding agent across Human intent and approval, Primary Agent reasoning, deterministic Exoma Runtime governance, bounded Secondary Agent investigation, and traceable evidence and knowledge stores, backed by five philosophy principles: Problem-Solving First, Context over Prescription, Evidence over Expectation, Effective Coordination, and Cognitive Extension.</desc>
   <defs>
     <style>
       .sans { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; }
@@ -23,10 +23,10 @@
   </g>
 
   <!-- Left hero identity -->
-  <text x="60" y="72" class="mono" font-size="12.5" font-weight="700" letter-spacing="1.8" fill="#3F6F73">COGNITIVE EXTENSION / AI CODING AGENTS</text>
+  <text x="60" y="72" class="mono" font-size="12.5" font-weight="700" letter-spacing="1.8" fill="#3F6F73">EVIDENCE-GOVERNED PROBLEM SOLVING</text>
   <text x="58" y="144" class="sans" font-size="72" font-weight="800" fill="#1F3A44">Exoma</text>
-  <text x="60" y="184" class="sans" font-size="21" fill="#4F6266">Evidence-driven problem solving</text>
-  <text x="60" y="210" class="sans" font-size="21" fill="#4F6266">for AI coding agents</text>
+  <text x="60" y="184" class="sans" font-size="21" fill="#4F6266">Make coding agents accountable,</text>
+  <text x="60" y="210" class="sans" font-size="21" fill="#4F6266">not just capable.</text>
 
   <rect x="60" y="228" width="388" height="30" rx="15" fill="#E6ECEA"/>
   <text x="254" y="247" class="mono" font-size="11" font-weight="700" fill="#2F4F55" text-anchor="middle">PYTHON STDLIB · 4 HOSTS · 4 PROVIDERS · APACHE-2.0</text>

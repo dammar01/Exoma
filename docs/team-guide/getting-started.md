@@ -7,9 +7,9 @@ uninstalling, and [installation.md](installation.md) helps you choose a mode. In
 
 1. Clone the repository to a permanent location.
 2. Run the global install once per machine. Choose the host whose CLI you use: Claude Code,
-   Agy, Codex, or all three. The install also sets up the secondary agent. Its boundary
-   depends on the provider: `opencode` prevents writes and secret-file reads; `codex`
-   prevents writes but does not confine reads; `agy` only detects some writes afterwards.
+   Agy, Codex, OpenCode, or all four. The install also sets up the secondary agent. Its
+   boundary depends on the provider: `opencode` prevents writes and secret-file reads; `codex`
+   and `claude` prevent writes but do not confine reads; `agy` only detects writes afterwards.
 3. Run `/.init` once per project, on your own machine (`/.upgrade` when the project already
    has a `.workflow/`). The generated `.workflow/` contains
    absolute paths from your machine, so it is never committed or shared.
@@ -35,11 +35,11 @@ and it recognizes what kind of request you are making:
 | "Test it in the browser", "click through the login flow" | `verify-browser` | A verdict from a real browser run, reviewed by the secondary agent; or, when the drafted test is blocked or invalid, the reason it could not run ([reference](../runtime-contracts.md)) |
 
 Before running a delegated command, the primary agent prints one line such as
-`[INTENT] explore — location question`. If it guessed wrong, stop it (Esc in Claude Code) and rephrase, or use
-the explicit form (`/.explore`, `/.analyze`, `/.plan`, `/.verify`, `/.verify-browser`; in Codex,
-`$exoma-<command>`). The full list of trigger
-phrases lives in the shipped Claude Code configuration (`src/exoma/_bundle/config/hosts/claude/CLAUDE.md`,
-"Command registry").
+`[INTENT] explore — location question`. If it guessed wrong, interrupt the turn (e.g. Esc in
+Claude Code) and rephrase, or use the explicit form (`/.explore`, `/.analyze`, `/.plan`,
+`/.verify`, `/.verify-browser`; `$exoma-<command>` in Codex; `/exoma-<command>` in OpenCode).
+The shared trigger map lives in `src/exoma/_bundle/config/hosts/claude/CLAUDE.md` ("Command
+registry") and is rendered per host at install time ([reference, Hosts](../reference.md#hosts)).
 
 ## Three things that surprise new users
 

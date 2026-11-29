@@ -1,0 +1,100 @@
+name: Bug Report
+description: Report a reproducible bug, runtime failure, or hook/provider compatibility issue in Exoma
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for reporting a bug in Exoma. Please review [CONTRIBUTING.md](https://github.com/dammar01/Exoma/blob/main/CONTRIBUTING.md#5-reporting-reproducible-bugs) and [docs/team-guide/troubleshooting.md](https://github.com/dammar01/Exoma/blob/main/docs/team-guide/troubleshooting.md).
+        **Security vulnerabilities:** report privately via [Security Advisories](https://github.com/dammar01/Exoma/security/advisories/new) instead of a public issue.
+
+  - type: input
+    id: exoma_version
+    attributes:
+      label: Exoma version
+      description: Output of `exoma --version`
+      placeholder: "exoma 1.3.0"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating System
+      options:
+        - Windows
+        - Linux
+        - macOS
+    validations:
+      required: true
+
+  - type: input
+    id: python_version
+    attributes:
+      label: Python version
+      description: Output of `python --version` (Python 3.11+ required)
+      placeholder: "Python 3.13.x"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: primary_host
+    attributes:
+      label: Primary Host
+      options:
+        - Claude Code
+        - Agy
+        - Codex
+        - OpenCode
+        - CLI only (no host integration)
+    validations:
+      required: true
+
+  - type: dropdown
+    id: secondary_provider
+    attributes:
+      label: Secondary Provider
+      options:
+        - opencode
+        - codex
+        - agy
+        - claude
+        - N/A (local command)
+    validations:
+      required: true
+
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Minimal reproduction
+      description: Exact command, workflow step, or configuration that triggers the issue
+      placeholder: |
+        1. Run `exoma ...` or `/.plan ...`
+        2. ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected_vs_observed
+    attributes:
+      label: Expected vs. Observed behavior
+      description: Include `error_type`, `meta.reason`, or exit code when available
+    validations:
+      required: true
+
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Redacted diagnostics (`/.doctor` or sanitized log snippet)
+      description: Attach relevant `exoma doctor` output or sanitized error logs. NEVER paste secrets, tokens, or private repository transcripts.
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: safety_confirm
+    attributes:
+      label: Safety & privacy check
+      options:
+        - label: I confirmed no secrets, tokens, `.env` values, or private code/transcripts are included above.
+          required: true

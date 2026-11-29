@@ -1,8 +1,11 @@
 # Exoma Philosophy
 
-Exoma is built around a straightforward premise: how well an AI agent solves a problem
-depends not only on the model, but on the context it sees, the evidence it checks, the
-boundaries governing its actions, and how work is coordinated around it.
+Exoma is an **evidence-governed problem-solving environment** built around a straightforward
+premise: how well an AI agent solves a problem depends not only on the model, but on the
+repository context it inspects, the evidence backing its claims, the deterministic boundaries
+governing its actions, and how responsibility is allocated between human, agent, and runtime.
+Its goal is to make coding agents **accountable, not just capable** — without claiming that
+governance alone guarantees correct code.
 
 This document explains the principles behind Exoma as it exists today. For exact runtime
 behavior and contracts, see [docs/architecture](architecture/README.md),
@@ -178,9 +181,11 @@ This is a **bounded, browser-specific mechanism** — not general-purpose proble
 ### Task state is not experience
 
 Session logs, execution records, task events, and test results provide **operational
-continuity** across steps, pauses, and handoffs. They are not automatically permanent
-experience, and resuming a job or session does not by itself prove an agent retained full
-semantic understanding of the problem.
+continuity** across steps, pauses, and handoffs. They are distinct from **problem-solving
+continuity** (recovering why an earlier approach was chosen, what failed, and when a finding
+still applies): resuming a job or session provides operational recovery, not proof that an
+agent retained full semantic understanding of the problem. See also the companion
+[product direction log](https://github.com/dammar01/agent-workflow/blob/main/docs/research/logs/2026-11-22.md).
 
 ---
 

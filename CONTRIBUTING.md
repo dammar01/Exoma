@@ -1,12 +1,12 @@
 # Contributing to Exoma
 
 Welcome! Exoma is an open-source, Python standard-library runtime that supports
-evidence-driven problem solving for AI coding agents. You do not need to know the project's
+evidence-governed problem solving for AI coding agents. You do not need to know the project's
 entire research history to make a meaningful contribution.
 
-Before diving in, skim [README.md](README.md) and [docs/philosophy.md](docs/philosophy.md) so
-your change aligns with how Exoma separates agent reasoning, deterministic runtime control,
-and verifiable evidence.
+Before diving in, skim [README.md](README.md), [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md), and
+[docs/philosophy.md](docs/philosophy.md) so your change aligns with how Exoma separates agent
+reasoning, deterministic runtime control, and verifiable evidence.
 
 ---
 
@@ -79,9 +79,10 @@ uv run python tests/run.py --only cli
 
 ### Isolate development installs from your daily setup
 
-Never run `exoma install` from a development checkout directly onto your real `~/.claude` or
-`~/.gemini` — it overwrites your released hooks and skills. Redirect both homes to a temporary
-directory when testing installation or workspace initialization:
+Never run `exoma install` from a development checkout directly onto your real `~/.claude`,
+`~/.gemini`, `~/.codex`, or `~/.config/opencode` — it overwrites your released hooks and
+skills. Redirect both homes to a temporary directory when testing installation or workspace
+initialization:
 
 ```bash
 export AGENT_HOME="$(mktemp -d)"
@@ -127,7 +128,9 @@ uv run python tools/maintain/gen_manifest.py --check
 
 ## 5. Reporting reproducible bugs
 
-Good bug reports help fixes land quickly. Please include:
+Use the [bug report issue template](.github/ISSUE_TEMPLATE/bug_report.yml) when opening a bug
+report (for security vulnerabilities, follow [SECURITY.md](SECURITY.md) instead of a public
+issue). Good bug reports help fixes land quickly. Please include:
 
 - **Environment:** OS, Python version, Exoma version (`exoma --version`), primary host
   (Claude Code / Agy / Codex / OpenCode), and secondary provider.
@@ -140,7 +143,8 @@ Good bug reports help fixes land quickly. Please include:
 
 ## 6. Proposing improvements
 
-Before starting a large change, open an issue or short discussion note covering:
+Before starting a large change, open an issue using the
+[feature/improvement template](.github/ISSUE_TEMPLATE/feature_proposal.yml) covering:
 
 1. **Problem:** what concrete friction, gap, or failure mode exists today.
 2. **Proposal:** the bounded change you have in mind and why its complexity is justified.
@@ -153,7 +157,8 @@ request.
 
 ## 7. Pull request expectations
 
-Keep PRs focused and easy to review:
+Keep PRs focused and easy to review using the
+[pull request template](.github/PULL_REQUEST_TEMPLATE.md):
 
 - Explain **what** changed, **why**, and **how it was tested** (exact commands run).
 - Include regression tests for bug fixes and behavior changes.
@@ -190,7 +195,8 @@ Documentation guidelines:
 
 - **Secrets:** never commit credentials, `.env` files, or private transcripts. Changes touching
   prompts, logs, exports, or browser runs must preserve redaction (`utils/redact.py`,
-  `core/evidence/e2e/redact.py`).
+  `core/evidence/e2e/redact.py`). To report a security issue privately, see
+  [SECURITY.md](SECURITY.md).
 - **Cross-platform:** Exoma runs on Linux, macOS, and Windows (including PowerShell quoting and
   path normalization). Avoid POSIX-only assumptions in shared core code.
 - **Host/provider honesty:** if a host or provider cannot enforce a boundary (for example,

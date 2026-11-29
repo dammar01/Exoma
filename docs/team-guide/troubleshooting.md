@@ -35,8 +35,9 @@ to write into another project, or to commit in a turn where you did not ask for 
 The message says which. The usual fix is a revised plan and a new `/.execute -y`, or asking
 for the commit yourself. A project can soften the enforcement or allow writes to named
 paths outside it; the settings are in the
-[configuration reference](../reference.md#workflowconfigjson). A "STATUS GUARD" note is a
-warning, not a block: the agent said "done" before anything was verified.
+[configuration reference](../reference.md#workflowconfigjson). A "STATUS GUARD" note warns on
+Claude Code and Codex (and triggers one continuation check on Agy) when `[EXECUTION RESULT]`
+claims completion while `verification: not_run`.
 
 ## It is slow
 
@@ -51,8 +52,8 @@ the per-call files live: [reference, command table](../reference.md#command) and
 
 **Then reduce it:**
 
-- **Skip the workflow for small tasks.** See [when-to-use.md](when-to-use.md). This is the
-  biggest saving.
+- **Skip the workflow for small tasks.** See [when-to-use.md](when-to-use.md). This avoids
+  unnecessary delegation latency and provider calls when you already know the exact change.
 - **Keep verify's tests targeted.** Verify no longer lets the secondary agent run your test
   suite: the primary agent picks the tests that cover the change and the runtime runs only those.
   Tell the project which test commands may run (an allowlist in the project's workflow

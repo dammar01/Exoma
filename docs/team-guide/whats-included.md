@@ -14,6 +14,7 @@ minutes and spend the secondary agent's quota.
 | `/.explore` | you need to know where something lives or how it flows | a map: entry points, files, callers |
 | `/.analyze` | you need to know why something happens, or whether a change is safe | a causal explanation with sources, no code changes |
 | `/.plan` | you are about to build or change something | steps, risks, open questions, and the real alternatives |
+| `/.fanout` | you explicitly opt in to parallel sub-agent fan-out for `explore`, `plan`, or `analyze` (requires `policies.subagent_fanout_enabled: true`) | sharded exploration/analysis evidence from parallel sub-agents |
 | `/.verify` | something was just changed and you want proof it is right | a verdict (pass, fail, incomplete) with evidence |
 | `/.verify-browser` | the proof has to come from a real browser | a browser run reviewed by the secondary agent |
 
@@ -34,24 +35,30 @@ minutes and spend the secondary agent's quota.
 | `/.help` | you want the command list in the terminal |
 
 In auto-intent mode you can ask in plain language and the primary agent picks the command; in
-command-only mode you type the command. A refactor is planned and executed like any other
-change (`/.plan`, then `/.execute -y`); for a code review or a prose-file compression use
-Claude Code's own commands. See [installation](installation.md#choose-a-mode-always-on-or-only-when-called).
+command-only mode you type the command (`/.<name>` in Claude Code/Agy, `$exoma-<name>` in
+Codex, `/exoma-<name>` in OpenCode). A refactor is planned and executed like any other change
+(`/.plan`, then `/.execute -y`); for other host-native tools, use your host's own commands.
+See [installation](installation.md#choose-a-mode-always-on-or-only-when-called).
 
 ## Hooks: what runs without being asked
 
-In Claude Code all four run. Agy and Codex run a subset (session binding and the gates,
-without task events or graph refresh): [reference, Hosts](../reference.md#hosts).
+Claude Code runs the full hook set plus task telemetry, background graph refresh, and the
+status line. Agy, Codex, and OpenCode run a subset covering session binding, prompt routing,
+and tool/execution gates without task events, graph refresh, or the status line
+([reference, Hosts](../reference.md#hosts)).
 
 | Hook | What it does for you |
 | --- | --- |
 | Session binding | gives each session an identity, so two sessions in one project do not collide |
-| Intent gate (auto-intent only) | once a request is recognised as needing evidence, stops the primary agent from reading the codebase itself until the secondary agent has been asked |
-| Task events | records which skills ran, which files were edited and which commits followed, so the report can tell finished work from abandoned work |
-| Graph refresh | after an implementing turn, rebuilds the code graph in the background so the next request finds the new code |
-| Status line | shows the secondary agent's token use and what it kept out of your context in this session |
+| Pre-flight intent gate | stops the primary agent from bulk-reading the codebase itself while a delegated command is armed, until the secondary agent's result is collected |
+| Execution & commit gate | blocks supported file-write tools outside the approved plan's scope or project root, and blocks `git commit` without explicit user approval |
+| Status guard | warns (Claude Code, Codex) or requests one continuation check (Agy) when `[EXECUTION RESULT]` claims completion while `verification: not_run` (not registered on OpenCode) |
+| Task events (Claude Code) | records which skills ran, which files were edited and which commits followed, so `report` can track task outcomes |
+| Graph refresh (Claude Code) | after an implementing turn, rebuilds the code graph in the background so the next request finds the new code |
+| Status line (Claude Code) | shows the secondary agent's token use and fresh-input proxy in this session |
 
-None of these blocks your answer: a hook that fails is skipped.
+When a hook fails internally, it fails open (skips without crashing the session); when active,
+the pre-flight and execution gates intentionally block unapproved tool calls.
 
 ## Reports
 

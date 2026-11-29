@@ -11,12 +11,16 @@ You do not have to route every task through Exoma. Choose per task.
 
 ## Use Exoma when
 
+Exoma is designed for developers and teams who already use coding agents and want stronger
+governance over scope, repository grounding, and verification — not as mandatory overhead for
+every developer or every edit. It adds the most value when:
+
 - the repository, or this part of it, is unfamiliar to you,
-- several modules are involved,
+- several modules or components with shared dependencies are involved,
 - the feature crosses domains (data, API, UI, jobs, permissions…),
-- it is a large refactor,
-- you are looking for a root cause,
-- you do not know all the areas a change will affect.
+- architectural conventions, acceptance criteria, and execution boundaries must hold,
+- you are looking for a root cause and want traceable `file:line` evidence,
+- work spans sessions and needs continuity of findings, scope, and verification state.
 
 ## Three modes
 

@@ -105,6 +105,15 @@ be interpreted beyond what their measurement methods establish.
 A metric becoming available does not automatically establish the effectiveness of the
 mechanism it measures.
 
+### Companion evidence in `agent-workflow`
+
+The companion [agent-workflow evaluation suite](https://github.com/dammar01/agent-workflow/blob/main/docs/evaluation/README.md)
+tracks observational use and controlled replays alongside Exoma:
+
+- **Real-use cohort ([CASE-036](https://github.com/dammar01/agent-workflow/blob/main/docs/research/real-cases/CASE-036-real-use-exoma.yaml) & [real-use-benchmark.md](https://github.com/dammar01/agent-workflow/blob/main/docs/evaluation/real-use-benchmark.md)):** 328 Claude Code sessions (246 coding tasks across 16 private projects of one maintainer). Descriptive size-weighting, `S`/`M`/`L` diff tiers, and per-turn wait times (`wait_per_turn_active_sec`, `wait_per_turn_raw_sec`) were added to `agent-workflow`'s `measure_task_outcomes.py` and are **not** yet ported into this repository's `tools/maintain/measure_task_outcomes.py`. Observational only without a non-workflow control arm; high `incomplete` verification counts alongside `0` failed tests show the runtime withholds `pass` when coverage is incomplete rather than stamping "done".
+- **Held-out ticket replays ([CASE-035](https://github.com/dammar01/agent-workflow/blob/main/docs/research/real-cases/CASE-035-ticket-publication-and-held-out-replay-results.yaml)):** illustrates why closing an `incomplete` verification as "done" fails held-out checks (`BENCH3R3`) and exercises positive write-detection controls (`H-026`).
+- **Verification continuity ([EXP-022](https://github.com/dammar01/agent-workflow/blob/main/docs/research/experiments/EXP-022-first-failure-at-verification-boundaries.yaml)):** motivated Exoma's interrupted test-reuse invalidation and execution-scoped finding follow-up ([verify-followup.md](verify-followup.md)).
+
 The companion research's [RQ-02](https://github.com/dammar01/agent-workflow/blob/main/docs/research/questions/RQ-02-objective-delegation-and-orchestration-overhead.yaml)
 describes transcript-event collection and semantic classification while retaining limits
 on objective linkage, semantic coverage, and treatment comparison. It does not establish a

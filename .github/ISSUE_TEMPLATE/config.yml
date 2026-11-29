@@ -1,0 +1,11 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Security Vulnerability (Private Advisory)
+    url: https://github.com/dammar01/Exoma/security/advisories/new
+    about: Report security vulnerabilities or credential/redaction leaks privately (never in public issues).
+  - name: Troubleshooting Guide
+    url: https://github.com/dammar01/Exoma/blob/main/docs/team-guide/troubleshooting.md
+    about: Check common setup, sandbox, hook, and provider diagnostics first.
+  - name: Contributing Guide
+    url: https://github.com/dammar01/Exoma/blob/main/CONTRIBUTING.md
+    about: Repository layout, isolated local setup, test suites, and PR expectations.

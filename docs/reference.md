@@ -36,21 +36,21 @@ Evidence, config, per-session state, and provider session bindings (`.workflow/d
 ```text
 Prompt user
 → main_agent: auto-detect intent or use the /. override
-→ .workflow/run.sh (bash on every OS)
+→ .workflow/run.sh delegate-select (generation) → .workflow/run.sh <cmd> --request <generation>
 → python -m exoma --command await → JobManager → detached worker
 → Executor → Router
 → Graphify leads + fact store → PromptBuilder
 → selected provider adapter (OpenCode/Codex/Agy/Claude) → second_agent
 → sub-agent fan-out when enabled
 → contract validation + digest + evidence storage
-→ await returns {ok, content, meta, digest?}
+→ await returns {ok, output_path, artifact_path, receipt, meta} → read result.json → delegate-ack
 → main_agent relay/synthesis
 → response user
 ```
 
 Auto-intent, the `[OPTIONS]` output of `/.plan`, and the decision to run `/.verify` after `/.execute` live in the **main_agent** prompt layer. The Python runtime never receives the raw user message and never sees the final response written by main_agent. The runtime only manages delegation, evidence, jobs, and policy metadata.
 
-This diagram shows the full delegated path. `sweep` is cut short earlier by `main.run()` and finishes locally without `Executor`; `verify` with `verify_mode: syntax` stops at `quick_verify` before Router, Graphify, PromptBuilder, OpenCode, and second_agent.
+This diagram shows the full delegated path. `sweep` is cut short earlier by `main.run()` and finishes locally without `Executor`; `verify` with `verify_mode: syntax` stops at `quick_verify` before Router, Graphify, PromptBuilder, the provider adapter, and second_agent.
 
 ---
 
@@ -610,9 +610,11 @@ measures **prompt** length, not how much was read. Fallback rows turn on `~`.
 | `UserPromptSubmit` | — | `intent-gate-set` | auto-intent mode only: sets the gate marker for delegated prompts |
 | `UserPromptSubmit` | — | `task-events` | local skill from the prompt; HEAD snapshot |
 | `PreToolUse` | `mcp__.*\|Read\|Grep\|Glob\|Bash\|PowerShell\|Write\|Edit\|MultiEdit\|NotebookEdit` | `intent-gate-check` | blocks gather tools while the gate marker exists; Bash and PowerShell go through one tokenizer and one rule: only a single plain call `[bash] <root>/.workflow/{run,check,inspect}.sh` passes (each word plain or `'...'`; `$`, backtick, `;`, `|`, `&`, redirect, newline only inside single quotes; double quotes, `bash -c`, another interpreter in front, `run.ps1`, paths outside the root, `..`, and look-alike names are rejected); Write/Edit pass except to that runner script; a marker with intent `verify` lets the test-selection path through (see "Intent mode") |
+| `PreToolUse` | `Write\|Edit\|MultiEdit\|NotebookEdit\|Bash\|PowerShell` | `execution-gate` | enforces execution scope, project root boundaries, and explicit `git commit` approval |
 | `PostToolUse` | `Skill\|Edit\|Write\|MultiEdit\|NotebookEdit` | `task-events` | skill via the `Skill` tool, edited files |
 | `Stop` | — | `graph-refresh` | regenerates the graph after a turn that implemented something (detached) |
 | `Stop` | — | `task-events` | commits since the HEAD snapshot; the anchor check, reading `transcript_path` backward to the newest plan/analyze runner call |
+| `Stop` | — | `status-guard` | warns when `[EXECUTION RESULT]` claims completion while `verification: not_run` |
 
 Hooks are recognized by their script name. On install, the workflow's hooks are refreshed per event,
 user hooks are left alone, and workflow script commands that this release no longer registers on
@@ -1365,7 +1367,7 @@ table differ, fix one of them in the same change.
 | `delegate-ack` | local | no | acknowledge the receipt from the returned terminal result via `--task` |
 | `verify-prepare` | local | no | effective verification policy and pending request diagnostics for an explicit session; no provider, tests, verdict, or marker removal |
 | `verify-browser` | delegated³ | yes | verification through a Playwright browser from a per-session request; `auto` prepares, runs and reviews in one invocation |
-| `sweep` | local | — | scan staged, unstaged, and untracked diff without OpenCode |
+| `sweep` | local | — | scan staged, unstaged, and untracked diff without the secondary agent |
 | `promote-validate` | local | yes² | validate a knowledge document; zero writes |
 | `promote-verify` | local | yes² | freshness of each claim + reconciliation against existing documents |
 | `promote-write` | local | yes² | the only write path into the knowledge directory |
@@ -1377,9 +1379,10 @@ table differ, fix one of them in the same change.
 | `await` | job | yes | submit and then wait for completion |
 | `status` | job | — | requires `--job-id` |
 | `result` | job | — | requires `--job-id` |
+| `cancel` | job | — | requires `--job-id`; records explicit cancellation intent before identity-aware termination |
 | `worker` | internal | — | used by the worker process, do not call manually |
 
-¹ `verify` bypasses OpenCode entirely when `verify_mode` is `syntax`.
+¹ `verify` bypasses the secondary agent entirely when `verify_mode` is `syntax`.
 
 ² All three `promote-*` stages take a **path to a JSON file** via `--prompt`, not the document itself: a single knowledge document easily exceeds Windows' 8191-character argv limit. The stages are split because user approval happens between them — the CLI cannot ask anything, so verification stops at a verdict, main_agent runs the review, and writing is a separate call that can only happen afterwards. `promote-write` refuses outside `policies.production_branch`.
 
@@ -1415,10 +1418,13 @@ use `await` as in the example above. `sweep` and other local commands finish dir
 | `--fresh-session` | | force a new session, ignore the session ID cache and evidence reuse |
 | `--work-dir` | `-w` | target project root (default: cwd) |
 | `--model` | `-m` | model override, format `provider/model_key` |
-| `--job-id` | | for `status`/`result`/`worker` |
+| `--job-id` | | for `status`/`result`/`cancel`/`worker` |
 | `--job-command` | | the command run by `submit`/`await` |
 | `--poll-interval` | | seconds between polls during `await` |
 | `--poll-timeout` | | `await` wait limit; `0` = unlimited |
+| `--delegation-request` | | bind `await` to a selected delegation generation |
+| `--main-host` | | presentation host for first-party guidance only (`claude`/`agy`/`codex`/`opencode`) |
+| `--host` | | `init` only: primary host picking its `second_agent.seed.<host>.json` |
 | `--pretty` | | indented JSON |
 
 `--prompt-file` avoids shell escaping problems with long or multi-line tasks — a problem that takes a different shape in PowerShell and in POSIX shells.
@@ -1567,7 +1573,7 @@ This means a codex second_agent can read every file in the project you point it 
 
 Use `codex` when the project holds no secrets, or when you accept the risk. For a project whose secrets must stay unreadable to second_agent, use `opencode`.
 
-Since agent-workflow 3.7.1 this position is explicit: `codex` and `agy` are treated as **trusted providers**. Besides having no read boundary, both adapters pass the full process environment to the provider CLI (credentials in env become visible). That is accepted as a risk, not fixed with an allowlist — an allowlist could break the provider CLI's auth, and a provider that can already read `.env` is protected by nothing through a trimmed env. Instead, the risk is always visible: `/.doctor` writes a `second_agent_read_boundary` check and one `WARNING` in `recommended_fixes` whenever the active provider is `codex`/`agy` (not an issue — readiness stays READY), and `/.provider` mentions it when selecting. The check carries `secret_files: {count, sample, truncated}` from `core/policy/secret_patterns.find_secret_files`: project files whose path matches the canonical secret patterns, ignored files included, skipping dependency and build directories (`node_modules`, `vendor`, `.venv`, `dist`, `build`, …) and `.git`/`.workflow`, at most 50,000 entries per scan (`truncated: true` past that). The warning names up to five of them. Files are matched by name only; contents are never opened. The threat model behind these choices: [security.md](security.md).
+Since agent-workflow 3.7.1 this position is explicit: `codex` and `agy` (and `claude` since Claude Code was added as a secondary provider) are treated as **trusted providers**. Besides having no read boundary, their adapters pass the full process environment to the provider CLI (credentials in env become visible). That is accepted as a risk, not fixed with an allowlist — an allowlist could break the provider CLI's auth, and a provider that can already read `.env` is protected by nothing through a trimmed env. Instead, the risk is always visible: `/.doctor` writes a `second_agent_read_boundary` check and one `WARNING` in `recommended_fixes` whenever the active provider is `codex`, `agy`, or `claude` (not an issue — readiness stays READY), and `/.provider` mentions it when selecting. The check carries `secret_files: {count, sample, truncated}` from `core/policy/secret_patterns.find_secret_files`: project files whose path matches the canonical secret patterns, ignored files included, skipping dependency and build directories (`node_modules`, `vendor`, `.venv`, `dist`, `build`, …) and `.git`/`.workflow`, at most 50,000 entries per scan (`truncated: true` past that). The warning names up to five of them. Files are matched by name only; contents are never opened. The threat model behind these choices: [security.md](security.md).
 
 #### `/.provider` model catalog
 

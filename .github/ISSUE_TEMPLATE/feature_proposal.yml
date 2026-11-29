@@ -1,0 +1,42 @@
+name: Feature or Improvement Proposal
+description: Propose a bounded improvement, documentation clarification, or workflow/provider enhancement
+title: "[Proposal]: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Before proposing a large change, please review [CONTRIBUTING.md](https://github.com/dammar01/Exoma/blob/main/CONTRIBUTING.md#6-proposing-improvements) and [docs/philosophy.md](https://github.com/dammar01/Exoma/blob/main/docs/philosophy.md).
+        Small bug fixes, test additions, and documentation clarifications can go straight to a Pull Request.
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What concrete friction, failure mode, or documentation/runtime gap exists today?
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Bounded Proposal
+      description: Describe the proposed change and why its maintenance complexity is justified.
+    validations:
+      required: true
+
+  - type: textarea
+    id: boundaries
+    attributes:
+      label: Boundaries, Compatibility & Trade-offs
+      description: Note any impact on the stdlib-only runtime, cross-platform behavior (Windows/Linux/macOS), host/provider enforcement limits, or security/privacy boundaries.
+    validations:
+      required: false
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives Considered
+      description: What simpler alternatives or existing mechanisms did you evaluate?
+    validations:
+      required: false

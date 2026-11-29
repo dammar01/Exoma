@@ -1,26 +1,23 @@
 # Future work and backlog
 
-Updated: 2026-11-06.
+Updated: 2026-11-29.
 
 This page records deferred work agreed during the Exoma audit review. These are backlog
 items, without a release commitment or an approved implementation plan. Recheck the
 current code and define acceptance criteria before scheduling an item.
 
-## Near-term focus
+## Recently completed (v1.1.0–v1.3.0)
 
-The current implementation scope focuses on the observed behavior gaps discussed as
-**package 1**: knowledge freshness and applicability (including detached HEAD and
-uncommitted changes), Agy detection of further edits to already-dirty files, visibility
-when the Claude execution gate cannot enforce its checks, and preservation of worker logs
-across recovery attempts. It also covers policy-aware Codex runner guidance: distinguish
-host approval denial before process creation from shell, network, and job failures, and
-respect existing user authorization and host permissions. Relevant regression tests belong
-with those changes. Implementation and verification status are reported by the workflow;
-this roadmap is not a completion record.
+The **package 1** hardening items from the initial audit — knowledge freshness and branch
+applicability checks, Agy content-fingerprint detection of further edits to already-dirty
+files, Claude execution-gate skip visibility, worker log preservation across recovery
+attempts, policy-aware Codex runner guidance, and execution-scoped verification finding
+follow-up — shipped across `v1.1.0` through `v1.3.0` (see [CHANGELOG.md](../CHANGELOG.md)
+and [docs/releases/v1.3.0.md](releases/v1.3.0.md)).
 
-The deferred packages below can be considered independently of that scope. Preserving a
-worker log does not require a lifecycle journal; adding regression tests does not require
-the broader provider test matrix.
+The deferred packages below remain independent backlog items. Preserving a worker log does
+not require a lifecycle journal; adding regression tests does not require the broader
+provider test matrix.
 
 ## Compatibility and provider contracts (package 2)
 
