@@ -69,8 +69,13 @@ def scope_warnings(content: str) -> list[dict]:
     ]
 
 
+# Absolute paths come in both flavours: a Windows drive (`C:\...`, `C:/...`) and a POSIX
+# root (`/tmp/...`). Without the POSIX branch, `/tmp/x/spec.pdf` was captured as the
+# relative `tmp/x/spec.pdf`, which names nothing under the project root, so an existing
+# outside-root file passed preflight on Linux and macOS. The lookbehind keeps a slash
+# inside a word, a URL (`https://`), a fraction or `and/or` from starting a POSIX path.
 _PATH_TOKEN_RE = re.compile(
-    r"""(?:`([^`\r\n]+)`|"([^"\r\n]+)"|'([^'\r\n]+)'|((?:[A-Za-z]:[\\/]|~[\\/]|(?:\.\.?[\\/])+)[^\s,;:)\]]+|(?:[A-Za-z0-9_.-]+[\\/])+[A-Za-z0-9_.-]+\.[A-Za-z0-9]{1,10}|[A-Za-z0-9_.-]+\.[A-Za-z0-9]{1,10}))"""
+    r"""(?:`([^`\r\n]+)`|"([^"\r\n]+)"|'([^'\r\n]+)'|((?:[A-Za-z]:[\\/]|~[\\/]|(?:\.\.?[\\/])+)[^\s,;:)\]]+|(?<![A-Za-z0-9_.:/\\~-])/[^\s,;:)\]/][^\s,;:)\]]*|(?:[A-Za-z0-9_.-]+[\\/])+[A-Za-z0-9_.-]+\.[A-Za-z0-9]{1,10}|[A-Za-z0-9_.-]+\.[A-Za-z0-9]{1,10}))"""
 )
 _BINARY_ATTACHMENT_EXTS = frozenset({
     ".pdf", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx",

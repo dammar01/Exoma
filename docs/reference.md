@@ -89,7 +89,8 @@ A closed set in `core/evidence/contract.py` `ERROR_TYPES`; `make_error` rejects 
 | Other | `unknown` |
 
 Task attachments are checked before any provider call for `explore`, `plan`, `analyze` and
-`verify` (`core/provider/result_prep.find_unreadable_attachments`). Only an existing file counts:
+`verify` (`core/provider/result_prep.find_unreadable_attachments`). Absolute paths are recognized
+in both Windows (`C:\...`) and POSIX (`/...`) form on every host. Only an existing file counts:
 a path that names nothing, or a glob, is prose and passes. `unreadable_attachment`: a binary or
 PDF file the read-only text second agent cannot read; extract the text first. `main_agent_read_required`:
 an existing file outside the project root, which the second agent must not see. It is not a

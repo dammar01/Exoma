@@ -354,7 +354,21 @@ def _test_error_types_are_registered() -> None:
     )
 
     import tempfile
-    from exoma.core.provider.result_prep import find_unreadable_attachments
+    from exoma.core.provider.result_prep import _extract_path_candidates, find_unreadable_attachments
+
+    # A POSIX absolute path is one token with its root, on every host: dropping the leading
+    # slash turned it into a relative path under the project root that names nothing.
+    assert_true(
+        _extract_path_candidates("Analyze /tmp/a/spec.pdf and docs/uat.pdf") == ["/tmp/a/spec.pdf", "docs/uat.pdf"],
+        "a POSIX absolute path must be extracted with its leading slash",
+    )
+    assert_true(
+        _extract_path_candidates("(/var/log/x.log), /etc/hosts;") == ["/var/log/x.log", "/etc/hosts"],
+        "a POSIX absolute path ends at the same delimiters as a drive path",
+    )
+    for prose in ("see https://example.com/a/b.pdf", "and/or 1/2 ratio", "a / b", "path //net/share"):
+        absolute = [t for t in _extract_path_candidates(prose) if t.startswith("/")]
+        assert_true(absolute == [], f"a slash inside a URL, a word or a fraction is not a POSIX root: {prose!r} -> {absolute}")
 
     with tempfile.TemporaryDirectory(prefix="exoma-attach-") as tmp:
         root = Path(tmp) / "proj"
