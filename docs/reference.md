@@ -2213,7 +2213,7 @@ Since agent-workflow 3.9.0 the plan → `/.execute -y` → `/.verify` chain is r
 |---|---|---|---|
 | `plan-record <path>` | the plan JSON at `<path>`; a confidence value may be `high — <reason>` (level kept, reason stored in `confidence_reasons`) | `plan.json` (with `base_tree`) | `plan_invalid`: `decision: proceed` with open questions, `solution_path` below `high`, an empty `files` scope, an option without `minus`, or not exactly one recommended option; `plan_input_missing`, `plan_input_unreadable` |
 | `execute-begin` | `plan.json`, `execute.token` | `execution.json` (`status: active`, `verification: not_run`, `scope` = the plan's `files`, `plan_revision`, `begin_tree`, `changed_since_plan`); consumes the token | `execute_no_plan`, `execute_plan_not_proceed`, `execute_not_approved` (no `execute.token` younger than 15 minutes bound to the current plan revision, scope and session; a legacy/unbound or copied token; a token already consumed; the plan re-recorded — even unchanged — before or during opening); `runtime_lock` when the session's execution transaction cannot be acquired in time or its state cannot be read or written |
-| `execute-end` | `execution.json` | `status: implemented`, `end_tree`, `changed_files`, `outside_scope`, `other_session`, `assertion_warnings` (with a selection) | `execution_not_active` |
+| `execute-end` | `execution.json` | `status: implemented`, `end_tree`, `changed_files`, `outside_scope`, `concurrent_scope`, `assertion_warnings` (with a selection) | `execution_not_active` |
 | `verify` (delegated or syntax) | — | `verification`: `pass`, `fail`, `incomplete`, or `syntax_only`; `changed_since_execute` | — |
 
 **Tree snapshots.** `base_tree`, `begin_tree` and `end_tree` are Git tree ids of the working
@@ -2225,12 +2225,13 @@ project root). `changed_since_plan`: plan to `execute-begin`. `changed_files`: `
 `execute-end`. `outside_scope`: the `changed_files` paths the plan's `files` do not cover, by the
 `execution-gate` rule (the file, a directory above it, or a glob) — written through any tool,
 Bash included, which the hook never sees. The snapshots cover the shared working tree, so they
-also hold another session's edits: a path the plan does not cover but another session's
-execution scope does (an execution still active, or one that ended after this one began) is
-listed in `other_session` instead of `outside_scope`. A path no scope covers stays in
-`outside_scope`. `changed_since_execute`: `execute-end` to a finished
-verify, also put in that verify's `meta` when non-empty. `execute-end`'s `content` names the count
-and the out-of-scope paths. A snapshot that cannot be taken or compared (no Git, or `git gc`
+also hold another session's edits. A snapshot records final content, not who wrote it, so
+every path the plan does not cover stays in `outside_scope`, whichever session changed it.
+`concurrent_scope`: the subset of `outside_scope` that another session's execution scope also
+covers (an execution still active, or one that ended after this one began) — a hint that the
+change may be that session's, not proof of authorship. `changed_since_execute`: `execute-end` to
+a finished verify, also put in that verify's `meta` when non-empty. `execute-end`'s `content`
+names the count and the out-of-scope paths, and marks those also in `concurrent_scope`. A snapshot that cannot be taken or compared (no Git, or `git gc`
 pruned an unreferenced tree) makes the list `null`: unknown, never "nothing changed". Like test
 reuse, a snapshot sees content as Git stores it, so an edit Git's conversions undo (LF to CRLF in
 a normalized file) is not a change.

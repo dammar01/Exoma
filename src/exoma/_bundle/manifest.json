@@ -42,8 +42,8 @@
     },
     {
       "path": "hosts/claude/skills/execute.md",
-      "sha256": "ec18c092f0c9b6a6a8072859d4dd721bfd8c7e3b304ac1801cb24ea33f64c44b",
-      "bytes": 7247,
+      "sha256": "5dad35a669877ea59821634bd52d0b59f68e1bfc2b52409bb5d4ddc28f22d32b",
+      "bytes": 7412,
       "merge": "replace",
       "component": "prompt_bundle"
     },

@@ -500,6 +500,10 @@ def _execution_command(command: str, project_root: Path, session_id: str, task: 
         summary = f"{len(changed)} file(s) changed since execute-begin"
         if outside:
             summary += f"; {len(outside)} outside the plan's scope: " + ", ".join(outside)
+            concurrent = closed.get("concurrent_scope") or []
+            if concurrent:
+                summary += (f" ({', '.join(concurrent)} also in a concurrent execution's scope;"
+                            " not proof of who wrote it)")
     return {
         "ok": True,
         "content": f"execution closed: implemented, verification not_run; {summary}",

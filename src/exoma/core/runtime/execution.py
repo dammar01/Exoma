@@ -523,18 +523,19 @@ def end_execution(project_root: Path, session_id: str, *, expected=_UNSPECIFIED,
     scope = execution.get("scope") or []
     outside = None if changed is None else [c["path"] for c in changed if not in_scope(c["path"], scope)]
     # The diff covers the whole shared tree, so it also holds what other sessions changed
-    # meanwhile. A path inside another session's concurrent execution scope is labelled
-    # theirs instead of reported as this session's outside-scope write; anything else stays
-    # in outside_scope, so this session's own shell writes are still caught.
+    # meanwhile. A tree snapshot records final content, not who wrote it, so every path
+    # outside this plan's scope stays in outside_scope: this session's own shell write to a
+    # path another session's scope also names is still reported. concurrent_scope marks the
+    # subset a concurrent execution's scope covers, a hint that the change may be theirs.
     others = _concurrent_scopes(project_root, session_id, execution.get("started_at"))
-    other_session = [p for p in outside or [] if any(in_scope(p, s) for s in others)]
+    concurrent = [p for p in outside or [] if any(in_scope(p, s) for s in others)]
     execution.update(
         status=STATUS_IMPLEMENTED,
         ended_at=now_iso(),
         end_tree=end_tree,
         changed_files=changed,
-        outside_scope=None if outside is None else [p for p in outside if p not in other_session],
-        other_session=other_session,
+        outside_scope=outside,
+        concurrent_scope=concurrent,
     )
     _write(path, execution)
     return {"ok": True, "execution": execution}

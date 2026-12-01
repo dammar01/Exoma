@@ -266,7 +266,7 @@ def _test_execution_chain() -> None:
     _stale_approval_preserves_new_token()
     _two_sessions_do_not_share_the_guard()
     _two_active_executions_keep_their_own_scope()
-    _concurrent_edits_are_labelled_other_session()
+    _concurrent_edits_stay_outside_scope()
 
 
 def _approval_runtime_identity() -> None:
@@ -563,26 +563,74 @@ def _two_active_executions_keep_their_own_scope() -> None:
                     f"B keeps its identity, scope and verdict: {b}")
 
 
-def _concurrent_edits_are_labelled_other_session() -> None:
-    """execute-end diffs the shared tree, so another session's edits land in it. A path in
-    a concurrent execution's scope is labelled `other_session`, not this session's
-    outside-scope write; a path nobody's scope names stays in `outside_scope`."""
+def _concurrent_edits_stay_outside_scope() -> None:
+    """execute-end diffs the shared tree, so another session's edits land in it. A tree
+    records final content, not who wrote it: every path outside this plan's scope stays in
+    `outside_scope`, and `concurrent_scope` only marks the ones a concurrent execution's
+    scope also covers. An execution that ended before this one began covers nothing."""
     import subprocess
 
     from tests.checks.support import no_console
 
-    with tempfile.TemporaryDirectory(prefix="execution-other-session-") as tmp:
+    def _open(root: Path, session: str, files: list[str]) -> None:
+        execution.record_plan(root, session, _plan(files=files))
+        _token(root, session)
+        assert_true(execution.begin_execution(root, session)["ok"], f"{session} opens its execution")
+
+    def _repo(tmp: str) -> Path:
         root = Path(tmp)
         subprocess.run(["git", "-C", str(root), "init", "-q"], check=True, **no_console())
-        for session, own in (("sess-a", "a.py"), ("sess-b", "b.py")):
-            execution.record_plan(root, session, _plan(files=[own]))
-            _token(root, session)
-            assert_true(execution.begin_execution(root, session)["ok"], f"{session} opens its execution")
+        return root
+
+    # Another session's file and a stray write: both stay outside, only B's is marked.
+    with tempfile.TemporaryDirectory(prefix="execution-concurrent-scope-") as tmp:
+        root = _repo(tmp)
+        _open(root, "sess-a", ["a.py"])
+        _open(root, "sess-b", ["b.py"])
         for name in ("a.py", "b.py", "stray.py"):
             (root / name).write_text("x = 1\n", encoding="utf-8")
-        ended = execution.end_execution(root, "sess-a")["execution"]
-        assert_true(ended["other_session"] == ["b.py"] and ended["outside_scope"] == ["stray.py"],
-                    f"B's file is labelled theirs, the stray write stays outside scope: {ended}")
+        result = main.run("execute-end", "", "sess-a", str(root))
+        ended = result["meta"]
+        assert_true(result["ok"] and ended["outside_scope"] == ["b.py", "stray.py"]
+                    and ended["concurrent_scope"] == ["b.py"],
+                    f"B's file stays outside A's scope and is only marked concurrent: {result}")
+        assert_true("other_session" not in ended, f"no authorship bucket is recorded: {ended}")
+        assert_true("2 outside the plan's scope: b.py, stray.py" in result["content"]
+                    and "(b.py also in a concurrent execution's scope; not proof of who wrote it)"
+                    in result["content"],
+                    f"execute-end names every outside path and marks the concurrent one: {result['content']}")
+
+    # This session's own write into an active session's scope is still reported, even when
+    # both sessions touch the same file and its final content is identical.
+    with tempfile.TemporaryDirectory(prefix="execution-own-write-") as tmp:
+        root = _repo(tmp)
+        _open(root, "sess-a", ["a.py"])
+        _open(root, "sess-b", ["shared.py"])
+        (root / "a.py").write_text("x = 1\n", encoding="utf-8")
+        (root / "shared.py").write_text("y = 2\n", encoding="utf-8")
+        ended_a = execution.end_execution(root, "sess-a")["execution"]
+        assert_true(ended_a["outside_scope"] == ["shared.py"] and ended_a["concurrent_scope"] == ["shared.py"],
+                    f"A's shell write into B's scope stays in outside_scope: {ended_a}")
+        ended_b = execution.end_execution(root, "sess-b")["execution"]
+        assert_true(ended_b["outside_scope"] == ["a.py"] and ended_b["concurrent_scope"] == ["a.py"],
+                    f"B sees A's file as outside its scope, marked concurrent: {ended_b}")
+
+    # An execution that ended before this one began does not mark anything.
+    with tempfile.TemporaryDirectory(prefix="execution-earlier-session-") as tmp:
+        root = _repo(tmp)
+        _open(root, "sess-b", ["b.py"])
+        (root / "b.py").write_text("x = 1\n", encoding="utf-8")
+        assert_true(execution.end_execution(root, "sess-b")["ok"], "B closes before A begins")
+        _open(root, "sess-a", ["a.py"])
+        for name in ("a.py", "b.py"):
+            (root / name).write_text("x = 2\n", encoding="utf-8")
+        result = main.run("execute-end", "", "sess-a", str(root))
+        ended = result["meta"]
+        assert_true(result["ok"] and ended["outside_scope"] == ["b.py"] and ended["concurrent_scope"] == [],
+                    f"an execution that ended before A began does not cover b.py: {result}")
+        assert_true("outside the plan's scope: b.py" in result["content"]
+                    and "concurrent execution's scope" not in result["content"],
+                    f"without a concurrent scope the path is named unmarked: {result['content']}")
 
 
 def _approval_cannot_follow_a_replaced_plan() -> None:
