@@ -74,8 +74,11 @@ def scope_warnings(content: str) -> list[dict]:
 # relative `tmp/x/spec.pdf`, which names nothing under the project root, so an existing
 # outside-root file passed preflight on Linux and macOS. The lookbehind keeps a slash
 # inside a word, a URL (`https://`), a fraction or `and/or` from starting a POSIX path.
+# An unquoted UNC path (`\\server\share\...`) has its own branch, so its leading
+# backslashes survive; it never starts after a backslash or a word character, so a
+# backslash run inside prose or an escaped string is not read as a share.
 _PATH_TOKEN_RE = re.compile(
-    r"""(?:`([^`\r\n]+)`|"([^"\r\n]+)"|'([^'\r\n]+)'|((?:[A-Za-z]:[\\/]|~[\\/]|(?:\.\.?[\\/])+)[^\s,;:)\]]+|(?<![A-Za-z0-9_.:/\\~-])/[^\s,;:)\]/][^\s,;:)\]]*|(?:[A-Za-z0-9_.-]+[\\/])+[A-Za-z0-9_.-]+\.[A-Za-z0-9]{1,10}|[A-Za-z0-9_.-]+\.[A-Za-z0-9]{1,10}))"""
+    r"""(?:`([^`\r\n]+)`|"([^"\r\n]+)"|'([^'\r\n]+)'|((?:[A-Za-z]:[\\/]|~[\\/]|(?:\.\.?[\\/])+)[^\s,;:)\]]+|(?<![\\\w])\\\\[^\s\\/,;:)\]]+\\[^\s,;:)\]]+|(?<![A-Za-z0-9_.:/\\~-])/[^\s,;:)\]/][^\s,;:)\]]*|(?:[A-Za-z0-9_.-]+[\\/])+[A-Za-z0-9_.-]+\.[A-Za-z0-9]{1,10}|[A-Za-z0-9_.-]+\.[A-Za-z0-9]{1,10}))"""
 )
 _BINARY_ATTACHMENT_EXTS = frozenset({
     ".pdf", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx",
@@ -96,6 +99,20 @@ def _extract_path_candidates(text: str) -> list[str]:
     return found
 
 
+_SENTENCE_END = ".?!"
+
+
+def _path_spellings(token: str) -> list[str]:
+    """`token` as written, then without the sentence punctuation that may follow it.
+
+    An unquoted path at the end of a sentence carries its `.`, `?` or `!`. A filename can
+    legitimately end in one of them, so the exact spelling is always tried first and the
+    trimmed one only when the exact one names nothing.
+    """
+    trimmed = token.rstrip(_SENTENCE_END)
+    return [token, trimmed] if trimmed and trimmed != token else [token]
+
+
 def unreachable_readable_paths(project_root: Path, content: str) -> list[str]:
     """Project-root text files claimed `in_scope_unreachable` that are actually readable."""
     from exoma.core.evidence.fact_store import resolve_project_file
@@ -107,7 +124,10 @@ def unreachable_readable_paths(project_root: Path, content: str) -> list[str]:
         if category not in SCOPE_CAPPING:
             continue
         for token in _extract_path_candidates(detail):
-            rel = resolve_project_file(root, token)
+            rel = next(
+                (found for found in (resolve_project_file(root, s) for s in _path_spellings(token)) if found),
+                None,
+            )
             if not rel or rel in seen:
                 continue
             target = (root / rel).resolve()
@@ -129,36 +149,56 @@ def unreachable_readable_paths(project_root: Path, content: str) -> list[str]:
 _GLOB_CHARS = frozenset("*?[]")
 
 
+def _existing_attachment(root: Path, token: str) -> tuple[Path, str] | None:
+    """(resolved file, lower-case suffix) when `token` names an existing file, else None.
+
+    A glob, and a bare name that is neither a binary type nor a path, name nothing."""
+    if _GLOB_CHARS.intersection(token):
+        return None
+    expanded = token
+    if token == "~" or token.startswith(("~/", "~\\")):
+        expanded = str(Path.home() / token[2:])
+    p = Path(expanded)
+    has_explicit_prefix = p.is_absolute() or token.startswith(("~/", "~\\", "../", "..\\", "./", ".\\"))
+    has_dir_sep = "/" in token or "\\" in token
+    # The type comes from the name without sentence punctuation: Win32 drops a trailing dot,
+    # so `report.pdf.` resolves to the existing `report.pdf` while its own suffix is empty.
+    ext = Path(expanded.rstrip(_SENTENCE_END) or expanded).suffix.lower()
+    if not has_explicit_prefix and not has_dir_sep and ext not in _BINARY_ATTACHMENT_EXTS:
+        return None
+    try:
+        candidate = p.resolve() if p.is_absolute() else (root / p).resolve()
+        if not candidate.is_file():
+            return None
+    except (OSError, ValueError):
+        return None
+    return candidate, ext
+
+
 def find_unreadable_attachments(project_root: Path, task: str) -> list[dict]:
     """Existing files named in `task` that the second agent must not be handed.
 
     `binary_attachment`: a binary/PDF file, anywhere; the read-only text agent cannot read
     it. `outside_project_root`: a file outside the project; the second agent must not see
     it, so the main agent reads it itself (executor: `main_agent_read_required`). A path
-    that does not exist, or a glob, names nothing to hand over and is ignored.
+    that does not exist, or a glob, names nothing to hand over and is ignored. A path
+    followed by sentence punctuation is matched without it when the exact spelling names
+    nothing (`_path_spellings`).
     """
     root = Path(project_root).resolve()
     issues: list[dict] = []
     seen: set[str] = set()
-    for token in _extract_path_candidates(task):
-        if _GLOB_CHARS.intersection(token):
+    for raw in _extract_path_candidates(task):
+        for token in _path_spellings(raw):
+            found = _existing_attachment(root, token)
+            if found:
+                break
+        else:
             continue
-        expanded = token
-        if token == "~" or token.startswith(("~/", "~\\")):
-            expanded = str(Path.home() / token[2:])
-        p = Path(expanded)
-        has_explicit_prefix = p.is_absolute() or token.startswith(("~/", "~\\", "../", "..\\", "./", ".\\"))
-        has_dir_sep = "/" in token or "\\" in token
-        ext = p.suffix.lower()
-        if not has_explicit_prefix and not has_dir_sep and ext not in _BINARY_ATTACHMENT_EXTS:
-            continue
-        try:
-            candidate = p.resolve() if p.is_absolute() else (root / p).resolve()
-        except (OSError, ValueError):
-            continue
+        candidate, ext = found
         inside = candidate == root or root in candidate.parents
         key = str(candidate)
-        if key in seen or not candidate.is_file():
+        if key in seen:
             continue
         if ext in _BINARY_ATTACHMENT_EXTS:
             seen.add(key)

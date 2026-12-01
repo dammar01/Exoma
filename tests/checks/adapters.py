@@ -354,7 +354,12 @@ def _test_error_types_are_registered() -> None:
     )
 
     import tempfile
-    from exoma.core.provider.result_prep import _extract_path_candidates, find_unreadable_attachments
+    from exoma.core.provider.result_prep import (
+        _extract_path_candidates,
+        _path_spellings,
+        find_unreadable_attachments,
+        unreachable_readable_paths,
+    )
 
     # A POSIX absolute path is one token with its root, on every host: dropping the leading
     # slash turned it into a relative path under the project root that names nothing.
@@ -369,6 +374,22 @@ def _test_error_types_are_registered() -> None:
     for prose in ("see https://example.com/a/b.pdf", "and/or 1/2 ratio", "a / b", "path //net/share"):
         absolute = [t for t in _extract_path_candidates(prose) if t.startswith("/")]
         assert_true(absolute == [], f"a slash inside a URL, a word or a fraction is not a POSIX root: {prose!r} -> {absolute}")
+    # An unquoted UNC path keeps its two leading backslashes; a backslash run inside a word or
+    # an escaped string does not start a share.
+    assert_true(
+        _extract_path_candidates(r"Open \\server\share\spec.pdf now") == [r"\\server\share\spec.pdf"],
+        "an unquoted UNC path must be extracted with its leading backslashes",
+    )
+    for prose in (r"foo\\bar\\baz.txt", r"a regex \\d+ here"):
+        unc = [t for t in _extract_path_candidates(prose) if t.startswith("\\\\")]
+        assert_true(unc == [], f"a backslash run inside a word or a regex is not a UNC root: {prose!r} -> {unc}")
+    # Sentence punctuation is dropped only as a fallback: the exact spelling is tried first.
+    assert_true(
+        _path_spellings("a/b.md.") == ["a/b.md.", "a/b.md"]
+        and _path_spellings("a/b.md") == ["a/b.md"]
+        and _path_spellings("..") == [".."],
+        f"spellings are the exact token, then the token without trailing .?!: {_path_spellings('a/b.md.')}",
+    )
 
     with tempfile.TemporaryDirectory(prefix="exoma-attach-") as tmp:
         root = Path(tmp) / "proj"
@@ -394,6 +415,38 @@ def _test_error_types_are_registered() -> None:
         assert_true(
             len(named) == 1 and named[0]["reason"] == "outside_project_root" and named[0]["exists"],
             f"an existing outside-root text file is reported for the main agent to read: {named}",
+        )
+        # A path ending a sentence or a question still names its file.
+        ended = find_unreadable_attachments(root, f"Check how the model is set in {config}.")
+        asked = find_unreadable_attachments(root, f"Can you read {outside}?")
+        # On Windows the exact spelling already resolves (Win32 drops a trailing dot), so the
+        # reported path may keep it; either way it names the same file.
+        assert_true(
+            [(i["path"].rstrip("."), i["reason"]) for i in ended] == [(str(config), "outside_project_root")]
+            and [(i["path"], i["reason"]) for i in asked] == [(str(outside), "binary_attachment")],
+            f"sentence punctuation after an existing path must not hide it: {ended} {asked}",
+        )
+        # An in-root binary keeps its type behind a period: on Windows `uat.pdf.` resolves to
+        # the existing `uat.pdf` as written, so the type must not come from the raw suffix.
+        in_root = find_unreadable_attachments(root, "Summarise ./docs/uat.pdf.")
+        assert_true(
+            [(i["path"].rstrip("."), i["reason"]) for i in in_root] == [("./docs/uat.pdf", "binary_attachment")],
+            f"an in-root binary named at the end of a sentence is still a binary attachment: {in_root}",
+        )
+        if os.name != "nt":  # Win32 strips a trailing dot from a filename, so none can exist there.
+            dotted = Path(tmp) / "notes."
+            dotted.write_text("x", encoding="utf-8")
+            exact = find_unreadable_attachments(root, f"Read {dotted}")
+            assert_true(
+                [i["path"] for i in exact] == [str(dotted)],
+                f"a filename that really ends in a period is matched as written: {exact}",
+            )
+        (root / "readable.py").write_text("x = 1\n", encoding="utf-8")
+        # `./` makes the period part of the token (a bare name stops at its extension).
+        claimed = "scope_not_covered:\n- [in_scope_unreachable] could not open ./readable.py.\n"
+        assert_true(
+            unreachable_readable_paths(root, claimed) == ["readable.py"],
+            "a readable file claimed unreachable at the end of a sentence is still found",
         )
         assert_true(
             find_unreadable_attachments(root, "Check whether PDFs are supported in general") == [],
