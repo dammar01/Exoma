@@ -665,13 +665,14 @@ def _test_init_upgrade_and_session_guard() -> None:
         import sys
         # The output-boundary test does not require an optional `python` alias
         # (minimal POSIX installations may provide only python3).
-        test_prefix = shlex.join([sys.executable, "check.py"])
+        # The interpreter is the prefix and check.py the test file it targets (targeted-only verify).
+        test_prefix = shlex.join([sys.executable])
         test_config.setdefault("commands", {})["verify_test_commands"] = [test_prefix]
         config_path.write_text(json.dumps(test_config), encoding="utf-8")
         (root / "check.py").write_text(
             "import sys\nassert sys.argv[1:] == ['--expect', '/.plan', '--template', '{{CMD:unknown}}']\n"
             "print('opaque /.plan {{CMD:unknown}}')\nraise SystemExit(1)\n", encoding="utf-8")
-        literal_command = test_prefix + " --expect /.plan --template {{CMD:unknown}}"
+        literal_command = shlex.join([sys.executable, "check.py"]) + " --expect /.plan --template {{CMD:unknown}}"
         try:
             assert_true(run("session-init", "--session", "opaque-test").returncode == 0,
                         "session-init registers opaque-test session")

@@ -167,6 +167,88 @@ def tree_fingerprint(project_root, *, persist=True) -> str | None:
         return _git(root, ["write-tree"], env) or None
 
 
+def scope_fingerprint(project_root, scope) -> str | None:
+    """A digest over the content of the files an execution's scope names, or None.
+
+    `scope` holds project-relative entries as a plan's `files` names them: a file, a
+    directory, or a glob. Each selects the Git-visible files (tracked, or untracked and not
+    ignored) the execution gate's own rule matches (`execution.in_scope`: the file, a
+    directory above it, or a glob, case-folded on Windows); an entry that matches nothing is
+    recorded as missing, so creating a file it names changes the digest. Only these files
+    count: an edit elsewhere in the shared tree — another session's, typically — leaves the
+    digest as it was. None without Git."""
+    import hashlib
+
+    from exoma.core.runtime.execution import in_scope
+
+    root = Path(project_root)
+    entries = sorted({str(e).strip().replace("\\", "/").strip("/") for e in scope or [] if str(e).strip()})
+    if not entries or _git(root, ["rev-parse", "--is-inside-work-tree"]) != "true":
+        return None
+    # Every Git-visible file, then the gate's matcher: a literal pathspec would miss a glob
+    # entry (`tests/*.py`), leaving its files out of the identity.
+    listed = _git_bytes(root, ["ls-files", "-z", "--cached", "--others", "--exclude-standard"])
+    if listed is None:
+        return None
+    visible = {p.decode("utf-8", "surrogateescape") for p in listed.split(b"\0") if p}
+    visible = {p for p in visible if p != ".workflow" and not p.startswith(".workflow/")}
+    matched = {entry: {p for p in visible if in_scope(p, [entry])} for entry in entries}
+    files = sorted(set().union(*matched.values()))
+    staged = _staged_modes(root)
+    if staged is None:
+        return None
+    # Git records a file's mode next to its bytes, and core.filemode says whether the
+    # working tree's executable bit counts (off on Windows checkouts, where Git keeps the
+    # index mode). The whole-tree identity carries both; so must this one.
+    filemode = _git(root, ["config", "--bool", "core.filemode"]) != "false" and os.name != "nt"
+    digest = hashlib.sha256()
+    for entry in entries:
+        if not matched[entry]:
+            digest.update(b"\0missing\0" + entry.encode("utf-8", "surrogateescape"))
+    for name in files:
+        digest.update(b"\0file\0" + name.encode("utf-8", "surrogateescape")
+                      + _scoped_entry(root, name, staged.get(name), filemode))
+    return digest.hexdigest()
+
+
+def _staged_modes(root: Path) -> dict[str, tuple[str, str]] | None:
+    """Path -> (mode, object id) as the index holds it, or None when Git cannot list it."""
+    listed = _git_bytes(root, ["ls-files", "-z", "--stage"])
+    if listed is None:
+        return None
+    staged = {}
+    for record in listed.split(b"\0"):
+        head, tab, path = record.partition(b"\t")
+        fields = head.split()
+        if tab and len(fields) >= 2:
+            staged[path.decode("utf-8", "surrogateescape")] = (fields[0].decode(), fields[1].decode())
+    return staged
+
+
+def _scoped_entry(root: Path, name: str, staged, filemode: bool) -> bytes:
+    """Mode and content of one scoped path, as Git would record it in a tree."""
+    import hashlib
+
+    path = root / name
+    mode = staged[0] if staged else "100644"
+    if mode == "160000":
+        # A submodule is a gitlink: its checked-out commit, never the directory's bytes. Only a
+        # directory holding its own .git (a file for an absorbed submodule, or a directory) is
+        # that checkout; in an uninitialized one Git climbs to the enclosing repository and
+        # answers with its HEAD, so the staged gitlink id stands instead.
+        head = _git(path, ["rev-parse", "HEAD"]) if (path / ".git").exists() else None
+        return b"160000\0" + (head or staged[1]).encode()
+    try:
+        if path.is_symlink():
+            return b"120000\0" + hashlib.sha256(os.fsencode(os.readlink(path))).digest()
+        data = path.read_bytes()
+        if filemode:
+            mode = "100755" if os.stat(path).st_mode & 0o111 else "100644"
+    except OSError:
+        return b"absent"  # a tracked file deleted from the working tree
+    return mode.encode() + b"\0" + hashlib.sha256(data).digest()
+
+
 def changed_paths(project_root, old: str | None, new: str | None) -> list[dict] | None:
     """What changed between two ids `tree_fingerprint` returned: one `{"status", "path"}`
     per file (status A, M, D or T, the path relative to the project root, forward slashes).

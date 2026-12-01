@@ -789,7 +789,9 @@ def _check_ambiguous_case_and_assertion_controls():
             ensure_workflow_workspace(root)
             paths = workflow_paths(root)
             config = json.loads(paths["config"].read_text(encoding="utf-8"))
-            config["commands"].update(verify_mode="delegated", verify_test_commands=[COMMAND])
+            # The probe runs as the bare script: an exact untargeted command under targeted-only verify.
+            config["commands"].update(verify_mode="delegated", verify_test_commands=[COMMAND],
+                                      verify_untargeted_commands=[COMMAND])
             write_json(paths["config"], config)
             write_json(root / ".workflow/second_agent.json",
                        {"provider": "codex", "provider_command": "codex", "default_model": "fixture"})

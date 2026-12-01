@@ -35,6 +35,7 @@ def _runners() -> list[tuple[str, list[str]]]:
 
 def _test_intent_gate_reads_the_prompt_field() -> None:
     _check_collection_boundary()
+    _check_returned_result_reads()
     _check_prompt_field()
     _check_subagent_stays_gated()
     _check_verify_lane()
@@ -81,6 +82,55 @@ def _check_collection_boundary() -> None:
                     assert_true(policy.delegation_marker(gate.runtime) == marker, "steering preserves selected job")
         finally:
             gate.close()
+
+
+def _check_returned_result_reads() -> None:
+    """A returned result is read, not waited for; a shell read of it matches a Read.
+
+    In v1.3.0 every phase after `selected` answered "Wait for the original runner", so an
+    agent holding a terminal pointer kept retrying `delegate-result`, and `tail`/`head` of
+    the same result.json a Read could open were refused as a bulk gather."""
+    from exoma._bundle.config.hosts.claude.hooks import workflow_policy as policy
+
+    runner = "bash '/p/.workflow/run.sh'"
+    returned = policy.collection_guidance(
+        {"command": "plan", "generation": "gen-1", "phase": "returned", "receipt": "secret-receipt"}, runner, "main_x")
+    assert_true("Wait for the original runner" not in returned and "delegate-ack" in returned
+                and "output_path" in returned and "secret-receipt" not in returned
+                and "delegate-result --session 'main_x' --task 'gen-1'" in returned,
+                f"a returned result names the read and the acknowledgement, never the receipt: {returned}")
+    running = policy.collection_guidance({"command": "plan", "generation": "gen-1", "phase": "running"}, runner, "main_x")
+    assert_true(running.startswith("Wait for the original runner"), f"a running job still waits: {running}")
+
+    for command, path in (("tail -n 25 'C:/t/a.output'", "C:/t/a.output"), ("head -c 4000 /t/a.json", "/t/a.json"),
+                          ("tail -20 /t/a.json", "/t/a.json"), ("cat /t/a.json", "/t/a.json")):
+        assert_true(policy.shell_read_one(command) == path, f"one-file read is recognised: {command}")
+    for command in ("tail -f /t/a.json", "tail -n 5 /t/a /t/b", "python -c 'print(1)'", "grep -v x /t/a.json",
+                    "head -n 5 /t/a.json | wc -l", "tail -n $N /t/a.json"):
+        assert_true(policy.shell_read_one(command) is None, f"not a one-file read: {command}")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = (Path(tmp) / "project").resolve()
+        session = root / ".workflow" / "data" / "sessions" / "main_x"
+        rt_dir = session / "runtime"
+        result = session / "logs" / "run-1" / "result.json"
+        rt_dir.mkdir(parents=True)
+        result.parent.mkdir(parents=True)
+        result.write_text('{"ok": true}', encoding="utf-8")
+        ctx = {"root": root.as_posix(), "home": str(Path.home()), "rt_dir": str(rt_dir), "limit": None,
+               "is_bash": lambda word: word == "bash", "host_read": lambda path: False,
+               "expected_session": "main_x"}
+        tail = f"tail -n 40 '{result.as_posix()}'"
+        marker = {"command": "plan", "generation": "gen-1", "phase": "returned"}
+        assert_true(policy.preflight_refusal("shell", "", tail, marker, ctx) is None
+                    and policy.preflight_refusal("read", str(result), "", marker, ctx) is None,
+                    "after return, tail of this session's result.json passes like a Read")
+        running = dict(marker, phase="running")
+        assert_true(policy.preflight_refusal("shell", "", tail, running, ctx) == "preflight",
+                    "while the job runs, its result is still not read")
+        script = f"python -c 'print(open(\"{result.as_posix()}\").read())'"
+        assert_true(policy.preflight_refusal("shell", "", script, marker, ctx) == "preflight",
+                    "an interpreter is never a read, even of the returned result")
 
 
 def _check_prompt_field() -> None:

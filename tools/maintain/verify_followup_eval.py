@@ -107,7 +107,7 @@ def _replacement_arm(root, variant, pricing, replacement):
     ensure_workflow_workspace(root)
     config_path = workflow_paths(root)["config"]
     config = json.loads(config_path.read_text(encoding="utf-8"))
-    config["commands"]["verify_test_commands"] = [COMMAND]
+    config["commands"].update(verify_test_commands=[COMMAND], verify_untargeted_commands=[COMMAND])
     write_json(config_path, config)
     for name, data in (("pricing.py", pricing), ("replacement.py", replacement), ("check_quantity.py", PROBE.encode())):
         (root / name).write_bytes(data)
@@ -184,7 +184,8 @@ def drive(root, case, mode, model):
     ensure_workflow_workspace(root)
     paths = workflow_paths(root, SESSION)
     config = json.loads(paths["config"].read_text(encoding="utf-8"))
-    config["commands"].update(verify_mode="delegated", verify_test_commands=[COMMAND])
+    config["commands"].update(verify_mode="delegated", verify_test_commands=[COMMAND],
+                              verify_untargeted_commands=[COMMAND])
     write_json(paths["config"], config)
     write_json(root / ".workflow/second_agent.json",
                {"provider": "codex", "provider_command": "codex", "default_model": model})

@@ -36,6 +36,9 @@ explicit approval for that path. The rule is the same for every write path; what
 Select the smallest tier that covers the changed behavior and its callers.
 Use `targeted` for a bounded change, `integration` when a value or action crosses a component
 boundary, and `full` when affected callers cannot be bounded or project policy requires it.
+The runtime runs only targeted commands (a test file or a selector; exact `untargeted_commands`
+such as typecheck/lint): a whole suite under `full` is an obligation due `release` that the
+user runs manually, never a command `run.sh test` or {{CMD:verify}} executes.
 Use `none` with a reason for a change requiring no behavior test. When a behavior needs a
 test and none exists, record that behavior as an open obligation. Identify each obligation
 by a stable ID, the behavior, when it is due (verify or release), and all exact commands
@@ -44,13 +47,14 @@ Run the useful early tests now and report what still needs checking at verify.
 Run the project's tests through the runtime, not a plain shell call:
   bash '<work_dir>/.workflow/run.sh' test{{MAIN_HOST_OPTION}} --session '<MAIN_SESSION_ID>' --task '<allowlisted command>'
 (one command, or a JSON list of up to 5; same allowlist as {{CMD:verify}}: `commands.verify_test_commands`).
-The runtime records each pass with a reuse identity: the Git-visible tree's content as Git stores it,
-`.workflow/config.json`, env vars matching `commands.verify_reuse_env`, and ignored files matching
+The runtime records each pass with a reuse identity: during an execution, the content of the files
+under the plan's `files` (outside one, the Git-visible tree's content as Git stores it), `.workflow/config.json`, env vars matching `commands.verify_reuse_env`, and ignored files matching
 `commands.verify_reuse_files` (default `.env`, `.env.*`). A later {{CMD:verify}} that requests the EXACT same
 command string while that identity is unchanged reuses the pass instead of running it again; once a
 command in that verify actually runs, the commands after it run too (it may have written the tree).
 A change to those inputs after the run → the pass no longer counts; run them again after the LAST edit.
-Not covered: installed dependencies/venv, submodule contents, ignored inputs nobody listed, and edits
+Not covered: files outside the plan's `files` (an indirect dependency a test reads belongs in the
+plan's scope), installed dependencies/venv, submodule contents, ignored inputs nobody listed, and edits
 Git's own conversions undo (`text`/`eol` attributes, `core.autocrlf`, clean filters: LF→CRLF in a
 normalized file keeps the identity) — a test that depends on them must be listed in
 `verify_reuse_files`, or simply not run through `run.sh test`.
@@ -60,7 +64,7 @@ A test run is evidence, not verification: `verification` stays `not_run` until {
 Close execution first: `bash '<work_dir>/.workflow/run.sh' execute-end{{MAIN_HOST_OPTION}} --session '<MAIN_SESSION_ID>'`
 - When `execute-begin` returned `meta.selection_version=1`, pass `--task-file '<selection-json-path>'` (under this session's runtime dir):
   `{"version":1,"execution_id":"<from execute-begin>","tier":"integration","reason":"...","obligations":[{"id":"...","behavior":"...","due":"verify","commands":["<exact command>"]}]}` (empty obligation commands record a gap; on older runtimes omit `--task-file` and list outstanding behaviors explicitly).
-- `meta.changed_files` lists post-`execute-begin` Git changes; `meta.outside_scope` lists files changed outside plan `files` (including shell writes) — name each one and why it changed (`null` = no Git snapshot, say so).
+- `meta.changed_files` lists post-`execute-begin` Git changes; `meta.outside_scope` lists files changed outside plan `files` (including shell writes) — name each one and why it changed (`null` = no Git snapshot, say so). `meta.other_session` lists changed files inside another concurrent session's execution scope: theirs, not yours — name them as such, do not explain them as your writes. In {{CMD:verify}} the reuse and drift identity covers only this execution's plan `files`, so edits elsewhere (another session's) do not invalidate it.
 - Use fresh `meta.policy` and `meta.next_step` from THIS `execute-end` response (never cached or read from `config.json`; absent/invalid `auto_verify_after_execute` defaults to `false` with warning). Report `meta.config_warnings`. `next_step` has `automatic: false`: runtime has not started verification.
 
 Output `[EXECUTION RESULT] files_changed | confidence | uncertainties | verification | status`:

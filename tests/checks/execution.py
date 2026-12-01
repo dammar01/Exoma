@@ -61,6 +61,20 @@ def _plan_is_checked_mechanically() -> None:
         assert_true(execution.validate_plan(doc), f"refused: {label}")
     clarify = _plan(decision="clarify", open_questions=["1. which?"], files=[])
     assert_true(execution.validate_plan(clarify) == [], "a clarify plan may carry its questions and no scope")
+    # The [PLAN] block shows `high — <reason>`; that line copied into the JSON records as its level.
+    shown = _plan(confidence={"problem_understanding": "high — anchors read", "root_cause": "High - traced",
+                              "solution_path": "medium: one question left"})
+    normalized = execution.normalize_plan(shown)
+    assert_true(normalized["confidence"] == {"problem_understanding": "high", "root_cause": "high",
+                                             "solution_path": "medium"}
+                and normalized["confidence_reasons"]["solution_path"] == "one question left",
+                f"a level with its reason keeps both: {normalized}")
+    assert_true(execution.validate_plan(normalized) == ["decision: proceed needs confidence.solution_path high"],
+                "the normalized level still gates proceed")
+    for value in ("highish", "very high", "", None, 3):
+        bad = execution.normalize_plan(_plan(confidence={"problem_understanding": value, "root_cause": "high",
+                                                         "solution_path": "high"}))
+        assert_true(execution.validate_plan(bad), f"not a level: {value!r}")
 
 
 def _execution_needs_the_users_yes() -> None:
@@ -252,6 +266,7 @@ def _test_execution_chain() -> None:
     _stale_approval_preserves_new_token()
     _two_sessions_do_not_share_the_guard()
     _two_active_executions_keep_their_own_scope()
+    _concurrent_edits_are_labelled_other_session()
 
 
 def _approval_runtime_identity() -> None:
@@ -546,6 +561,28 @@ def _two_active_executions_keep_their_own_scope() -> None:
                     f"A keeps its identity, scope and verdict: {a}")
         assert_true(b["execution_id"] == opened["sess-b"] and b["scope"] == ["b.py"] and b["verification"] == "fail",
                     f"B keeps its identity, scope and verdict: {b}")
+
+
+def _concurrent_edits_are_labelled_other_session() -> None:
+    """execute-end diffs the shared tree, so another session's edits land in it. A path in
+    a concurrent execution's scope is labelled `other_session`, not this session's
+    outside-scope write; a path nobody's scope names stays in `outside_scope`."""
+    import subprocess
+
+    from tests.checks.support import no_console
+
+    with tempfile.TemporaryDirectory(prefix="execution-other-session-") as tmp:
+        root = Path(tmp)
+        subprocess.run(["git", "-C", str(root), "init", "-q"], check=True, **no_console())
+        for session, own in (("sess-a", "a.py"), ("sess-b", "b.py")):
+            execution.record_plan(root, session, _plan(files=[own]))
+            _token(root, session)
+            assert_true(execution.begin_execution(root, session)["ok"], f"{session} opens its execution")
+        for name in ("a.py", "b.py", "stray.py"):
+            (root / name).write_text("x = 1\n", encoding="utf-8")
+        ended = execution.end_execution(root, "sess-a")["execution"]
+        assert_true(ended["other_session"] == ["b.py"] and ended["outside_scope"] == ["stray.py"],
+                    f"B's file is labelled theirs, the stray write stays outside scope: {ended}")
 
 
 def _approval_cannot_follow_a_replaced_plan() -> None:

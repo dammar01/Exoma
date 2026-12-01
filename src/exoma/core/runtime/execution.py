@@ -39,6 +39,7 @@ import functools
 import hashlib
 import json
 import os
+import re
 import threading
 import time
 import uuid
@@ -194,6 +195,33 @@ def _scope_entry_error(entry) -> str | None:
     return None
 
 
+_LEVEL_WITH_REASON = re.compile(r"\s*(low|medium|high)\s*(?:(?:—|–|-|:)\s*(.*?))?\s*", re.IGNORECASE | re.DOTALL)
+
+
+def normalize_plan(doc):
+    """The plan with each confidence value reduced to its level.
+
+    The [PLAN] block shows confidence as `high — <reason>`, and agents copy that line into
+    plan.input.json; the level leads, the reason follows a dash or colon. The reason is
+    kept beside the level in `confidence_reasons`. Anything else is left for
+    `validate_plan` to refuse."""
+    if not isinstance(doc, dict) or not isinstance(doc.get("confidence"), dict):
+        return doc
+    levels, reasons = {}, dict(doc.get("confidence_reasons") or {}) if isinstance(doc.get("confidence_reasons"), dict) else {}
+    for key, value in doc["confidence"].items():
+        match = _LEVEL_WITH_REASON.fullmatch(value) if isinstance(value, str) else None
+        if match is None:
+            levels[key] = value
+            continue
+        levels[key] = match.group(1).lower()
+        if match.group(2):
+            reasons[key] = " ".join(match.group(2).split())
+    normalized = {**doc, "confidence": levels}
+    if reasons:
+        normalized["confidence_reasons"] = reasons
+    return normalized
+
+
 def validate_plan(doc) -> list[str]:
     """Every reason this plan cannot be recorded. Empty means it can.
 
@@ -273,6 +301,7 @@ def _plan_id(doc: dict) -> str:
 @_transactional
 def record_plan(project_root: Path, session_id: str, doc) -> dict:
     """Validate and store the session's plan. A new plan closes no execution by itself."""
+    doc = normalize_plan(doc)
     errors = validate_plan(doc)
     if errors:
         return {"ok": False, "errors": errors}
@@ -476,6 +505,13 @@ def end_execution(project_root: Path, session_id: str, *, expected=_UNSPECIFIED,
 
         execution["selection"] = selection
         execution["assertion_baselines"] = selection_assertions(project_root, selection)
+        # An assertion no receipt binds would be left out silently; say which, so the agent
+        # fixes the reference before verify-prepare refuses it.
+        unbound = [item["id"] for item in selection["obligations"]
+                   if item.get("assertion") and item["id"] not in execution["assertion_baselines"]]
+        execution["assertion_warnings"] = [
+            f"obligation {oid}: assertion does not resolve to a non-empty line of a tracked project file "
+            "(missing, ignored, secret, or out of range); verify-prepare will refuse it" for oid in unbound]
     end_tree = _tree(project_root)
     changed = _changed(project_root, execution.get("begin_tree"), end_tree)
     if changed is not None and not changed:
@@ -485,15 +521,44 @@ def end_execution(project_root: Path, session_id: str, *, expected=_UNSPECIFIED,
             "error": "no repository changes since execute-begin (changed_files is empty)",
         }
     scope = execution.get("scope") or []
+    outside = None if changed is None else [c["path"] for c in changed if not in_scope(c["path"], scope)]
+    # The diff covers the whole shared tree, so it also holds what other sessions changed
+    # meanwhile. A path inside another session's concurrent execution scope is labelled
+    # theirs instead of reported as this session's outside-scope write; anything else stays
+    # in outside_scope, so this session's own shell writes are still caught.
+    others = _concurrent_scopes(project_root, session_id, execution.get("started_at"))
+    other_session = [p for p in outside or [] if any(in_scope(p, s) for s in others)]
     execution.update(
         status=STATUS_IMPLEMENTED,
         ended_at=now_iso(),
         end_tree=end_tree,
         changed_files=changed,
-        outside_scope=None if changed is None else [c["path"] for c in changed if not in_scope(c["path"], scope)],
+        outside_scope=None if outside is None else [p for p in outside if p not in other_session],
+        other_session=other_session,
     )
     _write(path, execution)
     return {"ok": True, "execution": execution}
+
+
+def _concurrent_scopes(project_root: Path, session_id: str, started_at) -> list[list[str]]:
+    """Scopes of other sessions' executions that overlapped this one: still active, or
+    ended after this one began. Unreadable records are skipped: they cannot claim a path."""
+    sessions = workflow_paths(Path(project_root))["sessions_dir"]
+    scopes = []
+    try:
+        candidates = sorted(p for p in sessions.iterdir() if p.is_dir() and p.name != session_id)
+    except OSError:
+        return scopes
+    for directory in candidates:
+        other = _read(_runtime_file(project_root, directory.name, EXECUTION_FILE))
+        if not isinstance(other, dict) or not isinstance(other.get("scope"), list):
+            continue
+        live = other.get("status") == "active"
+        ended = other.get("ended_at")
+        overlapped = isinstance(ended, str) and isinstance(started_at, str) and ended >= started_at
+        if live or overlapped:
+            scopes.append(other["scope"])
+    return scopes
 
 
 def current_execution(project_root: Path, session_id: str) -> dict | None:

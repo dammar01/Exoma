@@ -7,8 +7,8 @@
   "files": [
     {
       "path": "hosts/claude/CLAUDE.md",
-      "sha256": "541fd404f700d106147fb13fb761038cf5ae02152b54c23a70ad8d3b0e80a41d",
-      "bytes": 27803,
+      "sha256": "8ee8ad7e59e2e9ad0cf0626505062c361d8f44fd0c8836e96e56a21933884109",
+      "bytes": 28326,
       "merge": "merge",
       "component": "prompt_bundle"
     },
@@ -42,8 +42,8 @@
     },
     {
       "path": "hosts/claude/skills/execute.md",
-      "sha256": "f6c25cd14fa104e501117e0b25bd799279b5027317ae3dc14244ef13cbec3ea2",
-      "bytes": 6473,
+      "sha256": "ec18c092f0c9b6a6a8072859d4dd721bfd8c7e3b304ac1801cb24ea33f64c44b",
+      "bytes": 7247,
       "merge": "replace",
       "component": "prompt_bundle"
     },
@@ -91,8 +91,8 @@
     },
     {
       "path": "hosts/claude/skills/plan.md",
-      "sha256": "fcc0e0804218246ff320cc40695520133c78da2bae89ec6c29868a20e9db5334",
-      "bytes": 7409,
+      "sha256": "3314af976abe8005ca5fed20e1bec2183cd877582aa3531a251284a47f750988",
+      "bytes": 7517,
       "merge": "replace",
       "component": "prompt_bundle"
     },
@@ -133,8 +133,8 @@
     },
     {
       "path": "hosts/claude/skills/verify.md",
-      "sha256": "facf001a41a64cfd5c1dd539831c51db496859e94c496321c910f7c940423a86",
-      "bytes": 8627,
+      "sha256": "7d6ab41496efc3f0dcf4d301c816f92e691877bcdf0ca9e956ed4c5fe9f96784",
+      "bytes": 9326,
       "merge": "replace",
       "component": "prompt_bundle"
     },
@@ -427,8 +427,8 @@
     },
     {
       "path": "hosts/claude/hooks/workflow_policy.py",
-      "sha256": "3a0316f1027fb2ea1f0450a00d4abe24a7f220996d472148cb90265140e37c0d",
-      "bytes": 71869,
+      "sha256": "7cb92aca99f356de4da8919be9ff345978edba33c72dd5dd842996a42192f33e",
+      "bytes": 72779,
       "merge": "replace",
       "component": "runtime"
     },

@@ -259,7 +259,12 @@ The agent supplies test relevance and the request; runtime policy remains author
 when verify actually runs. Preparation does not read an earlier job's claimed request.
 Prepare, worker selection and test reuse compute the Git tree ID in temporary object
 storage with read access to the project's objects. Plan and execution snapshots retain
-their trees so later scope checks can compare them.
+their trees so later scope checks can compare them. While the session has an execution,
+the verify identity (selection input, reuse, follow-up pin) hashes only the files under that
+execution's `scope` (`tree_fingerprint.scope_fingerprint`), so another session's edit
+elsewhere in the shared tree does not invalidate it; execution snapshots stay whole-tree.
+Prepare refuses a request naming a command without a target (a directory or a bare prefix)
+or an assertion that does not resolve, unless `execute-end` already bound that assertion.
 
 Successful `execute-end` preserves its existing content and execution metadata and adds
 fresh `meta.policy` (`auto_verify_after_execute`, `verify_mode`), `meta.config_warnings`,
@@ -387,7 +392,7 @@ nothing in Python. The list is kept explicit so that "configured" is never mista
 [reference.md, "`.workflow/config.json`"](reference.md#workflowconfigjson).
 
 - `commands.verify_mode` (`delegated` | `syntax`; anything else warns and falls back to `delegated`)
-- `commands.verify_test_commands`, `commands.verify_test_timeout_seconds`, `commands.verify_reuse_env`, `commands.verify_reuse_files` (`core/evidence/verify_tests.py`)
+- `commands.verify_test_commands`, `commands.verify_untargeted_commands`, `commands.verify_test_timeout_seconds`, `commands.verify_reuse_env`, `commands.verify_reuse_files` (`core/evidence/verify_tests.py`)
 - `policies.fact_relevant_limit`, `policies.fact_relevant_limits`, `policies.fact_min_relevance`
 - `policies.fact_recurrence_threshold`, `policies.fact_max_claim_chars`, `policies.fact_max_facts`
 - `policies.enforcement`, `policies.write_allowed_outside_root` (read by the `execution-gate` and `status-guard` hooks and the Agy host wrapper `agy-host.py`, not by Python)
@@ -418,7 +423,7 @@ the bytes it would have to check.
 
 | Contract | Why it is unreachable from Python |
 | --- | --- |
-| `[OPTIONS]` block and the confidence triple in `/.plan` | Appear in main_agent's **output**. Since agent-workflow 3.9.0 their mechanical half is checked when main_agent records the plan (`plan-record`: one to three options, each with a `minus`, exactly one recommended; all three confidence levels; a `proceed` with open questions or `solution_path` below `high` is refused). What the prose says is still unreachable. |
+| `[OPTIONS]` block and the confidence triple in `/.plan` | Appear in main_agent's **output**. Since agent-workflow 3.9.0 their mechanical half is checked when main_agent records the plan (`plan-record`: one to three options, each with a `minus`, exactly one recommended; all three confidence levels, each `low`/`medium`/`high` or that level followed by a dash or colon and a reason, recorded as the level with the reason in `confidence_reasons`; a `proceed` with open questions or `solution_path` below `high` is refused). What the prose says is still unreachable. |
 | Per-claim attribution tags | Output-side, never routed back through the runtime. |
 | Intent detection without the `/.` prefix | Matches on the **user's** message. No Python path receives one. |
 | The words main_agent uses before verify ("done" while `verification: not_run`) | Prose, which no hook reads. The `status-guard` Stop hook reads only the reply's `[EXECUTION RESULT]` fields (`status`, `verification`) and warns when they claim more than not_run; it cannot block a message that has already been written. Opening an execution (plan `proceed` + the user's `-y` token), its file scope, project-root writes and `git commit` approval ARE enforced since agent-workflow 3.9.0 — see [reference.md, "Plan and execution state"](reference.md#plan-and-execution-state). |
@@ -441,9 +446,9 @@ Legacy callers that start an unselected job keep their original output contract.
 | Runtime phase | Main host action |
 | --- | --- |
 | Armed or selected | Read instructions, prepare verify or browser input where applicable, dispatch the selected request. |
-| Running | Wait on the original transport, inspect the bound session, or request authorized cancellation. |
+| Running | Wait on the original transport, inspect the bound session, or request authorized cancellation. The gate answers "Wait for the original runner" and refuses reads of the result. |
 | Terminal job on disk | Collect the original output. If transport was lost, `delegate-result` with the generation retrieves the same owned job. For a direct dispatch whose generation was never delivered, `delegate-select` for the same pending command returns its generation. |
-| Returned | Pass the result to the main turn. Send `delegate-ack` with the receipt from `meta.delegation` in a subsequent call. |
+| Returned | Pass the result to the main turn: open `output_path` with the file-read tool, or `cat`/`head`/`tail` on that one file (an interpreter is never a read). Send `delegate-ack` with the receipt from `meta.delegation` in a subsequent call. The gate's guidance names these steps, not the receipt. A verify pointer carries `meta.verdict`: `ok: true` means the run completed, not that it passed (exit 2 for a non-pass verdict). |
 | Collected | Assess the evidence. Report an error result and obtain user authorization before local fallback. |
 
 Dispatch replies carry the selected request ID in `meta.generation`, including admission

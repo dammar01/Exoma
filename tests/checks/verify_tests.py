@@ -40,6 +40,9 @@ def _workspace(prefixes: list[str]) -> Path:
     config_path = workflow_paths(root)["config"]
     config = read_json_file(config_path)
     config.setdefault("commands", {})["verify_test_commands"] = prefixes
+    # Fixture scripts run as the prefix itself, with no target: listed as exact untargeted
+    # commands, as a project lists its typecheck. Targeting rules have their own checks.
+    config["commands"]["verify_untargeted_commands"] = list(prefixes)
     config_path.write_text(json.dumps(config), encoding="utf-8")
     return root
 
@@ -62,6 +65,9 @@ def _test_verify_runtime_tests() -> None:
     check_timeout_observation()
     check_retention_preview()
     _check_verify_preparation()
+    _check_targeted_only()
+    _check_assertion_resolves_at_prepare()
+    _check_scope_fingerprint()
     _check_prepare_unicode_git_path()
     _check_worker_selection()
     _check_selection_roundtrip()
@@ -168,7 +174,7 @@ def _check_first_run_diagnostics() -> None:
     from exoma import cli
 
     python = f'"{sys.executable}"'
-    root = _workspace([f"{python} diagnostic.py"])
+    root = _workspace([python])
     try:
         # Fake credential-shaped data only; never read credentials to test redaction.
         fake_key = "sk-" + "A" * 24
@@ -214,7 +220,8 @@ def _check_first_run_diagnostics() -> None:
 def _check_diagnostic_limits_and_errors() -> None:
     from unittest.mock import patch
 
-    root = _workspace(["python diagnostic.py"])
+    root = _workspace(["python"])
+    (root / "diagnostic.py").write_text("pass\n", encoding="utf-8")  # the prefix names this script
     request = {"commands": ["python diagnostic.py"]}
     fake_key = "sk-" + "B" * 24
     try:
@@ -311,7 +318,8 @@ def _check_diagnostic_session_isolation() -> None:
     from concurrent.futures import ThreadPoolExecutor
     from unittest.mock import patch
 
-    root = _workspace(["python diagnostic.py"])
+    root = _workspace(["python"])
+    (root / "diagnostic.py").write_text("pass\n", encoding="utf-8")  # the prefix names this script
     try:
         def run(index):
             return verify_tests.run_tests(root, {"commands": ["python diagnostic.py"]},
@@ -598,9 +606,15 @@ def _check_selection_roundtrip() -> None:
         assert_true(verdict["verdict"] == "pass" and result["meta"]["runtime_tests"]["reused"] == 1,
                     "an exact execute pass and a fresh integration pass cover the same input")
         _request(root, bound)
+        # Outside the plan's files (another session's edit, typically): the identity is the
+        # execution's scope, so this session's selection still holds.
         (root / "changed.py").write_text("value = 1\n", encoding="utf-8")
+        assert_true(verify_tests.prepare(root, "s1")["meta"]["request"]["status"] == "valid",
+                    "an edit outside the execution scope leaves the selection bound")
+        (root / "tests" / "checks").mkdir(parents=True, exist_ok=True)
+        (root / "tests" / "checks" / "changed.py").write_text("value = 1\n", encoding="utf-8")
         assert_true(verify_tests.prepare(root, "s1")["meta"]["request"]["status"] == "invalid"
-                    and _verify(root)[1]["verdict"] == "incomplete", "tree drift requires reselection")
+                    and _verify(root)[1]["verdict"] == "incomplete", "drift inside the scope requires reselection")
         failed = f"{python} -c exit(1)"
         extended = dict(selected, tier="full", obligations=selected["obligations"] + [
             {"id": "all", "behavior": "all callers work", "due": "verify", "commands": [failed]}])
@@ -640,6 +654,9 @@ def _check_verify_preparation() -> None:
 
     root = _workspace(["python check.py"])
     try:
+        # The prefix names one project script, so a call under it is targeted by itself.
+        for script in ("check.py", "other.py"):
+            (root / script).write_text("pass\n", encoding="utf-8")
         marker = workflow_paths(root, "s1")["runtime_dir"] / "delegated.marker"
         marker.parent.mkdir(parents=True, exist_ok=True)
         marker.write_text('{"command":"verify"}', encoding="utf-8")
@@ -735,6 +752,149 @@ def _check_verify_preparation() -> None:
         config_path.unlink()
         assert_true(verify_tests.prepare(root, "s1")["meta"]["policy"]["verify_mode"] == "delegated",
                     "missing config retains delegated defaults")
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+
+
+def _check_targeted_only() -> None:
+    """A verify test names what it tests; a whole suite is the user's to run by hand.
+
+    In v1.3.0 any argv after a configured prefix passed, so `php artisan test
+    tests/Feature/Api/V1` ran a whole directory past the 900 s limit on every round."""
+    root = _workspace(["php artisan test", "npm run typecheck", "python tests/run.py"])
+    try:
+        (root / "tests" / "Feature" / "Api").mkdir(parents=True)
+        (root / "tests" / "Feature" / "Api" / "UserTest.php").write_text("<?php\n", encoding="utf-8")
+        (root / "tests" / "run.py").write_text("pass\n", encoding="utf-8")
+        config_path = workflow_paths(root)["config"]
+        config = read_json_file(config_path)
+        config["commands"]["verify_untargeted_commands"] = ["npm run typecheck"]
+        config_path.write_text(json.dumps(config), encoding="utf-8")
+        prefixes, _ = verify_tests._policy(root)
+        untargeted = verify_tests._untargeted(root)
+
+        def error(command):
+            return verify_tests._command_error(command, verify_tests._split(command), prefixes, root, untargeted)
+
+        for command in ("php artisan test tests/Feature/Api/UserTest.php", "php artisan test --filter=UserTest",
+                        "php artisan test --filter UserTest", "php artisan test tests/Feature/Api/UserTest.php::it_works",
+                        "npm run typecheck"):
+            assert_true(error(command) is None, f"targeted or listed untargeted command passes: {command}")
+        directory = error("php artisan test tests/Feature/Api")
+        bare = error("php artisan test")
+        assert_true(directory and "directory" in directory and "manually" in directory,
+                    f"a directory target is a whole suite: {directory}")
+        assert_true(bare and "no test target" in bare and "verify_untargeted_commands" in bare,
+                    f"a bare prefix is a whole suite: {bare}")
+        assert_true(error("npm run typecheck --watch") and error("php artisan test tests/Missing.php"),
+                    "an untargeted command matches exactly; a missing file is no target")
+        # A runner script at the end of the prefix is no target: its default is the whole suite.
+        assert_true(error("python tests/run.py") and error("python tests/run.py --keep-going")
+                    and error("python tests/run.py --only gate-prompt-field") is None,
+                    "a script prefix needs a selector such as --only, never runs bare")
+        piped = error("php artisan test --filter=A|B")
+        assert_true(piped and ".cmd shim" in piped and "one command per selector" in piped,
+                    f"a selector alternation is refused with the way round it: {piped}")
+        _request(root, {"commands": ["php artisan test tests/Feature/Api"], "reason": "r"})
+        diagnostic = verify_tests.prepare(root, "s1")["meta"]
+        outcome = verify_tests.run_tests(root, {"commands": ["php artisan test tests/Feature/Api"]})[0]
+        assert_true(diagnostic["request"]["status"] == "invalid" and outcome["status"] == "refused"
+                    and diagnostic["policy"]["untargeted_commands"] == [["npm", "run", "typecheck"]],
+                    "prepare and the actual run refuse the same whole-suite command")
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+
+
+def _check_scope_fingerprint() -> None:
+    """The scoped identity follows the plan's files only: another session's edit elsewhere
+    in the shared tree no longer reads as this session's input changing (v1.3.0 hashed the
+    whole tree, so it failed with "verification input changed after dispatch")."""
+    import subprocess
+
+    from exoma.core.evidence.tree_fingerprint import scope_fingerprint
+
+    root = Path(tempfile.mkdtemp(prefix="scope-fp-"))
+    try:
+        subprocess.run(["git", "-C", str(root), "init", "-q"], check=True, **no_console())
+        (root / "src").mkdir()
+        (root / "src" / "a.py").write_text("a = 1\n", encoding="utf-8")
+        (root / "other.py").write_text("b = 1\n", encoding="utf-8")
+        (root / "checks").mkdir()
+        (root / "checks" / "one_test.py").write_text("x = 1\n", encoding="utf-8")
+        globbed = scope_fingerprint(root, ["checks/*_test.py"])
+        (root / "checks" / "one_test.py").write_text("x = 2\n", encoding="utf-8")
+        assert_true(globbed and scope_fingerprint(root, ["checks/*_test.py"]) != globbed,
+                    "an edit to a file a glob scope entry matches changes the digest")
+        scope = ["src", "tests/new_test.py"]
+        first = scope_fingerprint(root, scope)
+        (root / "other.py").write_text("b = 2\n", encoding="utf-8")
+        assert_true(first and scope_fingerprint(root, scope) == first, "an edit outside the scope keeps the digest")
+        (root / "src" / "a.py").write_text("a = 2\n", encoding="utf-8")
+        second = scope_fingerprint(root, scope)
+        assert_true(second != first, "an edit inside a scoped directory changes the digest")
+        (root / "tests").mkdir()
+        (root / "tests" / "new_test.py").write_text("pass\n", encoding="utf-8")
+        assert_true(scope_fingerprint(root, scope) != second, "creating a scoped file that was missing changes it")
+        assert_true(scope_fingerprint(root, []) is None, "no scope, no scoped digest: the whole tree counts")
+
+        # The mode Git records counts like the bytes: the working tree's executable bit where
+        # core.filemode holds, the index mode on a Windows checkout (filemode off).
+        git = ["git", "-C", str(root)]
+        (root / "src" / "run.sh").write_text("echo ok\n", encoding="utf-8")
+        subprocess.run([*git, "add", "src/run.sh"], check=True, **no_console())
+        plain = scope_fingerprint(root, ["src"])
+        if os.name == "nt":
+            subprocess.run([*git, "update-index", "--chmod=+x", "src/run.sh"], check=True, **no_console())
+        else:
+            os.chmod(root / "src" / "run.sh", 0o755)
+        assert_true(scope_fingerprint(root, ["src"]) != plain, "an executable-bit change alone changes the digest")
+
+        # A gitlink is its commit, not the directory's bytes: moving it changes the digest.
+        def link(commit):
+            subprocess.run([*git, "update-index", "--add", "--cacheinfo", f"160000,{commit},src/sub"],
+                           check=True, **no_console())
+            return scope_fingerprint(root, ["src"])
+
+        assert_true(link("1" * 40) != link("2" * 40), "a submodule moved to another commit changes the digest")
+        # An uninitialized submodule: its directory exists without a .git of its own, where
+        # `rev-parse HEAD` would answer with the enclosing repository's HEAD.
+        subprocess.run([*git, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty",
+                        "-m", "base"], check=True, **no_console())
+        (root / "src" / "sub").mkdir()
+        assert_true(link("3" * 40) != link("4" * 40),
+                    "an uninitialized submodule directory hashes its staged gitlink, not the parent's HEAD")
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+
+
+def _check_assertion_resolves_at_prepare() -> None:
+    """An assertion pointer is resolved before tests run, unless execute-end bound it.
+
+    v1.3.0 checked only the pointer's shape; one naming a missing line surfaced after the
+    tests, when the follow-up could not bind it. A pointer execute-end already bound keeps
+    its baseline when the line is later removed: that is the follow-up's to judge."""
+    from unittest.mock import patch
+
+    root = _workspace([])
+    try:
+        (root / "check.py").write_text("\nassert quantity(-2) == 0\n", encoding="utf-8")
+
+        def request(ref):
+            item = {"id": "quantity", "due": "verify", "behavior": "clamp", "commands": [], "assertion": ref}
+            return {"commands": [], "reason": "r", "selection_input": "fp",
+                    "selection": {"version": 1, "execution_id": "e1", "tier": "targeted", "reason": "r",
+                                  "obligations": [item]}}
+
+        with patch.object(verify_tests.execution, "selection_error", return_value=None):
+            ok = verify_tests._selection_request(request("check.py:2"), {}, "fp", root)
+            blank = verify_tests._selection_request(request("check.py:1"), {}, "fp", root)
+            missing = verify_tests._selection_request(request("gone.py:3"), {}, "fp", root)
+            bound = verify_tests._selection_request(request("gone.py:3"), {"assertion_baselines": {"quantity": {}}},
+                                                    "fp", root)
+        assert_true("invalid" not in ok, f"a resolvable assertion passes: {ok}")
+        assert_true("does not resolve" in blank.get("invalid", "") and "does not resolve" in missing.get("invalid", ""),
+                    f"a blank or missing line is refused before any test: {blank} {missing}")
+        assert_true("invalid" not in bound, "an assertion execute-end bound is left to the follow-up")
     finally:
         shutil.rmtree(root, ignore_errors=True)
 
@@ -1551,7 +1711,7 @@ def _check_pre_checkpoint_crash_recovery() -> None:
     from exoma.core.runtime import execution
 
     python = f'"{sys.executable}"'
-    root = _workspace([f"{python} counter.py"])
+    root = _workspace([python])
     try:
         for args in (["init", "-q"], ["config", "user.name", "Test"], ["config", "user.email", "t@example.invalid"]):
             subprocess.run(["git", *args], cwd=root, check=True, capture_output=True, **no_console())
@@ -1768,7 +1928,7 @@ def _test_verify_reuses_unchanged_runs() -> None:
     import subprocess
 
     python = f'"{sys.executable}"'
-    root = _workspace([f"{python} counter.py"])
+    root = _workspace([python])
     git = ["git", "-C", str(root), "-c", "user.name=t", "-c", "user.email=t@t"]
     try:
         subprocess.run([*git, "init", "-q"], check=True, **no_console())
@@ -1906,7 +2066,7 @@ def _check_verify_reuse_identity() -> None:
     import subprocess
 
     python = f'"{sys.executable}"'
-    root = _workspace([f"{python} counter.py"])
+    root = _workspace([python])
     git = ["git", "-C", str(root), "-c", "user.name=t", "-c", "user.email=t@t"]
     try:
         subprocess.run([*git, "init", "-q"], check=True, **no_console())
@@ -2174,7 +2334,7 @@ def _check_verify_reuse_identity() -> None:
                                 "changes to a non-UTF-8 listed file invalidate the identity")
                 finally:
                     odd.unlink()
-        with patch.object(verify_tests, "reuse_identity", lambda *_: (_ for _ in ()).throw(UnicodeError("x"))):
+        with patch.object(verify_tests, "reuse_identity", lambda *_, **__: (_ for _ in ()).throw(UnicodeError("x"))):
             out = verify_tests.run_and_record(root, "s1", [full])
         assert_true(out["fingerprint"] is None and out["outcomes"] and not markers(),
                     f"an identity that cannot be taken records an unreusable run: {out}")
@@ -2402,11 +2562,11 @@ def _check_reusable_rechecks_after_reading() -> None:
         def interleave(writer):
             busy = []
 
-            def identity(project_root):
+            def identity(project_root, current=None):
                 if not busy:
                     busy.append(True)
                     writer()
-                return real_identity(project_root)
+                return real_identity(project_root, current)
 
             return patch.object(verify_tests, "_identity", identity)
 

@@ -707,10 +707,14 @@ def precision_read(target, limit, root, rt_dir, marker_key):
         return False, False
 
 
-# `cat <one file>` (Get-Content/type in PowerShell): the shell spelling of a Read, allowed
-# only where a Read is allowed without a quota — what the host may always read. One path,
-# bare or single-quoted, nothing else on the line.
-_READ_ONE = re.compile(r"\s*(?:cat|type|Get-Content|gc)\s+(?:'([^'\r\n]*)'|([^\s'\"$`;|&<>(){}*?\[\]]+))\s*")
+# `cat <one file>` (Get-Content/type in PowerShell), or `head`/`tail` with at most one count
+# (`-n N`, `-c N`, `-N`): the shell spelling of a Read, allowed only where a Read is allowed
+# without a quota — what the host may always read. One path, bare or single-quoted, nothing
+# else on the line. An interpreter (`python -c`, `node -e`) is never a read: it can do anything.
+_READ_ONE = re.compile(
+    r"\s*(?:cat|type|Get-Content|gc|(?:head|tail)(?:\s+-[nc]\s*[0-9]{1,9}|\s+-[0-9]{1,9})?)"
+    r"\s+(?:'([^'\r\n]*)'|([^\s'\"$`;|&<>(){}*?\[\]]+))\s*"
+)
 
 
 def shell_read_one(command):
@@ -1487,6 +1491,14 @@ def collection_guidance(marker, runner, session):
     if marker.get("phase") == "selected":
         return "Dispatch the selected request: %s %s --session '%s' --request '%s' --task '<task>'" % (
             runner, marker["command"], session, marker["generation"])
+    if marker.get("phase") == "returned":
+        # The runner has finished: waiting is no longer the step. The receipt stays out of
+        # this text so an acknowledgement still needs the pointer the runner printed.
+        return ("The runner has returned its result. Open its output_path (result.json) with your file-read "
+                "tool (or `cat`/`head`/`tail` on that one file), then acknowledge the receipt from the runner's "
+                "pointer: %s delegate-ack --session '%s' --task '<receipt>'. Pointer lost: "
+                "%s delegate-result --session '%s' --task '%s' prints it again.") % (
+                    runner, session, runner, session, marker["generation"])
     return ("Wait for the original runner. To retrieve its output: %s delegate-result --session '%s' --task '%s'. "
             "Return the result to the main turn, then acknowledge its receipt with delegate-ack.") % (
                 runner, session, marker["generation"])

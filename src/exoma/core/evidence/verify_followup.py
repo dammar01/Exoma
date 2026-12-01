@@ -42,7 +42,7 @@ def bind_current(root, current, round_id=None):
     from exoma.core.evidence import verify_tests
 
     if current and current.get("execution_id"):
-        return binding(current, round_id, input_id=verify_tests._identity(root))
+        return binding(current, round_id, input_id=verify_tests._identity(root, current))
     return None
 
 
@@ -270,7 +270,7 @@ def bind_assertions(root, execution, coverage, outcomes):
             return False
         needs_fresh_input = needs_fresh_input or covered
     if needs_fresh_input and (coverage.get("inputs_changed") or not fingerprint
-                              or verify_tests._identity(root) != fingerprint):
+                              or verify_tests._identity(root, execution) != fingerprint):
         return False
     if additions:
         execution.setdefault("assertion_baselines", {}).update(additions)
@@ -401,7 +401,7 @@ def publish(root, execution, pin, result):
         from exoma.core.evidence import verify_tests
 
         if ((fingerprint and pin["input"] != fingerprint)
-                or verify_tests._identity(root) != pin["input"]):
+                or verify_tests._identity(root, execution) != pin["input"]):
             raise ValueError("verification input changed after dispatch; prepare a new round")
     events = []
     by_index = {item["blocker"]: item for item in observed if type(item.get("blocker")) is int}

@@ -74,7 +74,7 @@ BOUNDED (break it = invalid output):
 You MUST try to close resolvable_uncertainties FIRST before asking the user; leave only open_questions for the user.
 Record the plan in the runtime — every time a [PLAN] is issued or changes (including after open_questions answers):
   write `<work_dir>/.workflow/data/sessions/<MAIN_SESSION_ID>/runtime/plan.input.json`:
-  {"task", "decision", "confidence": {problem_understanding, root_cause, solution_path},
+  {"task", "decision", "confidence": {problem_understanding, root_cause, solution_path}  (each `low|medium|high`, optionally `high — <reason>`; the level is recorded, the reason kept beside it),
    "open_questions": [...], "options": [{"name", "plus", "minus", "recommended"}], "files": [<execution scope>]}
   then: bash '<work_dir>/.workflow/run.sh' plan-record{{MAIN_HOST_OPTION}} --session '<MAIN_SESSION_ID>' --task '<that path>'
 The runtime REFUSES a `proceed` that still has open_questions, solution_path < high, empty

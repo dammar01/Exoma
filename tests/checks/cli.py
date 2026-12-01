@@ -97,3 +97,11 @@ def _test_cli_script_reaches_its_exit_code() -> None:
             and json.loads(out_file.read_text(encoding="utf-8"))["digest"] == {"summary": "big"},
             f"path-only CLI pointer must stay compact and archive full JSON: {ptr}",
         )
+        assert_true("verdict" not in ptr["meta"], "a non-verify pointer carries no verdict")
+        # A completed verify is `ok: true` whatever it found; the pointer names the verdict
+        # so `ok` is not read as a pass (the exit status is 2 for a non-pass verdict).
+        verified = dict(sample, meta={**sample["meta"], "prompt_id": "p2", "verdict": "fail",
+                                      "delegation": {"generation": "g2", "receipt": "r2", "command": "verify"}})
+        _, verify_ptr = archive_and_pointer_result(verified, project_root=root, session_id="s1", command="await")
+        assert_true(verify_ptr["ok"] is True and verify_ptr["meta"]["verdict"] == "fail",
+                    f"a verify pointer carries its verdict beside ok: {verify_ptr}")

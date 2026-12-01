@@ -236,6 +236,11 @@ def archive_and_pointer_result(
             pointer["receipt"] = delegation["receipt"]
         if delegation.get("generation"):
             pointer["generation"] = delegation["generation"]
+    # A verify pointer says `ok: true` for a run that completed, whatever it found; its exit
+    # status is 2 when the verdict is not a pass. The verdict rides on the pointer so a
+    # caller reading only the pointer sees why, instead of taking `ok` for a pass.
+    if isinstance(meta.get("verdict"), str):
+        pointer_meta["verdict"] = meta["verdict"]
     if not pointer["ok"]:
         err_type = meta.get("error_type")
         next_action = meta.get("next_action")

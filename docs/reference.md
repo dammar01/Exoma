@@ -85,7 +85,16 @@ A closed set in `core/evidence/contract.py` `ERROR_TYPES`; `make_error` rejects 
 | Job, session, workspace | `job_already_running`, `job_submit_error`, `worker_capacity`, `runtime_lock`, `session_state_error`, `routing_error`, `recursion_refused`, `workflow_init_error`, `workflow_upgrade_error`, `sweep_git_error`, `budget_exceeded` |
 | Promote and knowledge | `promote_input_missing`, `promote_input_unreadable`, `promote_existing_unreadable`, `promote_not_on_branch`, `promote_not_production_branch`, `promote_write_rejected`, `invalid_knowledge`, `secret_shaped_content`, `ignored_source`, `ignored_destination` |
 | Project tests (`test`) | `test_input_invalid`, `test_not_configured`, `tests_failed` |
+| Task attachments | `unreadable_attachment`, `main_agent_read_required` |
 | Other | `unknown` |
+
+Task attachments are checked before any provider call for `explore`, `plan`, `analyze` and
+`verify` (`core/provider/result_prep.find_unreadable_attachments`). Only an existing file counts:
+a path that names nothing, or a glob, is prose and passes. `unreadable_attachment`: a binary or
+PDF file the read-only text second agent cannot read; extract the text first. `main_agent_read_required`:
+an existing file outside the project root, which the second agent must not see. It is not a
+proxy failure: acknowledge the receipt, read the paths in `meta.attachments` as the main agent,
+and re-dispatch with those paths removed and only the needed facts stated in the task.
 
 `recursion_refused`: the process carries `WORKFLOW_AGENT_ROLE=second_agent` (every provider adapter sets it on its child) and asked for `explore`, `plan`, `analyze`, `verify`, `verify-browser`, `submit`, `await`, `worker`, `plan-record`, `execute-begin`, `execute-end` or `test`. Refused in `cli.main` after argument parsing, at `run()` entry, and at `submit()` entry, the one path to a job and a worker spawn (so `exoma check --wait` reclaiming a pending job spawns nothing either), before any session, job or file side effect. The stalled-job probe (`check_stalled_job`, reached from `check --wait`) is a provider call too: for a marked caller the probe of a live worker is skipped and the job keeps waiting, not reaped on the probe's word (a worker whose process is gone is still reaped, which calls no provider); `meta.command` (and `meta.job_command` for `submit`/`await`) names the request, and the exit status follows the usual mapping (1, or 2 for `verify`). Read-only commands (`inspect`, `status`, `result`, `report`, `audit`, ...) stay open, as do local commands outside that list such as `doctor` (which writes its own report). The marker stops inherited recursion when the host and the second agent are the same CLI; it is not a security boundary, since a child that can run commands can unset it ([Security](security.md)).
 
@@ -1456,7 +1465,8 @@ The following keys actually change the Python runtime's (or a shipped hook's) be
 | Key | Default | Meaning |
 |---|---|---|
 | `commands.verify_mode` | `"delegated"` | `delegated` = full second_agent verification. `syntax` = local parse check only. Unknown values fall back to `delegated` |
-| `commands.verify_test_commands` | `[]` | test command prefixes the runtime may run for `/.verify` (e.g. `["python tests/run.py", "php artisan test"]`). Empty = no tests run; requested tests are reported as not run |
+| `commands.verify_test_commands` | `[]` | test command prefixes the runtime may run for `/.verify` (e.g. `["python tests/run.py", "php artisan test"]`). Empty = no tests run; requested tests are reported as not run. A command under a prefix must name a target (see **Tests in `delegated` mode**) |
+| `commands.verify_untargeted_commands` | `[]` | exact commands the runtime may run without a target, such as `npm run typecheck` or `ruff check`. Matched token for token, independent of the prefixes; anything else without a target is refused as a whole suite |
 | `commands.verify_test_timeout_seconds` | `900` | time limit per test command |
 | `commands.verify_reuse_env` | `["WORKFLOW_*", "EXOMA_*", "PYTEST_*", "CI", "NODE_ENV", "APP_ENV"]` | environment variable name patterns hashed into the identity a `run.sh test` pass is reused under |
 | `commands.verify_reuse_files` | `[".env", ".env.*"]` | globs under the project root (inputs Git ignores) hashed into that identity |
@@ -1810,7 +1820,11 @@ A closure proposal needs a matching behavior and assertion plus fresh passing re
 for all required commands. The execution keeps the original assertion receipt for each
 obligation, including later rounds after a finding closes. Changing or removing that
 assertion leaves verify-due coverage open. Release-due gaps remain in the coverage report.
-If the declared assertion cannot be read at `execute-end`, its baseline stays unbound.
+If the declared assertion cannot be read at `execute-end`, its baseline stays unbound and
+`execute-end` names that obligation in `meta.assertion_warnings`. `verify-prepare` (and the
+verify run) then refuse the request while such an assertion still does not resolve to a
+non-empty line of a tracked, non-secret project file, before any test runs. An assertion
+`execute-end` did bind is left to the follow-up even if its line is later removed.
 Older selections with a null receipt follow the same rule. An unambiguous receipt
 from the obligation's finding history takes precedence. Conflicting history keeps
 coverage open. Without historical evidence, the first readable assertion can bind
@@ -1932,7 +1946,19 @@ So `auto_verify_after_execute: false` does not turn off `/.verify`; it only prev
   `{"commands": [...], "reason": "..."}`, at most 5 — and then run by the **runtime** after the
   review returns (`core/evidence/verify_tests.py`). A command only runs when it starts with one of the
   prefixes in `commands.verify_test_commands`, without a shell (`&&`, pipe, redirect, `$(` are rejected),
-  one at a time, each under `commands.verify_test_timeout_seconds`. The results are
+  one at a time, each under `commands.verify_test_timeout_seconds`. It must also name what it
+  tests: the matched prefix ends in inline code (`-c`, `-e`, `--eval`), or an argument after the
+  prefix is an existing test file inside the root (`file::test` too) or a selector option
+  (`--filter`, `--tests`, `-k`, `-t`, `--testNamePattern`, `--grep`, `-g`, `-run`, `--only`). A
+  script at the end of the prefix is not a target: `python tests/run.py` is a runner whose
+  default is the whole suite, so it needs `--only <suite>` (or an exact untargeted entry). A directory, or nothing, after the prefix runs a whole suite and is
+  refused: a full suite is the user's to run by hand, and a missing full-suite run is not a gap
+  once the targeted commands pass. Commands that take no target (typecheck, lint) run only when
+  listed exactly in `commands.verify_untargeted_commands`. A `|` inside an argument
+  (`--filter=A|B`) is refused too, with its own message: no shell runs the command, but a Windows
+  `.cmd`/`.bat` shim (`npx`, `bun`, `npm`) hands its arguments to `cmd.exe`, which would read the
+  `|` as a pipe; write one command per selector value instead. `verify-prepare` and the run apply
+  the same check. The results are
   written to a `[VERIFICATION]` block the second agent never sees: each command becomes a
   `checks_run` `runtime: ...` line; one that fails or cannot be run becomes a blocking
   finding (`origin: unknown`, fail closed); a command cut off by
@@ -1982,8 +2008,20 @@ So `auto_verify_after_execute: false` does not turn off `/.verify`; it only prev
   **Tests already run.** `run.sh test --session <id> --task '<command>'` (`--task` may be a JSON
   list, at most 5) runs commands under the same policy (allowlist, no shell, timeout) and appends
   each non-refused outcome to `sessions/<id>/verify/test-runs.jsonl` with `fingerprint`, the reuse
-  identity (`verify_tests.reuse_identity`): a sha256 over the Git tree id of the working tree's content
-  outside `.workflow/` (`core/evidence/tree_fingerprint.py`: `git add -A` into a copy of the index that
+  identity (`verify_tests.reuse_identity`). While the session has an execution, its tree part is
+  scoped to that execution: a sha256 over each Git-visible file's mode and bytes as Git would
+  record them (the executable bit from the working tree where `core.filemode` holds, the index
+  mode on a checkout where it is off, as on Windows; a symlink's target; a submodule's
+  checked-out commit, not its directory) for every Git-visible file (tracked, or
+  untracked and not ignored) the execution's `scope` covers — the latest recorded plan's `files`,
+  since a revised plan opens a new execution — matched by the execution gate's own rule (the
+  file, a directory above it, or a glob such as `tests/*.py`; case-folded on Windows), with a
+  scope entry that matches nothing recorded as missing (`tree_fingerprint.scope_fingerprint`). An edit elsewhere in the shared tree, typically
+  another session's, then leaves this session's selection, reuse and follow-up pin valid instead
+  of failing with "verification input changed after dispatch". The cost: a file a test reads
+  that the plan does not list (an indirect dependency) is outside the identity, so list it in
+  the plan's `files`. Without an execution, the tree part is the Git tree id of the working tree's
+  content outside `.workflow/` (`core/evidence/tree_fingerprint.py`: `git add -A` into a copy of the index that
   keeps its mtime, so Git's racy-entry check still catches a same-size edit, then `git write-tree`;
   `assume-unchanged` and `skip-worktree` are cleared on the copy first, one `update-index` option per
   call, and the copy's mtime put back, because Git never reads a flagged entry's file and an edit to
@@ -2173,9 +2211,9 @@ Since agent-workflow 3.9.0 the plan → `/.execute -y` → `/.verify` chain is r
 
 | Command | Reads | Writes | Refuses with |
 |---|---|---|---|
-| `plan-record <path>` | the plan JSON at `<path>` | `plan.json` (with `base_tree`) | `plan_invalid`: `decision: proceed` with open questions, `solution_path` below `high`, an empty `files` scope, an option without `minus`, or not exactly one recommended option; `plan_input_missing`, `plan_input_unreadable` |
+| `plan-record <path>` | the plan JSON at `<path>`; a confidence value may be `high — <reason>` (level kept, reason stored in `confidence_reasons`) | `plan.json` (with `base_tree`) | `plan_invalid`: `decision: proceed` with open questions, `solution_path` below `high`, an empty `files` scope, an option without `minus`, or not exactly one recommended option; `plan_input_missing`, `plan_input_unreadable` |
 | `execute-begin` | `plan.json`, `execute.token` | `execution.json` (`status: active`, `verification: not_run`, `scope` = the plan's `files`, `plan_revision`, `begin_tree`, `changed_since_plan`); consumes the token | `execute_no_plan`, `execute_plan_not_proceed`, `execute_not_approved` (no `execute.token` younger than 15 minutes bound to the current plan revision, scope and session; a legacy/unbound or copied token; a token already consumed; the plan re-recorded — even unchanged — before or during opening); `runtime_lock` when the session's execution transaction cannot be acquired in time or its state cannot be read or written |
-| `execute-end` | `execution.json` | `status: implemented`, `end_tree`, `changed_files`, `outside_scope` | `execution_not_active` |
+| `execute-end` | `execution.json` | `status: implemented`, `end_tree`, `changed_files`, `outside_scope`, `other_session`, `assertion_warnings` (with a selection) | `execution_not_active` |
 | `verify` (delegated or syntax) | — | `verification`: `pass`, `fail`, `incomplete`, or `syntax_only`; `changed_since_execute` | — |
 
 **Tree snapshots.** `base_tree`, `begin_tree` and `end_tree` are Git tree ids of the working
@@ -2186,7 +2224,11 @@ tree already carried: one `{status, path}` per file (`A`, `M`, `D`, `T`; the pat
 project root). `changed_since_plan`: plan to `execute-begin`. `changed_files`: `execute-begin` to
 `execute-end`. `outside_scope`: the `changed_files` paths the plan's `files` do not cover, by the
 `execution-gate` rule (the file, a directory above it, or a glob) — written through any tool,
-Bash included, which the hook never sees. `changed_since_execute`: `execute-end` to a finished
+Bash included, which the hook never sees. The snapshots cover the shared working tree, so they
+also hold another session's edits: a path the plan does not cover but another session's
+execution scope does (an execution still active, or one that ended after this one began) is
+listed in `other_session` instead of `outside_scope`. A path no scope covers stays in
+`outside_scope`. `changed_since_execute`: `execute-end` to a finished
 verify, also put in that verify's `meta` when non-empty. `execute-end`'s `content` names the count
 and the out-of-scope paths. A snapshot that cannot be taken or compared (no Git, or `git gc`
 pruned an unreferenced tree) makes the list `null`: unknown, never "nothing changed". Like test

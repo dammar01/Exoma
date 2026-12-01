@@ -368,6 +368,19 @@ def _test_error_types_are_registered() -> None:
             len(find_unreadable_attachments(root, f"Analyze {outside} and docs/uat.pdf")) == 2,
             "explicit binary/PDF and outside-root attachments must be detected",
         )
+        # Only a file that exists is handed over; a path that names nothing, or a glob, is prose.
+        missing = Path(tmp) / "gone" / "notes.md"
+        assert_true(
+            find_unreadable_attachments(root, f"Compare {missing}, ../other/*.py and {Path(tmp)}/x/[ab].txt") == [],
+            "nonexistent outside-root paths and globs are not attachments",
+        )
+        config = Path(tmp) / "config.toml"
+        config.write_text("model = 'x'\n", encoding="utf-8")
+        named = find_unreadable_attachments(root, f"Check how {config} sets the model")
+        assert_true(
+            len(named) == 1 and named[0]["reason"] == "outside_project_root" and named[0]["exists"],
+            f"an existing outside-root text file is reported for the main agent to read: {named}",
+        )
         assert_true(
             find_unreadable_attachments(root, "Check whether PDFs are supported in general") == [],
             "generic prose mentioning PDFs without a file path must not trigger preflight error",

@@ -32,6 +32,10 @@ def default_commands() -> dict:
         # those starting with one of these prefixes, without a shell. Empty: nothing runs,
         # and a requested test is reported as not run.
         "verify_test_commands": [],
+        # A command under those prefixes must name what it tests (a test file, `file::test`,
+        # or a selector such as --filter/-k/-t/--grep/-run): a whole suite is the user's to
+        # run by hand. Commands that take no target (typecheck, lint) are listed here exactly.
+        "verify_untargeted_commands": [],
         "verify_test_timeout_seconds": 900,
         # what a `run.sh test` pass is reused under, besides the Git-visible tree and
         # .workflow/config.json (verify_tests.reuse_identity): environment variable name
@@ -275,7 +279,7 @@ def verification_settings(project_root: Path) -> tuple[dict, list[str]]:
     expand the test allowlist or silently opt into automatic verification.
     """
     keys = ("verify_mode", "auto_verify_after_execute", "verify_test_commands",
-            "verify_test_timeout_seconds")
+            "verify_untargeted_commands", "verify_test_timeout_seconds")
     defaults = default_commands()
     settings = {key: defaults[key] for key in keys}
     warnings = []
@@ -298,7 +302,7 @@ def verification_settings(project_root: Path) -> tuple[dict, list[str]]:
             valid = isinstance(value, str) and value in VERIFY_MODES
         elif key == "auto_verify_after_execute":
             valid = isinstance(value, bool)
-        elif key == "verify_test_commands":
+        elif key in ("verify_test_commands", "verify_untargeted_commands"):
             valid = isinstance(value, list) and all(isinstance(item, str) for item in value)
         else:
             valid = isinstance(value, int) and not isinstance(value, bool) and value > 0

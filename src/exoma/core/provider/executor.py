@@ -1608,13 +1608,28 @@ class Executor:
 
         if normalized_command in ("explore", "plan", "analyze", "verify"):
             bad_attachments = find_unreadable_attachments(project_root, task)
-            if bad_attachments:
-                names = ", ".join(item["path"] for item in bad_attachments[:3])
+            binary = [item for item in bad_attachments if item["reason"] == "binary_attachment"]
+            if binary:
+                names = ", ".join(item["path"] for item in binary[:3])
                 return make_error(
                     "unreadable_attachment",
-                    f"task references binary/PDF or outside-root attachment(s) that the read-only text second_agent cannot inspect: {names}",
+                    f"task references binary/PDF file(s) that the read-only text second_agent cannot inspect: {names}",
                     next_action=(
-                        "Extract text from the PDF/binary or copy needed text excerpts inside the project workspace, then retry without binary/outside-root attachments."
+                        "Extract text from the PDF/binary or copy needed text excerpts inside the project workspace, then retry without the binary file."
+                    ),
+                    meta={"command": normalized_command, "attachments": bad_attachments},
+                )
+            if bad_attachments:
+                # Refused before any provider call: the second agent never receives the path.
+                # Not a proxy failure — the main agent reads these itself once the delegation
+                # is acknowledged, then re-dispatches with only the facts it needs.
+                names = ", ".join(item["path"] for item in bad_attachments[:3])
+                return make_error(
+                    "main_agent_read_required",
+                    f"task names file(s) outside the project root that the second_agent must not see: {names}",
+                    next_action=(
+                        "Acknowledge this result, read the listed file(s) yourself as the main agent, then re-dispatch "
+                        "with the path removed and only the facts the second agent needs stated in the task."
                     ),
                     meta={"command": normalized_command, "attachments": bad_attachments},
                 )

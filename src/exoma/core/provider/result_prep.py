@@ -121,12 +121,23 @@ def unreachable_readable_paths(project_root: Path, content: str) -> list[str]:
     return readable
 
 
+_GLOB_CHARS = frozenset("*?[]")
+
+
 def find_unreadable_attachments(project_root: Path, task: str) -> list[dict]:
-    """Detect explicit binary/PDF or outside-root file attachments referenced in `task`."""
+    """Existing files named in `task` that the second agent must not be handed.
+
+    `binary_attachment`: a binary/PDF file, anywhere; the read-only text agent cannot read
+    it. `outside_project_root`: a file outside the project; the second agent must not see
+    it, so the main agent reads it itself (executor: `main_agent_read_required`). A path
+    that does not exist, or a glob, names nothing to hand over and is ignored.
+    """
     root = Path(project_root).resolve()
     issues: list[dict] = []
     seen: set[str] = set()
     for token in _extract_path_candidates(task):
+        if _GLOB_CHARS.intersection(token):
+            continue
         expanded = token
         if token == "~" or token.startswith(("~/", "~\\")):
             expanded = str(Path.home() / token[2:])
@@ -141,25 +152,24 @@ def find_unreadable_attachments(project_root: Path, task: str) -> list[dict]:
         except (OSError, ValueError):
             continue
         inside = candidate == root or root in candidate.parents
-        exists = candidate.is_file()
         key = str(candidate)
-        if key in seen:
+        if key in seen or not candidate.is_file():
             continue
-        if ext in _BINARY_ATTACHMENT_EXTS and (exists or has_explicit_prefix or has_dir_sep):
+        if ext in _BINARY_ATTACHMENT_EXTS:
             seen.add(key)
             issues.append({
                 "path": token,
                 "reason": "binary_attachment",
                 "inside_root": inside,
-                "exists": exists,
+                "exists": True,
             })
-        elif not inside and (exists or (has_explicit_prefix and ext)):
+        elif not inside:
             seen.add(key)
             issues.append({
                 "path": token,
                 "reason": "outside_project_root",
                 "inside_root": False,
-                "exists": exists,
+                "exists": True,
             })
     return issues
 

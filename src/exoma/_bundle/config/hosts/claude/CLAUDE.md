@@ -81,7 +81,7 @@ Missing evidence goes to the second agent. A tool available to the main host doe
 <!-- HOST:claude:START -->
 Claude's intent-gate-set arms explicit requests; intent-gate-check enforces the shared collection state on registered tools.
 <!-- HOST:claude:END -->
-While waiting, use the original host transport or the session-bound inspect command. On return, read the compact JSON pointer (`{ok, output_path, artifact_path, receipt, meta}`) and open `output_path` (`result.json`, holding `digest`, `content`, `meta`) via your file-read tool to bring the digest into the main turn. On Codex this includes returning the pointer/digest from the outer code-mode cell. Then make a separate local call:
+While waiting, use the original host transport or the session-bound inspect command. On return, read the compact JSON pointer (`{ok, output_path, artifact_path, receipt, meta}`) and open `output_path` (`result.json`, holding `digest`, `content`, `meta`) via your file-read tool (or `cat`/`head`/`tail` on that one file; never an interpreter) to bring the digest into the main turn. A verify pointer's `ok:true` means the run completed; `meta.verdict` says whether it passed. On Codex this includes returning the pointer/digest from the outer code-mode cell. Then make a separate local call:
 `{{RUNNER}} '<work_dir>/.workflow/run.sh' delegate-ack{{MAIN_HOST_OPTION}} --session '<MAIN_SESSION_ID>' --task '<receipt>'`.
 After it returns `ok:true`, assess the returned evidence. An error result requires the proxy-failure procedure and user authorization before local fallback. An exit code, timeout, notification or job ID cannot acknowledge collection.
 Keep `meta.generation` from a selected dispatch, including timeout and admission errors. If the transport is lost before you receive the generation, call `delegate-select` again with the same session and the same command as its task. Read the returned generation and phase. For an admitted job, use `delegate-result` with that session and `--task '<generation>'` to collect or poll it. For a selected request awaiting admission, or a recoverable worker exit, retry the original task with `--request '<generation>'`. Keep the original model and reuse settings. Only a terminal receipt can be acknowledged. Use `delegate-cancel` for authorized cancellation. Report a pre-admission denial and use `delegate-abort` for the selected generation. If the runner does not support selection, report the mixed installation.
@@ -114,6 +114,7 @@ Call (every OS, through {{SHELL_TOOL}}): `{{RUNNER}} '<work_dir>/.workflow/run.s
 
 ### Proxy failure (STOP rule — NO auto-fallback; yours to hold, no hook blocks it) <!-- rule:proxy.failure -->
 The proxy counts as FAILED when: ok:false | error_type=invalid_evidence/empty_output/session_capture_failed | the content is not evidence (a menu/question/refusal, no [EVIDENCE]/[DIGEST]).
+NOT a proxy failure: `error_type=main_agent_read_required` — refused before dispatch because the task names an existing file outside the project root, which the second agent must not see. Acknowledge the receipt, read the paths in `meta.attachments` yourself, then re-dispatch with those paths removed and only the facts the second agent needs stated in the task.
 On failure → REQUIRED:
 1. STOP. Do NOT continue the synthesis. Do NOT quietly gather evidence yourself.
 2. Output EXACTLY this warning:

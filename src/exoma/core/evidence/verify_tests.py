@@ -156,10 +156,20 @@ def policy(project_root) -> tuple[dict, list[str]]:
             prefixes = []
             break
         prefixes.append(tokens)
+    untargeted = []
+    for item in settings["verify_untargeted_commands"]:
+        if not item.strip():
+            continue
+        tokens = _split(item)
+        if not tokens or _SHELL_SYNTAX.search(item) or _CONTROL_CHARS.search(item):
+            warnings.append("commands.verify_untargeted_commands: invalid entry ignored")
+            continue
+        untargeted.append(tokens)
     return {
         "verify_mode": settings["verify_mode"],
         "auto_verify_after_execute": settings["auto_verify_after_execute"],
         "test_command_prefixes": prefixes,
+        "untargeted_commands": untargeted,
         "test_timeout_seconds": settings["verify_test_timeout_seconds"],
         "max_commands": MAX_COMMANDS,
     }, warnings
@@ -170,9 +180,14 @@ def _policy(project_root) -> tuple[list[list[str]], int]:
     return effective["test_command_prefixes"], effective["test_timeout_seconds"]
 
 
+def _untargeted(project_root) -> list[list[str]]:
+    return policy(project_root)[0]["untargeted_commands"]
+
+
 def configured(project_root) -> bool:
-    """True when the project lists at least one test command prefix the runtime may run."""
-    return bool(_policy(project_root)[0])
+    """True when the project lists at least one test command the runtime may run."""
+    effective = policy(project_root)[0]
+    return bool(effective["test_command_prefixes"] or effective["untargeted_commands"])
 
 
 def _one_line(value) -> str:
@@ -222,7 +237,7 @@ def _read_request(path: Path) -> dict | None:
     return {key: data[key] for key in ("commands", "reason", "selection", "selection_input") if key in data}
 
 
-def _selection_request(request, current, fingerprint):
+def _selection_request(request, current, fingerprint, project_root=None):
     """Validate the job's selection against the durable obligations before running commands."""
     stored = current.get("selection")
     execution_id = current.get("execution_id")
@@ -241,6 +256,20 @@ def _selection_request(request, current, fingerprint):
         return {"invalid": "selection inputs changed or are missing; prepare and select tests again"}
     if selected["tier"] == "none" and request["commands"]:
         return {"invalid": "tier none cannot request test commands"}
+    if project_root is not None:
+        # Resolve each assertion now, before any test runs: an unresolvable reference used
+        # to surface only after the tests, when the follow-up could not bind it. One that
+        # execute-end already bound keeps its baseline even when the line is gone since: a
+        # removed assertion is the follow-up's to judge, not a malformed request.
+        from exoma.core.evidence import verify_followup
+
+        bound = current.get("assertion_baselines") or {}
+        for item in selected.get("obligations") or []:
+            ref = item.get("assertion")
+            if ref and item.get("id") not in bound and verify_followup.assertion_receipt(project_root, ref) is None:
+                return {"invalid": f"obligation {_one_line(item.get('id'))}: assertion {_one_line(ref)!r} does not "
+                                   "resolve to a non-empty line of a tracked project file (missing, ignored, "
+                                   "secret, or out of range); point it at the asserting line"}
     return request
 
 
@@ -272,16 +301,74 @@ def _allowed(tokens: list[str], prefixes: list[list[str]]) -> bool:
     return any(tokens[: len(prefix)] == prefix for prefix in prefixes)
 
 
-def _command_error(command: str, tokens: list[str], prefixes: list[list[str]]) -> str | None:
+# Options that narrow a test run to named tests: Laravel/PHPUnit/Gradle `--filter`/`--tests`,
+# pytest `-k`, Jest/Vitest `-t`/`--testNamePattern`, Playwright/Mocha `--grep`, `go test -run`,
+# and a suite runner's `--only <suite>` (this repository's tests/run.py).
+_SELECTORS = frozenset(("--filter", "-k", "-t", "--testNamePattern", "--grep", "-g", "-run", "--tests", "--only"))
+# A prefix ending in inline code runs exactly the program it is handed, never a suite.
+_INLINE_CODE = frozenset(("-c", "-e", "--eval"))
+_FULL_SUITE = ("a full suite is the user's to run manually; name test files or a selector "
+               "(--filter, -k, -t, --grep, -run, --only), or list an exact command that takes no target "
+               "(typecheck, lint) in commands.verify_untargeted_commands")
+
+
+def _project_path(root, token: str) -> Path | None:
+    """`token` as a path inside the project root, or None."""
+    if not root or not token:
+        return None
+    try:
+        base = Path(root).resolve()
+        path = Path(token)
+        path = (path if path.is_absolute() else base / path).resolve()
+    except (OSError, ValueError):
+        return None
+    return path if path == base or base in path.parents else None
+
+
+def _target_error(tokens: list[str], prefixes: list[list[str]], root) -> str | None:
+    """None when the command names what it tests, else why it would run a whole suite.
+
+    Targeted: the matched prefix ends in inline code, or an argument after it is an
+    existing test file (`file::node` too) or a selector option. A script at the end of the
+    prefix is not a target: `python tests/run.py` is a runner whose default is the whole
+    suite. A directory, or nothing, after the prefix is a suite."""
+    prefix = max((p for p in prefixes if tokens[: len(p)] == p), key=len)
+    if len(prefix) > 1 and prefix[-1] in _INLINE_CODE:
+        return None
+    directory = None
+    for token in tokens[len(prefix):]:
+        if token.split("=", 1)[0] in _SELECTORS:
+            return None
+        if token.startswith("-"):
+            continue
+        path = _project_path(root, token.split("::", 1)[0])
+        if path is not None and path.is_file():
+            return None
+        if path is not None and path.is_dir() and directory is None:
+            directory = token
+    if directory is not None:
+        return f"`{_one_line(directory)}` is a directory, which runs every test in it; {_FULL_SUITE}"
+    return f"no test target after the configured prefix; {_FULL_SUITE}"
+
+
+def _command_error(command: str, tokens: list[str], prefixes: list[list[str]],
+                   root=None, untargeted: list[list[str]] | None = None) -> str | None:
     if not command or not tokens:
         return "empty or unparseable"
     if _SHELL_SYNTAX.search(command):
+        if "|" in command:
+            # No shell runs the command, but a Windows .cmd/.bat shim (npx, bun, npm) hands
+            # its arguments to cmd.exe, which would read `|` as a pipe.
+            return ("shell syntax is not run: `|` would become a pipe through a Windows .cmd shim; "
+                    "run one command per selector value instead (up to 5 commands)")
         return "shell syntax is not run"
     if _CONTROL_CHARS.search(command):
         return "control characters are not run"
+    if untargeted and any(tokens == exact for exact in untargeted):
+        return None
     if not _allowed(tokens, prefixes):
         return "not under commands.verify_test_commands in .workflow/config.json"
-    return None
+    return _target_error(tokens, prefixes, root)
 
 
 def prepare(project_root, session_id: str) -> dict:
@@ -292,9 +379,9 @@ def prepare(project_root, session_id: str) -> dict:
     path = request_path(project_root, session_id)
     data = _read_request(path)  # deliberately ignores this process's job/claimed context
     current = execution.current_execution(project_root, session_id) or {}
-    fingerprint = _identity(project_root)
+    fingerprint = _identity(project_root, current)
     pending_selection = (data or {}).get("selection")
-    data = _selection_request(data, current, fingerprint)
+    data = _selection_request(data, current, fingerprint, project_root)
     errors = []
     commands, reason = [], None
     if data is None:
@@ -308,7 +395,8 @@ def prepare(project_root, session_id: str) -> dict:
             errors.append(f"at most {MAX_COMMANDS} commands are allowed")
         for index, raw in enumerate(commands[:MAX_COMMANDS]):
             command = raw.strip()
-            error = _command_error(command, _split(command), effective["test_command_prefixes"])
+            error = _command_error(command, _split(command), effective["test_command_prefixes"],
+                                   project_root, effective["untargeted_commands"])
             if error:
                 errors.append(f"commands[{index}]: {error}")
         status = "invalid" if errors else "valid"
@@ -455,6 +543,7 @@ def run_tests(
     restores it thus binds the middle pass to the middle state, not to the state the batch
     started and ended in."""
     prefixes, timeout = _policy(project_root)
+    untargeted = _untargeted(project_root)
     outcomes: list[dict] = []
     commands = request.get("commands")
     if not isinstance(commands, list):
@@ -464,7 +553,7 @@ def run_tests(
     for index, raw in enumerate(commands[:MAX_COMMANDS]):
         command = str(raw).strip()
         tokens = _split(command)
-        error = _command_error(command, tokens, prefixes)
+        error = _command_error(command, tokens, prefixes, project_root, untargeted)
         if error:
             outcomes.append({"command": command, "status": "refused", "detail": error})
             continue
@@ -672,7 +761,7 @@ def _restore_job_checkpoint(project_root, session_id: str, job_id: str, current:
             runtime_tests["stale_execution"] = True
         orig_fp = snapshot.get("fingerprint")
         coverage = runtime_tests.get("coverage")
-        if orig_fp is not None and _identity(project_root) != orig_fp and isinstance(coverage, dict):
+        if orig_fp is not None and _identity(project_root, current) != orig_fp and isinstance(coverage, dict):
             coverage["inputs_changed"] = True
             for row in coverage.get("obligations", []):
                 row["status"] = "open"
@@ -711,7 +800,7 @@ def apply(project_root, session_id: str, result: dict, on_progress=None) -> dict
     samples = []
 
     def sample():
-        value = _identity(project_root)
+        value = _identity(project_root, current)
         samples.append(value)
         return value
 
@@ -728,7 +817,7 @@ def apply(project_root, session_id: str, result: dict, on_progress=None) -> dict
             if o["id"] in open_ids:
                 for command in o["commands"]:
                     eligible.pop(command, None)
-    request = _selection_request(request, current, fingerprint)
+    request = _selection_request(request, current, fingerprint, project_root)
     selection = (request or {}).get("selection") or current.get("selection")
     outcomes = (
         run_tests(project_root, request, on_progress, eligible,
@@ -883,8 +972,13 @@ def _test_environment(source):
     return {name: value for name, value in source.items() if name != "WORKFLOW_JOB_WORKER"}
 
 
-def reuse_identity(project_root, environ=None) -> str | None:
+def reuse_identity(project_root, environ=None, scope=None) -> str | None:
     """What a test run is reused under: the tree's content plus the inputs Git does not see.
+
+    With `scope` (an execution's plan files), the tree part covers only the files under
+    those paths (tree_fingerprint.scope_fingerprint): another session editing elsewhere in
+    the shared tree no longer invalidates this session's verification. Without it, or with
+    an empty scope, the whole Git-visible tree counts.
 
     sha256 over the Git tree id of the working tree (core/evidence/tree_fingerprint.py),
     the bytes of `.workflow/config.json`, every environment variable whose name matches
@@ -900,9 +994,10 @@ def reuse_identity(project_root, environ=None) -> str | None:
     import hashlib
     import os
 
-    from exoma.core.evidence.tree_fingerprint import tree_fingerprint
+    from exoma.core.evidence.tree_fingerprint import scope_fingerprint, tree_fingerprint
 
-    tree = tree_fingerprint(project_root, persist=False)
+    scoped = scope_fingerprint(project_root, scope) if scope else None
+    tree = ("scope:" + scoped) if scoped else tree_fingerprint(project_root, persist=False)
     if tree is None:
         return None
     root = Path(project_root)
@@ -937,11 +1032,15 @@ def reuse_identity(project_root, environ=None) -> str | None:
     return digest.hexdigest()[:40]
 
 
-def _identity(project_root) -> str | None:
-    """`reuse_identity`, or None when computing it fails: an identity that cannot be taken
-    makes nothing reusable, it never stops a run from being recorded."""
+def _identity(project_root, current=None) -> str | None:
+    """`reuse_identity` over the execution's scope (`current`, an execution record; its
+    `scope` is the latest recorded plan's files, since a plan revision opens a new
+    execution), or over the whole tree when there is no execution. None when computing
+    it fails: an identity that cannot be taken makes nothing reusable, it never stops a
+    run from being recorded."""
+    scope = (current or {}).get("scope") if isinstance(current, dict) else None
     try:
-        return reuse_identity(project_root)
+        return reuse_identity(project_root, scope=scope or None)
     except (OSError, ValueError):  # ValueError covers UnicodeError
         return None
 
@@ -1034,11 +1133,12 @@ def run_and_record(project_root, session_id: str, commands: list[str]) -> dict:
     record_error = _retire_torn(project_root, session_id, torn)
     # Sampled around every command, not once around the batch: each row carries the
     # identity its own command ran on, None when that command changed it (`run_tests`).
-    start = _identity(project_root)
+    scope_owner = execution.current_execution(project_root, session_id)
+    start = _identity(project_root, scope_owner)
     first = [start]
 
     def identity():
-        return first.pop() if first else _identity(project_root)
+        return first.pop() if first else _identity(project_root, scope_owner)
 
     outcomes = run_tests(project_root, {"commands": commands}, identity=identity, session_id=session_id)
     ran = [o for o in outcomes if o["status"] != "refused"]
@@ -1208,7 +1308,7 @@ def reusable(project_root, session_id: str, *, identity=None) -> dict:
         return {}
     if not any(row.get("status") == "passed" and row.get("fingerprint") for row in latest.values()):
         return {}
-    current = identity() if identity is not None else _identity(project_root)
+    current = identity() if identity is not None else _identity(project_root, execution.current_execution(project_root, session_id))
     if current is None:
         return {}
     if _markers(project_root, session_id) != markers or _record_stamp(path) != seen:
