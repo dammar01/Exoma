@@ -302,6 +302,17 @@ def _verify_failed_execution(rt_dir):
     return None
 
 
+# Both ways out of a failed verify, so a refusal does not send an agent into a new execution
+# it has nothing to change in (execute-end then refuses an empty diff).
+_VERIFY_FAILED_PATHS = (
+    "Still allowed: read-only commands and the runner's recovery calls (delegate-select/-result/-ack, "
+    "verify-prepare, verify, plan-record, execute-begin, doctor, inspect).\n"
+    "- Nothing to change (an unrelated or flaky failure): re-verify the same execution "
+    "(delegate-select --task 'verify', then verify).\n"
+    "- A fix needs edits: record a revised plan and run /.execute -y (execute-begin) first."
+)
+
+
 def verify_shell_refusal(command, rt_dir, ctx):
     """(rule, message) blocking shell mutations after failed verify until a new execution opens."""
     if not rt_dir or not ctx or not _verify_failed_execution(rt_dir):
@@ -336,7 +347,7 @@ def verify_shell_refusal(command, rt_dir, ctx):
                 return None
     return "verify_failed_readonly", (
         "Shell command blocked after verification failed without opening a new execution.\n"
-        "Record a revised plan and run /.execute -y (execute-begin) before modifying repository files or running mutating commands."
+        + _VERIFY_FAILED_PATHS
     )
 
 
@@ -367,8 +378,7 @@ def write_refusal(tool, target, cwd, root, pol, rt_dir, host_dirs=()):
     if _verify_failed_execution(rt_dir):
         return "verify_failed_readonly", (
             "'%s' writes to %s after verification failed without opening a new execution.\n"
-            "Record a revised plan and run /.execute -y (execute-begin) before editing repository files."
-        ) % (tool, relative)
+        ) % (tool, relative) + _VERIFY_FAILED_PATHS
     execution = read_json(os.path.join(rt_dir, "execution.json"))
     if not execution or execution.get("status") != "active":
         return None
@@ -1286,6 +1296,16 @@ def is_bash(word, profile=None):
         return True
     found = find_bash()
     return bool(found) and norm(word) == norm(found.replace("\\", "/"))
+
+
+def claude_is_bash(word, profile=None):
+    """The bash a Claude Code runner call may start with, for every Claude gate alike.
+
+    Claude Code's Bash tool is Git Bash on Windows, so its runner form is a bare `bash`
+    (`bash.exe` when spelled out); the path the profile or this machine names is accepted
+    too. Both gates must use this one predicate: when the execution gate accepted only
+    the full path and the preflight gate only the bare word, no runner call passed both."""
+    return word in ("bash", "bash.exe") or is_bash(word, profile)
 
 
 _ASCII_INT = re.compile(r"[0-9]{1,9}")

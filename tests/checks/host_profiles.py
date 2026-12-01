@@ -254,10 +254,67 @@ def _test_rule_registry_parity():
                             f"{rule.id} is {level} on {host}: nothing backs it (hook {rule.hook_symbol}, runtime {rule.runtime})")
 
 
+def _check_claude_gates_share_bash():
+    """Windows, after a failed verify: both Claude gates accept the same runner call.
+
+    The execution gate judged `bash` with `is_bash` alone, which on Windows takes only the
+    full Git Bash path, while the preflight gate took only the bare `bash`: no runner call
+    passed both, so delegate-ack, plan-record, execute-begin and verify were all refused
+    and the session stayed read-only for good."""
+    from unittest import mock
+
+    wp = _policy(HOOKS)
+    git_bash = "C:/Program Files/Git/bin/bash.exe"
+    profile = {"host": "claude", "runner_prefix": "bash"}
+    with tempfile.TemporaryDirectory(prefix="exoma-claude-bash-") as tmp, \
+            mock.patch.object(wp.os, "name", "nt"), mock.patch.object(wp, "find_bash", lambda: git_bash):
+        root = (Path(tmp) / "project").resolve()
+        rt_dir = Path(tmp) / "runtime"
+        (root / ".workflow").mkdir(parents=True)
+        rt_dir.mkdir()
+        (rt_dir / "execution.json").write_text(
+            '{"status": "implemented", "verification": "fail"}', encoding="utf-8")
+        root = root.as_posix()
+        home = str(Path.home())
+        shared = {"root": root, "home": home, "rt_dir": str(rt_dir), "expected_session": "main_x",
+                  "host_read": lambda path: False,
+                  "is_bash": lambda word: wp.claude_is_bash(word, profile)}
+        assert_true(not wp.is_bash("bash", profile),
+                    "precondition: on Windows the profile-only predicate rejects the bare bash")
+        for launcher in ("bash", "bash.exe", f"'{git_bash}'"):
+            assert_true(wp.claude_is_bash(launcher.strip("'"), profile),
+                        f"claude predicate accepts {launcher}")
+            for command in ("delegate-ack", "delegate-select", "delegate-result", "plan-record",
+                            "execute-begin", "verify-prepare", "verify"):
+                call = f"{launcher} '{root}/.workflow/run.sh' {command} --session 'main_x' --task 'x'"
+                assert_true(wp.verify_shell_refusal(call, str(rt_dir), shared) is None,
+                            f"execution gate lets the recovery call through after a failed verify: {call}")
+            prepare = f"{launcher} '{root}/.workflow/run.sh' verify-prepare --session 'main_x'"
+            assert_true(wp.preflight_refusal("shell", "", prepare, {"command": "verify"}, shared) is None,
+                        f"preflight gate accepts the same runner call: {prepare}")
+        refusal = wp.verify_shell_refusal("rm -f notes.txt", str(rt_dir), shared)
+        assert_true(refusal and refusal[0] == "verify_failed_readonly"
+                    and "re-verify" in refusal[1] and "delegate-select --task 'verify'" in refusal[1],
+                    f"the refusal names the re-verify path beside a new execution: {refusal}")
+        write = wp.write_refusal("Edit", f"{root}/src/a.py", root, root, {}, str(rt_dir))
+        assert_true(write and write[0] == "verify_failed_readonly" and "re-verify" in write[1],
+                    f"the write refusal names the re-verify path too: {write}")
+    for name in ("execution-gate.py", "intent-gate-check.py"):
+        text = (HOOKS / name).read_text(encoding="utf-8")
+        assert_true("claude_is_bash(" in text and 'word in ("bash", "bash.exe")' not in text,
+                    f"{name}: judges bash with the shared Claude predicate")
+    gate = (HOOKS / "intent-gate-check.py").read_text(encoding="utf-8")
+    assert_true("collection_guidance(marker_obj, runner," in gate
+                and "\"  bash .workflow/run.sh %s" not in gate,
+                "intent gate refusals name the profile's runner call, not a hardcoded one")
+
+
 def _test_runner_call_single_source():
     """Contract, [INTENT HINT] and refusal name the same runner call on every host."""
     from exoma.config import hosts
     from exoma.installer import base
+
+    _check_claude_gates_share_bash()
 
     with tempfile.TemporaryDirectory(prefix="exoma-host-profile-") as tmp:
         root = (Path(tmp) / "project space-\u00e9").resolve().as_posix()

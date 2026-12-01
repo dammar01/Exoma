@@ -566,6 +566,15 @@ def _findings(request: dict | None, outcomes: list[dict]) -> dict[str, list[str]
             add["checks_run"].append(f"runtime: `{command}` passed in {outcome['seconds']} s")
         elif status == "refused":
             add["not_verified"].append(f"{RUNTIME_GAP_PREFIX} `{command}` was not run — {_one_line(outcome['detail'])}")
+        elif status == "timeout":
+            # A command cut off by the time limit proved nothing either way: a gap (verdict
+            # incomplete), not a failure that locks the execution read-only.
+            detail = _one_line(outcome.get("detail") or "timed out")
+            add["checks_run"].append(f"runtime: `{command}` timeout ({detail})")
+            add["not_verified"].append(
+                f"{RUNTIME_GAP_PREFIX} `{command}` did not finish — {detail}; "
+                "narrow it to the affected test files or a --filter and re-verify"
+            )
         else:
             detail = _one_line(
                 f"exited {outcome['exit_code']}" if status == "failed" else outcome.get("detail") or status

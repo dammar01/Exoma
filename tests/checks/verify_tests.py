@@ -1363,8 +1363,16 @@ def _check_timeout_kills_the_tree() -> None:
         elapsed = time.monotonic() - started
         outcome = result["meta"]["runtime_tests"]["outcomes"][0]
         assert_true(
-            outcome["status"] == "timeout" and elapsed < 20 and verdict["verdict"] == "fail",
+            outcome["status"] == "timeout" and elapsed < 20,
             f"a hung test tree times out and is killed: {outcome} after {elapsed:.1f} s",
+        )
+        # A timeout proved nothing either way: a not_verified gap (incomplete), never a
+        # blocking failure that would lock the execution read-only.
+        content = str(result.get("content") or "")
+        assert_true(
+            verdict["verdict"] == "incomplete" and "did not finish" in content
+            and "runtime test `" not in content,
+            f"a test timeout is an incomplete gap, not a blocking finding: {verdict}",
         )
         saved = json.loads(Path(outcome["log_ref"]).read_text(encoding="utf-8"))
         assert_true("PARTIAL_TIMEOUT" in saved["stdout"],

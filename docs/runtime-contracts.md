@@ -549,7 +549,12 @@ and input fingerprint. The runtime assigns finding IDs at publication. The revie
 a round-specific sidecar before dispatch with up to 32 open findings, previous diagnostic
 references, recent resolved findings and planned checks. Open findings beyond this window
 stay open and rotate into later reviews. Runtime tests run after the review. The result
-exposes the reviewer's blockers separately from the merged verdict.
+exposes the reviewer's blockers separately from the merged verdict. A runtime test that
+fails or cannot run is a blocking finding; one cut off by the time limit is a
+`not_verified` gap, so the verdict is `incomplete` rather than `fail` (the finding history
+still records the timed-out check). A `fail` verdict leaves the execution read-only to
+the host gates, which still pass the runner's recovery calls: an unchanged execution is
+re-verified, and a fix needs a revised plan and a new execution.
 
 The optional `[FOLLOWUP]` block carries one JSON object per line before `[VERIFICATION]`.
 A reviewer associates a new blocker with a behavior using its one-based blocker index and

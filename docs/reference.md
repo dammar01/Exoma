@@ -883,7 +883,10 @@ scripts (with `workflow_policy.py` and `intent-map.json`, the list `HOOK_DATA_FI
 for the `[INTENT HINT]`, for the runner call they name in a refusal, and for the bash a runner
 call may start with, so the contract, the hint and the gate spell one call. Without the file (an
 install from before it) a hook falls back to finding Git Bash itself, as before. Claude Code's
-hooks keep the bare `bash`. A PowerShell call operator in front of the quoted bash (`& '<bash>'
+hooks keep the bare `bash`: its execution gate and its preflight gate judge the runner call with
+one predicate (`claude_is_bash`) that takes `bash`, `bash.exe` or the path the profile or this
+machine names, so a call one gate passes the other passes too, on Windows as elsewhere. Their
+refusals name the profile's runner call. A PowerShell call operator in front of the quoted bash (`& '<bash>'
 '<root>/.workflow/run.sh' …`) is dropped before the gate judges the words, on Agy, Codex and
 OpenCode alike.
 
@@ -1931,9 +1934,11 @@ So `auto_verify_after_execute: false` does not turn off `/.verify`; it only prev
   prefixes in `commands.verify_test_commands`, without a shell (`&&`, pipe, redirect, `$(` are rejected),
   one at a time, each under `commands.verify_test_timeout_seconds`. The results are
   written to a `[VERIFICATION]` block the second agent never sees: each command becomes a
-  `checks_run` `runtime: ...` line; one that fails, times out, or cannot be run becomes a blocking
-  finding (`origin: unknown`, fail closed); a rejected command, and a verify **without**
-  `tests.json`, become a `not_verified` gap, so the verdict is `incomplete`. `commands: []` with
+  `checks_run` `runtime: ...` line; one that fails or cannot be run becomes a blocking
+  finding (`origin: unknown`, fail closed); a command cut off by
+  `commands.verify_test_timeout_seconds`, a rejected command, and a verify **without**
+  `tests.json` become a `not_verified` gap, so the verdict is `incomplete` (a timeout proves
+  neither a pass nor a failure, and does not lock the execution read-only). `commands: []` with
   a reason states that no test is relevant and adds no gap; the line
   `runtime: no test requested — <alasan>` is still written in `checks_run` but is **not counted**
   as a check, so the verdict depends on the review's own checks (no checks →

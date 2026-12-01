@@ -287,8 +287,8 @@
     },
     {
       "path": "hosts/claude/hooks/execution-gate.py",
-      "sha256": "ca6ac3ba4016cdf6dc6d4e47ce0322c87d4da1c6b3afe7daaf2b0e654930493f",
-      "bytes": 8628,
+      "sha256": "7bcaf95993beced1a9f108526068f6ab93c593728372986eeddbde537419f2da",
+      "bytes": 8777,
       "merge": "replace",
       "component": "runtime"
     },
@@ -322,8 +322,8 @@
     },
     {
       "path": "hosts/claude/hooks/intent-gate-check.py",
-      "sha256": "3aa51a717795fa2c09d0741de033932c5b5ac8ba71e5c827d7094b1da6c6134e",
-      "bytes": 13991,
+      "sha256": "5de7d02d5856ac7c193e57647fa1f0c1288b9fa2ef4ad9e779f151bcfa0e4c1c",
+      "bytes": 14397,
       "merge": "replace",
       "component": "runtime"
     },
@@ -427,8 +427,8 @@
     },
     {
       "path": "hosts/claude/hooks/workflow_policy.py",
-      "sha256": "0076a07512d0be672a92a173ba94b97fc1f3f8d2386e6c83eb12af50077ef46b",
-      "bytes": 70887,
+      "sha256": "3a0316f1027fb2ea1f0450a00d4abe24a7f220996d472148cb90265140e37c0d",
+      "bytes": 71869,
       "merge": "replace",
       "component": "runtime"
     },

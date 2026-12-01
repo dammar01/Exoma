@@ -167,6 +167,12 @@ try:
 
     runtime_dir = wp.runtime_dir(root, main_id)
     marker = os.path.join(runtime_dir, "delegated.marker")
+    # One bash predicate and one runner spelling with the execution gate: Claude's bare
+    # `bash` (Git Bash on Windows) or the path the profile names. Without the profile file
+    # (an older install) the runner stays the bare `bash`, never a PowerShell form.
+    profile = wp.load_host_profile(os.path.dirname(os.path.abspath(__file__)))
+    claude_bash = lambda word: wp.claude_is_bash(word, profile)  # noqa: E731
+    runner = wp.runner_command(root, {**profile, "runner_prefix": profile.get("runner_prefix") or "bash"})
     local_flag = os.path.join(runtime_dir, "local_mode.flag")
 
     ti = payload.get("tool_input") or {}
@@ -196,7 +202,7 @@ try:
         verify_refusal = wp.verify_turn_refusal(
             str(ti.get("command") or ""),
             runtime_dir,
-            {"root": root, "home": home, "is_bash": lambda word: word in ("bash", "bash.exe")},
+            {"root": root, "home": home, "is_bash": claude_bash},
         )
         if verify_refusal:
             rule_name, msg = verify_refusal
@@ -220,7 +226,7 @@ try:
         "root": root,
         "home": home,
         "rt_dir": runtime_dir,
-        "is_bash": lambda word: word in ("bash", "bash.exe"),
+        "is_bash": claude_bash,
         "host_read": lambda path: (wp.skill_read(path, home, [os.path.join(home, ".claude", "skills")])
                                    or task_output(path, home)),
         "limit": ti.get("limit"),
@@ -236,21 +242,21 @@ try:
             "[PRE-FLIGHT GATE] .workflow/run.sh was called in a disallowed shell form "
             "(pipe, redirect, chaining, double quotes, or shell expansion outside single quotes).\n"
             "Call the runner plainly as ONE standalone command — no |, >, ;, &&, python, head, or double quotes:\n"
-            "  bash .workflow/run.sh %s --session '%s' --task '<task>'\n"
-            "(For verify-prepare: bash .workflow/run.sh verify-prepare --session '%s' — "
+            "  %s %s --session '%s' --task '<task>'\n"
+            "(For verify-prepare: %s verify-prepare --session '%s' — "
             "its stdout is already compact single-line JSON; inspect it directly.)\n"
             "Single quotes keep $ ; | & < > and brackets inside the task as literal text; no apostrophe inside.\n"
             "%s"
-        ) % (cmd, main_id, main_id, user_escapes(local_flag, marker))
+        ) % (runner, cmd, main_id, runner, main_id, user_escapes(local_flag, marker))
     elif rule == "session_binding":
         reason = (
             "[PRE-FLIGHT GATE] .workflow/run.sh requires the authoritative bound session.\n"
             "Use exactly --session '%s' from [SESSION BINDING]; missing, default, duplicate, or different session arguments are refused.\n"
-            "Do this instead: bash .workflow/run.sh %s --session '%s' --task '<task>'\n"
+            "Do this instead: %s %s --session '%s' --task '<task>'\n"
             "%s"
-        ) % (main_id, cmd, main_id, user_escapes(local_flag, marker))
+        ) % (main_id, runner, cmd, main_id, user_escapes(local_flag, marker))
     elif marker_obj.get("generation"):
-        reason = "[PRE-FLIGHT GATE] " + wp.collection_guidance(marker_obj, "bash .workflow/run.sh", main_id)
+        reason = "[PRE-FLIGHT GATE] " + wp.collection_guidance(marker_obj, runner, main_id)
     else:
         what = (
             "a shell read (cat/rg/grep/git show) -- reading the codebase is second_agent's job"
@@ -261,7 +267,7 @@ try:
             "[PRE-FLIGHT GATE] intent=DELEGATED (%s) but .workflow/run has NOT run this turn.\n"
             "Tool '%s' is %s -- FORBIDDEN before delegation (Division of Labor: gather = second_agent).\n"
             "%s"
-            "Do this instead: bash .workflow/run.sh %s --session '%s' --task '<task>'\n"
+            "Do this instead: %s %s --session '%s' --task '<task>'\n"
             "Single quotes, so $ ; | & < > and brackets in the task are text; no apostrophe inside.\n"
             "That routes evidence to second_agent AND clears this gate.\n"
             "%s"
@@ -271,7 +277,7 @@ try:
             if rule == "preflight_quota"
             else ("A precision read passes: a project file, at most %d lines (`limit`, or a file that short), %d per delegation.\n"
                   % (wp.PRECISION_READ_LINES, wp.PRECISION_READS_PER_MARKER)) if kind == "read" else "",
-            cmd, main_id, user_escapes(local_flag, marker),
+            runner, cmd, main_id, user_escapes(local_flag, marker),
         )
     sys.stderr.write(reason + "\n")
     sys.exit(2)
