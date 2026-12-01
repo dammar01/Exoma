@@ -9,6 +9,7 @@ different runner calls. These checks hold the render (config/hosts.py), the rule
 
 import importlib
 import importlib.util
+import os
 import re
 import shutil
 import sys
@@ -260,14 +261,24 @@ def _check_claude_gates_share_bash():
     The execution gate judged `bash` with `is_bash` alone, which on Windows takes only the
     full Git Bash path, while the preflight gate took only the bare `bash`: no runner call
     passed both, so delegate-ack, plan-record, execute-begin and verify were all refused
-    and the session stayed read-only for good."""
+    and the session stayed read-only for good.
+
+    Windows is simulated for the policy module alone: patching `os.name` itself would make
+    pathlib build a WindowsPath on Linux and macOS, which cannot be instantiated there."""
     from unittest import mock
+
+    class _NtOs:
+        """`os` as the policy module sees it on Windows; everything but `name` is the real one."""
+        name = "nt"
+
+        def __getattr__(self, attr):
+            return getattr(os, attr)
 
     wp = _policy(HOOKS)
     git_bash = "C:/Program Files/Git/bin/bash.exe"
     profile = {"host": "claude", "runner_prefix": "bash"}
     with tempfile.TemporaryDirectory(prefix="exoma-claude-bash-") as tmp, \
-            mock.patch.object(wp.os, "name", "nt"), mock.patch.object(wp, "find_bash", lambda: git_bash):
+            mock.patch.object(wp, "os", _NtOs()), mock.patch.object(wp, "find_bash", lambda: git_bash):
         root = (Path(tmp) / "project").resolve()
         rt_dir = Path(tmp) / "runtime"
         (root / ".workflow").mkdir(parents=True)
