@@ -330,15 +330,33 @@ def _test_worker_kill_is_fail_closed() -> None:
                     patch.object(osutil, "pid_create_time",
                                  side_effect=lambda pid: None if pid == child_pid else real_create_time(pid)):
                 result = osutil.terminate_tree(parent)
-            assert_true(result == {"method": "winapi", "ok": False}
+            assert_true(result.get("method") == "winapi" and result.get("ok") is False
+                        and [row["pid"] for row in result.get("unconfirmed", [])] == [child_pid]
                         and parent.poll() is not None and osutil.process_alive(child_pid),
-                        f"an unidentifiable live descendant makes the kill incomplete: {result}")
+                        f"an unidentifiable live descendant makes the kill incomplete and is named: {result}")
         finally:
             if parent.poll() is None:
                 parent.kill()
             parent.wait(timeout=30)
             if child_pid and osutil.process_alive(child_pid):
                 osutil._windows_terminate_pid(child_pid)
+
+    # Windows keeps an orphan's parent PID, so after PID reuse the orphan looks like the new
+    # holder's child. The snapshot is simulated, so every host checks the Windows walk.
+    rows = [
+        {"ProcessId": 200, "ParentProcessId": 100, "Name": "real-child.exe"},
+        {"ProcessId": 300, "ParentProcessId": 100, "Name": "stale-orphan.exe"},
+        {"ProcessId": 400, "ParentProcessId": 100, "Name": "unknown-time.exe"},
+        {"ProcessId": 500, "ParentProcessId": 200, "Name": "grandchild.exe"},
+        {"ProcessId": 600, "ParentProcessId": 300, "Name": "orphan-child.exe"},
+    ]
+    times = {100: 1_000, 200: 2_000, 300: 500, 400: None, 500: 3_000, 600: 700}
+    with patch.object(osutil, "IS_WINDOWS", True), \
+            patch.object(osutil, "_windows_process_rows", return_value=rows), \
+            patch.object(osutil, "pid_create_time", side_effect=lambda pid: times.get(pid)):
+        walked = sorted(row["pid"] for row in osutil.process_tree(100))
+    assert_true(walked == [200, 400, 500],
+                f"a child created before its parent is a stale PID match, not a descendant: {walked}")
 
 
 def _check_taskkill_timeout_falls_back() -> None:

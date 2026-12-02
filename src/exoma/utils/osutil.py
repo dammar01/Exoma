@@ -369,7 +369,8 @@ def _windows_process_rows() -> list[dict]:
 def process_tree(pid: int | None) -> list[dict]:
     """Descendants of `pid` as [{'pid': int, 'name': str}].
 
-    Windows: Toolhelp snapshot. POSIX: `ps`. Returns [] when the platform tool is missing
+    Windows: Toolhelp snapshot, minus any edge whose child was created before its parent
+    (a stale parent PID that a reused PID now holds). POSIX: `ps`. Returns [] when the platform tool is missing
     or errors — callers treat an empty list as "unknown", never as "no children". Windows
     termination also uses this snapshot to reach descendants when taskkill is denied.
     """
@@ -406,13 +407,31 @@ def process_tree(pid: int | None) -> list[dict]:
     except Exception:
         return []
 
+    # Windows keeps a process's parent PID after the parent exits, and a later process can
+    # be handed that PID: the orphan then looks like the newcomer's child. A real child is
+    # never created before its parent, so an edge whose child is older is dropped. An edge
+    # whose times cannot both be read is kept; the kill path treats an unidentifiable
+    # descendant as unconfirmed and never kills it. POSIX re-parents orphans, so only
+    # Windows needs this.
+    created: dict[int, int | None] = {}
+
+    def _created(node: int) -> int | None:
+        if node not in created:
+            created[node] = pid_create_time(node)
+        return created[node]
+
     found: list[dict] = []
     stack = [pid]
     seen = {pid}
     while stack:
-        for child in children.get(stack.pop(), []):
+        node = stack.pop()
+        for child in children.get(node, []):
             if child in seen:
                 continue
+            if IS_WINDOWS:
+                child_created, node_created = _created(child), _created(node)
+                if child_created is not None and node_created is not None and child_created < node_created:
+                    continue
             seen.add(child)
             found.append({"pid": child, "name": names.get(child, "")})
             stack.append(child)
@@ -540,6 +559,7 @@ def terminate_tree(
         return {"method": "none", "ok": False}
 
     method, ok = "none", False
+    unconfirmed: list[dict] = []
     try:
         if IS_WINDOWS:
             pin, gone = _windows_open(target)
@@ -557,7 +577,9 @@ def terminate_tree(
                 # with its creation time, so the fallback never kills a reused PID.
                 pinned = pin is not None or proc is not None
                 method = "taskkill"
-                descendants = [(c["pid"], pid_create_time(c["pid"])) for c in process_tree(target)]
+                tree = process_tree(target)
+                names = {c["pid"]: c["name"] for c in tree}
+                descendants = [(c["pid"], pid_create_time(c["pid"])) for c in tree]
                 try:
                     ok = subprocess.run(
                         ["taskkill", "/F", "/T", "/PID", str(target)],
@@ -574,21 +596,26 @@ def terminate_tree(
                     # walk) and add what a second one finds.
                     if pinned:
                         known = {child for child, _created in descendants}
-                        descendants += [(c["pid"], pid_create_time(c["pid"]))
-                                        for c in process_tree(target) if c["pid"] not in known]
+                        for c in process_tree(target):
+                            if c["pid"] not in known:
+                                names[c["pid"]] = c["name"]
+                                descendants.append((c["pid"], pid_create_time(c["pid"])))
                     # Children first: killing the parent can orphan them before the snapshot.
-                    children_ok = True
                     for child, created in reversed(descendants):
                         if created is None:
                             # Not ours to identify, so never killed; only a confirmed exit is done.
-                            children_ok = _windows_gone(child) and children_ok
-                            continue
-                        children_ok = _windows_terminate_pid(child, created) and children_ok
+                            child_done = _windows_gone(child)
+                        else:
+                            child_done = _windows_terminate_pid(child, created)
+                        if not child_done:
+                            unconfirmed.append({"pid": child, "name": names.get(child, "")})
                     if pin:
                         target_ok = _windows_kill_handle(pin)
                     else:
                         target_ok = gone
-                    ok = target_ok and children_ok
+                    if not target_ok:
+                        unconfirmed.append({"pid": target, "name": "target"})
+                    ok = not unconfirmed
             finally:
                 if pin:
                     _windows_kernel32().CloseHandle(pin)
@@ -614,7 +641,12 @@ def terminate_tree(
             proc.wait(timeout=5)
         except Exception:
             pass
-    return {"method": method, "ok": ok}
+    result = {"method": method, "ok": ok}
+    if unconfirmed and not ok:
+        # Which processes the Windows fallback could not confirm ended, so a failed kill
+        # names what it left behind instead of only reporting `ok: False`.
+        result["unconfirmed"] = unconfirmed
+    return result
 
 
 class _WinJob:
