@@ -1,5 +1,7 @@
 """Real delegated calls. Opt-in: spends provider quota."""
 
+import json
+
 from tools.e2e.e2e_support import (
     FAIL,
     Path,
@@ -97,7 +99,21 @@ def delegated_checks(
                 str(payload.get("meta", {}).get("error_type", "")),
             ):
                 continue
-            content = (payload.get("content") or "").lower()
+            # The runner prints a path-only pointer ({ok, output_path, artifact_path, receipt,
+            # meta}); the evidence itself is in result.json at output_path, which is what a
+            # host reads. Reading stdout alone checked an empty string and always failed.
+            content = payload.get("content")
+            if content is None and payload.get("output_path"):
+                try:
+                    stored = json.loads(Path(payload["output_path"]).read_text(encoding="utf-8"))
+                except (OSError, ValueError) as exc:
+                    report.record(
+                        f"{command} result readable", FAIL,
+                        f"result.json unreadable: {payload['output_path']} ({exc})",
+                    )
+                    continue
+                content = stored.get("content") if isinstance(stored, dict) else None
+            content = (content or "").lower()
 
             if contract == "evidence":
                 report.check(
