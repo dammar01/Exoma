@@ -236,6 +236,16 @@ Only confirmed cleanup publishes typed `cancelled` (exit 130) and releases owner
 unconfirmed cleanup remains active and blocks recovery/update. Completed jobs stay completed,
 late output cannot erase intent, and an unmarked external taskkill remains unattributed.
 
+On Windows, descendants come from a Toolhelp snapshot of parent PIDs. An orphan keeps its
+exited parent's PID, and Windows may hand that PID to a later process, so the walk drops any
+edge whose child was created before its parent; an edge whose two creation times cannot both
+be read is kept, and the kill fallback never kills a descendant it cannot identify. Both the
+`terminate_tree` fallback and cancellation targets use this walk. When the fallback cannot
+confirm that every process ended, its result is `{"method": "winapi", "ok": false}` plus
+`unconfirmed`, one `{pid, name}` per process left (the target itself is named `target`);
+cancellation keeps these results in its `kills`. A successful result carries no
+`unconfirmed`.
+
 ## State and transport hardening
 
 Graph source normalization is shared by ranked leads, communities, entry points,
