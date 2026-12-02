@@ -218,8 +218,9 @@ The fingerprint combines the installation ID and SMBIOS system UUID. Recovery
 uses the current kernel boot GUID and verifies that startup follows the attempt.
 When the GUID repeats, two distinct Kernel-Boot cold-start records must identify
 the prior and current startups. Their record IDs must be ordered, their time
-windows disjoint, and the earlier event must precede or coincide with the job
-reservation. Missing log history leaves cleanup unresolved. The recorded process
+windows disjoint (allowing up to 10 seconds of backward clock-sync skew between
+each kernel boot timestamp and its event record), and the earlier event must
+precede or coincide with the job reservation. Missing log history leaves cleanup unresolved. The recorded process
 generations and machine identity are checked in either case.
 Under the capacity, job mutation and session guards, `jobs clean-stale`
 checks ownership again, retains admission, persists the terminal job and its

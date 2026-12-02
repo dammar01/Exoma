@@ -59,7 +59,8 @@ def _owns_session_claim(job, claim):
 def _distinct_cold_starts(prior_us, reserved_us, boot_us):
     """Match two different System log records bracketing the job's reservation."""
     window_us = 60_000_000
-    if prior_us + window_us >= boot_us:
+    drift_us = 10_000_000
+    if prior_us + window_us + drift_us >= boot_us:
         return False
     query = "*[System[Provider[@Name='Microsoft-Windows-Kernel-Boot'] and EventID=27]]"
     try:
@@ -80,10 +81,11 @@ def _distinct_cold_starts(prior_us, reserved_us, boot_us):
             at = _timestamp_us(stamp.get("SystemTime"))
             record_id = int(event.findtext("{*}System/{*}EventRecordID", default=""))
             if index == 0:
-                if not cold or record_id <= 0 or not boot_us <= at <= boot_us + window_us:
+                if not cold or record_id <= 0 or not boot_us - drift_us <= at <= boot_us + window_us:
                     return False
                 latest_id = record_id
-            elif cold and 0 < record_id < latest_id and prior_us <= at <= min(reserved_us, prior_us + window_us):
+            elif (cold and 0 < record_id < latest_id
+                  and prior_us - drift_us <= at <= min(reserved_us, prior_us + window_us)):
                 return True
         return False
     except (KeyError, OSError, ValueError, ET.ParseError):

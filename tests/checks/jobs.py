@@ -565,9 +565,44 @@ def _check_reboot_cleanup():
                 assert_true(not clean_stale._distinct_cold_starts(old["boot_us"], old["boot_us"] + 250_000,
                                                                   old["boot_us"] + 500_000),
                             "a clock adjustment cannot reuse the original startup event")
+            skew_prior = cold_event(7, "2017-07-14T02:39:59Z")
+            skew_latest = cold_event(8, "2023-11-14T22:13:19Z")
+            exact_prior = cold_event(7, "2017-07-14T02:39:50Z")
+            exact_latest = cold_event(8, "2023-11-14T22:13:10Z")
+            over_prior = cold_event(7, "2017-07-14T02:39:49.999999Z")
+            over_latest = cold_event(8, "2023-11-14T22:13:09.999999Z")
+            for xml_pair, expected, msg in (
+                (f"{latest}{skew_prior}", True, "small backward clock-sync skew on prior boot is accepted"),
+                (f"{skew_latest}{previous}", True, "small backward clock-sync skew on current boot is accepted"),
+                (f"{latest}{exact_prior}", True, "exact 10s backward skew on prior boot is accepted"),
+                (f"{exact_latest}{previous}", True, "exact 10s backward skew on current boot is accepted"),
+                (f"{latest}{over_prior}", False, "backward skew of 10s+1us on prior boot is rejected"),
+                (f"{over_latest}{previous}", False, "backward skew of 10s+1us on current boot is rejected"),
+            ):
+                with patch.object(osutil, "run_bounded", return_value=(0, f"<Events>{xml_pair}</Events>", "")):
+                    assert_true(
+                        clean_stale._distinct_cold_starts(old["boot_us"], old["boot_us"] + 30_000_000, new["boot_us"])
+                        is expected,
+                        msg,
+                    )
+            near_latest = cold_event(8, "2017-07-14T02:41:05Z")
+            with patch.object(osutil, "run_bounded", return_value=(0, f"<Events>{near_latest}{previous}</Events>", "")):
+                assert_true(
+                    not clean_stale._distinct_cold_starts(old["boot_us"], old["boot_us"] + 30_000_000,
+                                                          old["boot_us"] + 70_000_000),
+                    "overlapping tolerance and matching windows are rejected",
+                )
+                assert_true(
+                    clean_stale._distinct_cold_starts(old["boot_us"], old["boot_us"] + 30_000_000,
+                                                      old["boot_us"] + 70_000_001),
+                    "disjoint boot gap of 70s+1us is accepted",
+                )
             for events in (latest, previous, latest + latest, latest + previous.replace(">7<", ">9<")):
                 with patch.object(osutil, "run_bounded", return_value=(0, f"<Events>{events}</Events>", "")):
                     assert_true(results()[mid][0] == "skipped", "a single or unordered event cannot prove two boots")
+            with patch.object(osutil, "run_bounded", return_value=(0, f"<Events>{latest}{skew_prior}</Events>", "")):
+                assert_true(results()[mid][0] == "eligible",
+                            "skewed prior cold start still enables reboot cleanup when boot_id matches")
             with patch.object(osutil, "run_bounded", return_value=(0, f"<Events>{latest}{previous}</Events>", "")):
                 assert_true(mid in store.update_job_blockers() and results()[mid][0] == "eligible"
                             and results(True)[mid][0] == "recovered" and mid not in store.update_job_blockers(),
