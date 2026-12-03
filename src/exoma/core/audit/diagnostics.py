@@ -1252,6 +1252,32 @@ def run_doctor(
                     f"calls fail, pin {active} back to {found['stable']} (see docs/reference.md, "
                     "\"Provider releases\")"
                 )
+            if osutil.IS_WINDOWS and active == "codex":
+                pwsh_status = osutil.codex_pwsh_status()
+                checks["codex_pwsh_alias"] = {
+                    "affected": pwsh_status["affected"],
+                    "pwsh": pwsh_status["pwsh"],
+                    "fallback": pwsh_status["fallback"],
+                }
+                if pwsh_status["affected"]:
+                    if pwsh_status["fallback"]:
+                        recommended_fixes.append(
+                            f"WARNING: pwsh resolves to Microsoft Store WindowsApps ({pwsh_status['pwsh']}), "
+                            "which can fail under codex's Windows sandbox (CreateProcessAsUserW Access is denied). "
+                            f"Exoma filters WindowsApps from codex child PATH to fall back to {pwsh_status['fallback']}; "
+                            "disable the Store pwsh.exe App Execution Alias or install standalone PowerShell 7 "
+                            "to avoid relying on the fallback"
+                        )
+                    else:
+                        issues.append(
+                            f"codex Windows shell unusable: pwsh resolves to Microsoft Store WindowsApps "
+                            f"({pwsh_status['pwsh']}) with no non-Store PowerShell fallback on PATH"
+                        )
+                        recommended_fixes.append(
+                            "Disable the Store pwsh.exe App Execution Alias in Windows Settings -> Apps -> "
+                            "Advanced app settings -> App execution aliases, install standalone PowerShell 7 "
+                            f"(MSI / winget) outside WindowsApps, or switch providers with {invoke('provider')}"
+                        )
 
         project_file = paths["workflow_dir"] / PROVIDER_CONFIG_NAME
         if resolved.get("error"):

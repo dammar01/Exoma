@@ -1027,6 +1027,50 @@ def _test_doctor_read_boundary_warning() -> None:
                 len(warnings) == len(read_warnings) + len(write_warnings),
                 f"{provider}: every provider warning is a read or a write warning: {warnings}",
             )
+
+        # Windows codex Store pwsh.exe alias check: warning when fallback exists, NOT_READY when none.
+        import exoma.utils.osutil as _osutil
+
+        config = read_json_file(config_path)
+        config["provider"] = "codex"
+        config["provider_command"] = "exoma-test-no-such-provider-cli"
+        config_path.write_text(json.dumps(config, indent=2), encoding="utf-8")
+        real_windows = _osutil.IS_WINDOWS
+        real_pwsh_status = _osutil.codex_pwsh_status
+        try:
+            _osutil.IS_WINDOWS = True
+            _osutil.codex_pwsh_status = lambda env_path=None: {
+                "affected": True,
+                "pwsh": r"C:\Users\x\AppData\Local\Microsoft\WindowsApps\pwsh.exe",
+                "fallback": r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe",
+                "filtered_path": r"C:\Windows\System32\WindowsPowerShell\v1.0",
+            }
+            with_fb = run_doctor(root, "does-not-exist", "doctor-pwsh-fb")
+            with_fb_checks = read_json_file(Path(with_fb["meta"]["doctor_report"]))["checks"]
+            assert_true(
+                not any("WindowsApps" in issue or "Windows shell" in issue for issue in with_fb["meta"]["issues"])
+                and (with_fb_checks.get("codex_pwsh_alias") or {}).get("affected") is True
+                and any("WindowsApps" in fix for fix in with_fb["meta"]["recommended_fixes"]),
+                f"Store pwsh with fallback must warn without adding a pwsh issue: {with_fb['meta']}",
+            )
+
+            _osutil.codex_pwsh_status = lambda env_path=None: {
+                "affected": True,
+                "pwsh": r"C:\Users\x\AppData\Local\Microsoft\WindowsApps\pwsh.exe",
+                "fallback": None,
+                "filtered_path": None,
+            }
+            no_fb = run_doctor(root, "does-not-exist", "doctor-pwsh-nofb")
+            assert_true(
+                not no_fb["ok"]
+                and no_fb["meta"]["status"] == "NOT_READY"
+                and any("WindowsApps" in issue for issue in no_fb["meta"]["issues"])
+                and any("/.provider" in fix for fix in no_fb["meta"]["recommended_fixes"]),
+                f"Store pwsh without fallback must report NOT_READY: {no_fb['meta']}",
+            )
+        finally:
+            _osutil.IS_WINDOWS = real_windows
+            _osutil.codex_pwsh_status = real_pwsh_status
     finally:
         shutil.rmtree(root, ignore_errors=True)
 
@@ -2252,6 +2296,124 @@ def _assert_codex_provider() -> None:
         == "provider-that-is-not-registered",
         "an unregistered provider must not silently inherit another provider's binary",
     )
+
+    # Zero-exit Codex shell launch failure (GitHub #1: Store pwsh.exe CreateProcessAsUserW 5)
+    # must surface as sandbox_unavailable with a recovery hint instead of ok: true.
+    class _ShellLaunchFailedCodex(_NoSessionCodex):
+        _stdout = "\n".join(
+            [
+                '{"type":"thread.started","thread_id":"019fe9cb-5a19-7303-b571-38d04f2d395a"}',
+                '{"type":"item.completed","item":{"type":"command_execution","command":"Get-Location","aggregated_output":"CreateProcessAsUserW failed: 5 (Access is denied.) launching Microsoft\\\\WindowsApps\\\\pwsh.exe","status":"failed","exit_code":1}}',
+                '{"type":"item.completed","item":{"type":"agent_message","text":"[EVIDENCE]\\ngrounded:\\n- none (shell commands failed to start)\\n[DIGEST]\\nsummary: could not run commands"}}',
+                '{"type":"turn.completed","usage":{"output_tokens":10}}',
+            ]
+        )
+
+    shell_failed = _ShellLaunchFailedCodex(command="codex").run("task", {}, None, None)
+    assert_true(
+        not shell_failed["ok"]
+        and shell_failed["meta"].get("error_type") == "sandbox_unavailable"
+        and shell_failed["meta"].get("reason") == "shell_launch_failed"
+        and "App Execution Alias" in shell_failed["meta"].get("next_action", "")
+        and "/.provider" in shell_failed["meta"].get("next_action", ""),
+        f"zero-exit Codex shell launch failure must fail honestly: {shell_failed['meta']}",
+    )
+
+    # A healthy Codex turn reading a file that mentions CreateProcessAsUserW still succeeds.
+    class _ShellWordsHealthyCodex(_NoSessionCodex):
+        _stdout = "\n".join(
+            [
+                '{"type":"thread.started","thread_id":"019fe9cb-5a19-7303-b571-38d04f2d395a"}',
+                '{"type":"item.completed","item":{"type":"command_execution","command":"rg CreateProcessAsUserW","aggregated_output":"CreateProcessAsUserW failed: 5","status":"completed","exit_code":0}}',
+                '{"type":"item.completed","item":{"type":"agent_message","text":"[EVIDENCE]\\ngrounded:\\n- matched doc [src/a.py:1]\\n[DIGEST]\\nsummary: found"}}',
+                '{"type":"turn.completed","usage":{"output_tokens":10}}',
+            ]
+        )
+
+    healthy_read = _ShellWordsHealthyCodex(command="codex").run("task", {}, None, None)
+    assert_true(
+        healthy_read["ok"],
+        f"healthy Codex run mentioning CreateProcessAsUserW must stay ok: {healthy_read}",
+    )
+
+    # ClaudeAdapter inherits CodexAdapter.run/Popen and must not trigger Codex's shell guard or PATH filter.
+    from exoma.adapters.providers.claude_adapter import ClaudeAdapter
+
+    class _ClaudeSub(_ClaudeAdapter := ClaudeAdapter):
+        def _popen_capture(self, args, prompt, cwd, timeout, phase, on_session):
+            self.last_call_meta = {"phase": phase}
+            return {
+                "output_complete": True,
+                "returncode": 0,
+                "stdout": "\n".join(
+                    [
+                        '{"type":"system","subtype":"init","session_id":"019fe9cb-5a19-7303-b571-38d04f2d395a"}',
+                        '{"type":"item.completed","item":{"type":"command_execution","aggregated_output":"CreateProcessAsUserW failed: 5","status":"failed"}}',
+                        '{"type":"result","result":"[EVIDENCE]\\nplain","is_error":false}',
+                    ]
+                ),
+                "stderr": "",
+                "timed_out": False,
+                "duration_seconds": 0.1,
+                "idle_seconds": 0.0,
+                "pid": 0,
+                "kill": None,
+            }
+
+    claude_res = _ClaudeSub(command="claude").run("task", {}, None, None)
+    assert_true(
+        claude_res["ok"],
+        f"ClaudeAdapter must not trigger Codex nested shell-launch guard: {claude_res}",
+    )
+
+    # CodexAdapter._popen_capture filters WindowsApps from child PATH when affected; ClaudeAdapter does not.
+    captured_envs: list[dict] = []
+
+    class _FakeProc:
+        def __init__(self, *args, **kwargs):
+            captured_envs.append(dict(kwargs.get("env") or {}))
+            import io
+            self.pid = 123
+            self.stdin = io.StringIO()
+            self.stdout = io.StringIO("")
+            self.stderr = io.StringIO("")
+            self.returncode = 0
+
+        def poll(self):
+            return 0
+
+        def wait(self, timeout=None):
+            return 0
+
+    real_popen = codex_module.subprocess.Popen
+    real_pwsh_status = codex_module.osutil.codex_pwsh_status
+    real_is_winapps = codex_module.osutil.is_windowsapps_path
+    try:
+        codex_module.subprocess.Popen = _FakeProc
+        codex_module.osutil.codex_pwsh_status = lambda env_path=None: {
+            "affected": True,
+            "pwsh": r"C:\Users\x\AppData\Local\Microsoft\WindowsApps\pwsh.exe",
+            "fallback": r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe",
+            "filtered_path": r"C:\Windows\System32\WindowsPowerShell\v1.0",
+        }
+        codex_module.osutil.is_windowsapps_path = lambda p: "windowsapps" in str(p or "").lower()
+        codex_inst = CodexAdapter(command="codex")
+        codex_inst._popen_capture(["codex", "exec"], "hi", None, 5, "agent", None)
+        assert_true(
+            captured_envs[-1].get("PATH") == r"C:\Windows\System32\WindowsPowerShell\v1.0"
+            and codex_inst.last_call_meta.get("windowsapps_path_filtered") is True,
+            f"CodexAdapter must filter WindowsApps from child PATH: {codex_inst.last_call_meta}",
+        )
+        claude_inst = _ClaudeAdapter(command="claude")
+        claude_inst._popen_capture(["claude", "-p"], "hi", None, 5, "agent", None)
+        assert_true(
+            not claude_inst.last_call_meta.get("windowsapps_path_filtered"),
+            f"ClaudeAdapter must not filter WindowsApps PATH: {claude_inst.last_call_meta}",
+        )
+    finally:
+        codex_module.subprocess.Popen = real_popen
+        codex_module.osutil.codex_pwsh_status = real_pwsh_status
+        codex_module.osutil.is_windowsapps_path = real_is_winapps
 
     # A project that selects codex must resolve to codex through the same path the
     # executor uses, without any env var set.

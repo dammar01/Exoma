@@ -73,6 +73,7 @@ from exoma.config.settings import (
 )
 from exoma.core.evidence.contract import make_error as _contract_make_error
 from exoma.core.evidence.contract import make_ok as _contract_make_ok
+from exoma.core.evidence.fact_store import _FILELINE
 from exoma.core.policy.secret_patterns import codex_permission_args
 from exoma.utils import osutil
 from exoma.utils.parser import ensure_text
@@ -195,6 +196,72 @@ _SANDBOX_NEXT_ACTION = (
 # first step is certain rather than one of three guesses. `meta.reason` carries the split; the
 # error type stays `sandbox_unavailable` so DEC-024's contract is unchanged.
 _RESUME_SANDBOX_REASON = "resume_sandbox_failed"
+
+_SHELL_LAUNCH_REASON = "shell_launch_failed"
+_SHELL_LAUNCH_NEXT_ACTION = (
+    "codex's Windows sandbox could not launch PowerShell (for example Microsoft Store "
+    "pwsh.exe under Microsoft\\WindowsApps failing with CreateProcessAsUserW Access is denied). "
+    "Fix in order: "
+    "(1) disable the Store pwsh.exe App Execution Alias in Windows Settings -> Apps -> "
+    "Advanced app settings -> App execution aliases, or install standalone PowerShell 7 "
+    "(MSI / winget) outside WindowsApps; "
+    "(2) run /.doctor to verify Windows PowerShell resolution; "
+    "(3) until then, switch the second agent with /.provider."
+)
+
+
+def _has_nested_shell_launch_failure(stdout: str, stderr: str, content: str) -> bool:
+    """Detect zero-exit Codex turns where every nested shell launch failed.
+
+    When Store `pwsh.exe` fails under `CreateProcessAsUserW`, `codex exec` can still exit 0
+    with a template `[EVIDENCE]` reply and zero grounded claims. Guard against reading a
+    file that merely mentions those errors by requiring: (a) no command execution succeeded,
+    (b) no grounded `file:line` anchor appears in `content`, and (c) an explicit shell-launch
+    failure signature appears in failed `command_execution` events or stderr.
+    """
+    if _FILELINE.search(ensure_text(content)):
+        return False
+    failed_blobs: list[str] = []
+    any_succeeded = False
+    for line in ensure_text(stdout).splitlines():
+        stripped = line.strip()
+        if not stripped.startswith("{"):
+            continue
+        try:
+            event = json.loads(stripped)
+        except ValueError:
+            continue
+        if not isinstance(event, dict) or event.get("type") != "item.completed":
+            continue
+        item = event.get("item")
+        if not isinstance(item, dict) or item.get("type") != "command_execution":
+            continue
+        status = str(item.get("status") or "").lower()
+        exit_code = item.get("exit_code")
+        if status in ("completed", "succeeded") and exit_code in (None, 0):
+            any_succeeded = True
+            continue
+        parts = [
+            str(item.get(key) or "")
+            for key in ("aggregated_output", "error", "message", "output", "command")
+        ]
+        failed_blobs.append("\n".join(p for p in parts if p))
+    if any_succeeded:
+        return False
+    if not failed_blobs and not ensure_text(stderr).strip():
+        return False
+    blob = "\n".join([*failed_blobs, ensure_text(stderr)]).lower()
+    if "createprocessasuserw" in blob:
+        return True
+    if "windowsapps" in blob and any(
+        term in blob for term in ("access is denied", "os error 5", "failed")
+    ):
+        return True
+    if ("pwsh" in blob or "powershell" in blob) and any(
+        term in blob for term in ("access is denied", "os error 5", "failed to start", "failed to launch")
+    ):
+        return True
+    return False
 
 
 def _resume_sandbox_next_action(provider_version: str | None) -> str:
@@ -458,6 +525,8 @@ class CodexAdapter:
             self.last_call_meta["resumed"] = meta["resumed"]
             self.last_call_meta["thread_changed"] = meta["thread_changed"]
             self.last_call_meta["provider_version"] = meta["provider_version"]
+            if self.last_call_meta.get("windowsapps_path_filtered"):
+                meta["windowsapps_path_filtered"] = True
         tail = _error_tail(outcome["stderr"], outcome["stdout"])
         content = self._read_last_message(last_message, outcome["stdout"])
         last_message.unlink(missing_ok=True)
@@ -570,6 +639,16 @@ class CodexAdapter:
             meta["output_complete"] = False
             return make_error("streaming_failed", "Provider output capture did not finish",
                               next_action="Inspect the partial output and child-process cleanup before retrying.", meta=meta)
+        if self.adapter == "codex" and _has_nested_shell_launch_failure(
+            outcome["stdout"], outcome["stderr"], content
+        ):
+            meta["reason"] = _SHELL_LAUNCH_REASON
+            return make_error(
+                "sandbox_unavailable",
+                "codex could not launch its Windows shell inside the sandbox (0 grounded claims)",
+                next_action=_SHELL_LAUNCH_NEXT_ACTION,
+                meta=meta,
+            )
         if not content.strip():
             return make_error(
                 "empty_output",
@@ -825,9 +904,17 @@ class CodexAdapter:
         env["PYTHONUTF8"] = "1"
         env["PYTHONIOENCODING"] = "utf-8"
 
-        self.last_call_meta = _sanitize_meta(
-            {"phase": phase, **_argv_meta(args), "cwd": cwd, "timeout_seconds": timeout}
-        )
+        pwsh_filtered = False
+        if self.adapter == "codex" and args and not osutil.is_windowsapps_path(args[0]):
+            pwsh_status = osutil.codex_pwsh_status(env.get("PATH"))
+            if pwsh_status.get("affected") and pwsh_status.get("filtered_path"):
+                env["PATH"] = pwsh_status["filtered_path"]
+                pwsh_filtered = True
+
+        call_meta = {"phase": phase, **_argv_meta(args), "cwd": cwd, "timeout_seconds": timeout}
+        if pwsh_filtered:
+            call_meta["windowsapps_path_filtered"] = True
+        self.last_call_meta = _sanitize_meta(call_meta)
 
         proc = subprocess.Popen(
             args,
@@ -989,6 +1076,7 @@ class CodexAdapter:
                 # event stream. After this point the only survivor is the cleaned final
                 # message, and the usage events are not in it.
                 "provider_usage": self.extract_usage(outcome["stdout"]),
+                **({"windowsapps_path_filtered": True} if pwsh_filtered else {}),
             }
         )
         return outcome

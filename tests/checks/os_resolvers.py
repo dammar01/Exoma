@@ -189,7 +189,54 @@ def _test_find_bash_and_os_locations() -> None:
         assert_true(osutil.split_command("a 'b c' d") == ["a", "b c", "d"], "POSIX quoting outside Windows")
         osutil.IS_WINDOWS = True
         assert_true(osutil.split_command(r'C:\x\y.exe -k') == [r"C:\x\y.exe", "-k"], "Windows keeps backslashes")
+
+        assert_true(
+            osutil.is_windowsapps_path(r"C:\Users\x\AppData\Local\Microsoft\WindowsApps\pwsh.exe"),
+            "WindowsApps pwsh path is recognized",
+        )
+        assert_true(
+            not osutil.is_windowsapps_path(r"C:\Program Files\PowerShell\7\pwsh.exe"),
+            "standalone PowerShell path is not flagged as WindowsApps",
+        )
+        win_apps = r"C:\Users\x\AppData\Local\Microsoft\WindowsApps"
+        sys32_ps = r"C:\Windows\System32\WindowsPowerShell\v1.0"
+        sample_path = osutil.os.pathsep.join([win_apps, sys32_ps])
+
+        def _fake_which(name, path=None):
+            entries = (path or "").split(osutil.os.pathsep)
+            if name == "pwsh" and win_apps in entries:
+                return rf"{win_apps}\pwsh.exe"
+            if name == "powershell" and sys32_ps in entries:
+                return rf"{sys32_ps}\powershell.exe"
+            return None
+
+        osutil.shutil.which = _fake_which
+        status_with_fallback = osutil.codex_pwsh_status(sample_path)
+        assert_true(
+            status_with_fallback["affected"]
+            and status_with_fallback["fallback"] == rf"{sys32_ps}\powershell.exe"
+            and win_apps not in (status_with_fallback["filtered_path"] or ""),
+            f"WindowsApps pwsh with System32 fallback filters WindowsApps from PATH: {status_with_fallback}",
+        )
+        status_no_fallback = osutil.codex_pwsh_status(win_apps)
+        assert_true(
+            status_no_fallback["affected"]
+            and status_no_fallback["fallback"] is None
+            and status_no_fallback["filtered_path"] is None,
+            f"WindowsApps pwsh without fallback leaves filtered_path None: {status_no_fallback}",
+        )
+        osutil.shutil.which = lambda name, path=None: r"C:\Program Files\PowerShell\7\pwsh.exe" if name == "pwsh" else None
+        assert_true(
+            not osutil.codex_pwsh_status(sample_path)["affected"],
+            "standalone pwsh is not affected",
+        )
+        osutil.IS_WINDOWS = False
+        assert_true(
+            not osutil.codex_pwsh_status(sample_path)["affected"],
+            "non-Windows hosts are never affected by WindowsApps pwsh",
+        )
     finally:
+        osutil.shutil.which = real_which
         osutil.IS_WINDOWS = real_windows
         osutil.os.environ.clear()
         osutil.os.environ.update(real_env)

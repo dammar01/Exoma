@@ -186,6 +186,48 @@ def find_bash() -> str | None:
     return None
 
 
+def _path_segments(path: str | Path | None) -> tuple[str, ...]:
+    cleaned = str(path or "").strip().strip('"').replace("\\", "/").strip("/")
+    return tuple(part.lower() for part in cleaned.split("/") if part)
+
+
+def is_windowsapps_path(path: str | Path | None) -> bool:
+    """True when `path` points to or inside a Windows Store `WindowsApps` directory."""
+    return "windowsapps" in _path_segments(path)
+
+
+def codex_pwsh_status(env_path: str | None = None) -> dict:
+    """Inspect whether `pwsh` on Windows resolves to a Microsoft Store WindowsApps alias.
+
+    Codex's Windows sandbox token can fail with `CreateProcessAsUserW failed: 5` when
+    spawning Store `pwsh.exe`. Filtering `WindowsApps` entries out of the child PATH lets
+    Codex fall back to a standalone `pwsh` or classic `powershell.exe` when one is present.
+    """
+    if not IS_WINDOWS:
+        return {"affected": False, "pwsh": None, "fallback": None, "filtered_path": None}
+    raw_path = os.environ.get("PATH", "") if env_path is None else env_path
+    pwsh = shutil.which("pwsh", path=raw_path)
+    if not pwsh or not is_windowsapps_path(pwsh):
+        return {"affected": False, "pwsh": pwsh, "fallback": None, "filtered_path": None}
+    kept = [
+        entry
+        for entry in raw_path.split(os.pathsep)
+        if entry and not is_windowsapps_path(entry)
+    ]
+    filtered_path = os.pathsep.join(kept)
+    fallback = (
+        (shutil.which("pwsh", path=filtered_path) or shutil.which("powershell", path=filtered_path))
+        if filtered_path
+        else None
+    )
+    return {
+        "affected": True,
+        "pwsh": pwsh,
+        "fallback": fallback,
+        "filtered_path": filtered_path if fallback else None,
+    }
+
+
 def user_cache_dir() -> Path | None:
     """The per-user cache root: %LOCALAPPDATA% (else %APPDATA%) on Windows,
     $XDG_CACHE_HOME (else ~/.cache) elsewhere. None when Windows names neither."""
