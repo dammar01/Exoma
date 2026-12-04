@@ -57,6 +57,17 @@ def check_writable(path: Path) -> tuple[bool, str | None]:
         return False, str(exc)
 
 
+def _is_windows_codex_host() -> bool:
+    """Whether the Windows Store pwsh.exe alias check applies on this host.
+
+    A named seam rather than a bare `osutil.IS_WINDOWS` read so POSIX tests can
+    exercise the Codex pwsh warning/NOT_READY branch without forging the global
+    platform flag across earlier subprocess probes (such as `python_callable`,
+    whose `osutil.hidden_run_kwargs()` accesses `subprocess.CREATE_NO_WINDOW`).
+    """
+    return osutil.IS_WINDOWS
+
+
 def python_callable() -> tuple[bool, str]:
     """Whether the hooks and the generated scripts find an interpreter, the way they look.
 
@@ -1252,7 +1263,7 @@ def run_doctor(
                     f"calls fail, pin {active} back to {found['stable']} (see docs/reference.md, "
                     "\"Provider releases\")"
                 )
-            if osutil.IS_WINDOWS and active == "codex":
+            if _is_windows_codex_host() and active == "codex":
                 pwsh_status = osutil.codex_pwsh_status()
                 checks["codex_pwsh_alias"] = {
                     "affected": pwsh_status["affected"],

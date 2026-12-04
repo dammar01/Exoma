@@ -1029,16 +1029,17 @@ def _test_doctor_read_boundary_warning() -> None:
             )
 
         # Windows codex Store pwsh.exe alias check: warning when fallback exists, NOT_READY when none.
+        import exoma.core.audit.diagnostics as _diagnostics
         import exoma.utils.osutil as _osutil
 
         config = read_json_file(config_path)
         config["provider"] = "codex"
         config["provider_command"] = "exoma-test-no-such-provider-cli"
         config_path.write_text(json.dumps(config, indent=2), encoding="utf-8")
-        real_windows = _osutil.IS_WINDOWS
+        real_pwsh_host = _diagnostics._is_windows_codex_host
         real_pwsh_status = _osutil.codex_pwsh_status
         try:
-            _osutil.IS_WINDOWS = True
+            _diagnostics._is_windows_codex_host = lambda: True
             _osutil.codex_pwsh_status = lambda env_path=None: {
                 "affected": True,
                 "pwsh": r"C:\Users\x\AppData\Local\Microsoft\WindowsApps\pwsh.exe",
@@ -1069,7 +1070,7 @@ def _test_doctor_read_boundary_warning() -> None:
                 f"Store pwsh without fallback must report NOT_READY: {no_fb['meta']}",
             )
         finally:
-            _osutil.IS_WINDOWS = real_windows
+            _diagnostics._is_windows_codex_host = real_pwsh_host
             _osutil.codex_pwsh_status = real_pwsh_status
     finally:
         shutil.rmtree(root, ignore_errors=True)
