@@ -71,9 +71,9 @@ from exoma.config.settings import (
     DEFAULT_POLL_INTERVAL_SECONDS,
     DEFAULT_TIMEOUT_SECONDS,
 )
+from exoma.core.evidence.contract import has_grounded_evidence_anchor
 from exoma.core.evidence.contract import make_error as _contract_make_error
 from exoma.core.evidence.contract import make_ok as _contract_make_ok
-from exoma.core.evidence.fact_store import _FILELINE
 from exoma.core.policy.secret_patterns import codex_permission_args
 from exoma.utils import osutil
 from exoma.utils.parser import ensure_text
@@ -216,10 +216,11 @@ def _has_nested_shell_launch_failure(stdout: str, stderr: str, content: str) -> 
     When Store `pwsh.exe` fails under `CreateProcessAsUserW`, `codex exec` can still exit 0
     with a template `[EVIDENCE]` reply and zero grounded claims. Guard against reading a
     file that merely mentions those errors by requiring: (a) no command execution succeeded,
-    (b) no grounded `file:line` anchor appears in `content`, and (c) an explicit shell-launch
-    failure signature appears in failed `command_execution` events or stderr.
+    (b) no `file:line` anchor appears inside evidence-bearing sections of `content`, and
+    (c) an explicit shell-launch failure signature appears in failed `command_execution`
+    events or stderr.
     """
-    if _FILELINE.search(ensure_text(content)):
+    if has_grounded_evidence_anchor(ensure_text(content)):
         return False
     failed_blobs: list[str] = []
     any_succeeded = False

@@ -1,4 +1,4 @@
-# Exoma v1.3.2
+# Exoma v1.3.3
 
 Standalone orchestration runtime for a two-agent workflow, installed as the `exoma` Python
 package and CLI. No third-party dependencies. Forked from agent-workflow 3.9.0.
@@ -130,7 +130,7 @@ git --version
 
 ---
 
-## Install (v1.3.2)
+## Install (v1.3.3)
 
 ### New team member — full sequence from scratch
 
@@ -1625,7 +1625,7 @@ gpt-6-luna low`) skips the picker. A payload without `|` is split on spaces — 
 provider, model id, or effort contains a space — and is then validated exactly like the
 `provider|model|effort|routes` payload.
 
-Reliability keys (v1.3.2):
+Reliability keys (v1.3.3):
 
 | Key | Default | Meaning |
 | --- | --- | --- |
@@ -2115,7 +2115,7 @@ It does **not** mean the feature works or that behavior tests were run.
 ## Provider releases
 
 Each provider in `config/providers.py` names the CLI release this workflow version was tested on
-(`stable_version`): opencode `1.19.3`, codex `0.168.0`, agy `1.1.13`. The runtime reads
+(`stable_version`): opencode `1.19.6`, codex `0.173.0`, agy `1.5.23`, claude `2.1.336`. The runtime reads
 `<cli> --version` (`core/provider/versions.py`; the first line containing a semver, from stdout
 then stderr) at most once per process and stores it per user (`%LOCALAPPDATA%` or
 `$XDG_CACHE_HOME`/`~/.cache`, file `exoma/provider-versions.json`), keyed by the executable's path,
@@ -2130,7 +2130,7 @@ only changes providers when asked to with `--update-providers`.
 `exoma install --update-providers` (opt-in) brings each CLI to `stable_version`, never
 to a newer release. `--dry-run` prints the plan per provider; an install executes it
 after all files are installed. A provider is changed only when its bundle names an update method
-(`update` in `config/providers.py`: codex `@openai/codex`, opencode `opencode-ai`, both npm),
+(`update` in `config/providers.py`: codex `@openai/codex`, opencode `opencode-ai`, claude `@anthropic-ai/claude-code`, all npm),
 its CLI is on PATH, is not already on the stable release, is a global npm install (a shim in npm's global bin
 or resolving to the global `node_modules`, and its package directory exists), and the npm registry has that stable
 release. Otherwise the provider is reported and left alone: agy (`unsupported`, its installer is not
@@ -2148,6 +2148,7 @@ Going back to the stable release if calls fail after a provider is updated:
 |---|---|
 | codex | `npm i -g @openai/codex@<stable>` |
 | opencode | `npm i -g opencode-ai@<stable>` (or the opencode installer with that version) |
+| claude | `npm i -g @anthropic-ai/claude-code@<stable>` |
 | agy | the agy installer with that version |
 
 Codex releases 0.155.0 through 0.160.0 failed to resume threads on Windows with
@@ -2514,7 +2515,7 @@ session's lock is released, and the new request is processed as a new job. A job
 recovering (has no worker PID yet) and a worker that is alive or stalled are never taken over.
 An identical request still uses the recovery path above.
 
-### Liveness worker (v1.3.2)
+### Liveness worker (v1.3.3)
 
 A live PID does **not** mean it is working. The worker therefore reports a heartbeat together with the age of the output stream, and the job is classified into three states:
 

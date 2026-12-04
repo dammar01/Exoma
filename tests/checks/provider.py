@@ -2319,6 +2319,74 @@ def _assert_codex_provider() -> None:
         f"zero-exit Codex shell launch failure must fail honestly: {shell_failed['meta']}",
     )
 
+    # An incidental file:line in uncertainties, [DIGEST], or verify not_verified must NOT
+    # suppress shell-launch failure detection when evidence-bearing sections have no anchors.
+    class _ShellFailedWithIncidentalRefs(_ShellLaunchFailedCodex):
+        _stdout = "\n".join(
+            [
+                '{"type":"thread.started","thread_id":"019fe9cb-5a19-7303-b571-38d04f2d395a"}',
+                '{"type":"item.completed","item":{"type":"command_execution","command":"Get-Location","aggregated_output":"CreateProcessAsUserW failed: 5 (Access is denied.)","status":"failed","exit_code":1}}',
+                '{"type":"item.completed","item":{"type":"agent_message","text":"[EVIDENCE]\\ngrounded:\\n- none\\nassumptions:\\n- see src/a.py:10 [unverified]\\nuncertainties:\\n- failed reading src/b.py:20\\n[DIGEST]\\nsummary: failed at src/c.py:30"}}',
+                '{"type":"turn.completed","usage":{"output_tokens":10}}',
+            ]
+        )
+
+    incidental_failed = _ShellFailedWithIncidentalRefs(command="codex").run("task", {}, None, None)
+    assert_true(
+        not incidental_failed["ok"]
+        and incidental_failed["meta"].get("error_type") == "sandbox_unavailable"
+        and incidental_failed["meta"].get("reason") == "shell_launch_failed",
+        f"incidental file:line outside evidence sections must not suppress shell failure: {incidental_failed['meta']}",
+    )
+
+    class _VerifyFailedWithNotVerifiedRef(_ShellLaunchFailedCodex):
+        _stdout = "\n".join(
+            [
+                '{"type":"thread.started","thread_id":"019fe9cb-5a19-7303-b571-38d04f2d395a"}',
+                '{"type":"item.completed","item":{"type":"command_execution","command":"Get-Location","aggregated_output":"CreateProcessAsUserW failed: 5 (Access is denied.)","status":"failed","exit_code":1}}',
+                '{"type":"item.completed","item":{"type":"agent_message","text":"[VERIFICATION]\\nverdict: INCOMPLETE\\nblocking_findings:\\n- none\\nchecks_run:\\n- none\\nnot_verified:\\n- could not read src/x.py:5\\nsupporting_gaps:\\n- skipped src/y.py:6"}}',
+                '{"type":"turn.completed","usage":{"output_tokens":10}}',
+            ]
+        )
+
+    verify_incidental_failed = _VerifyFailedWithNotVerifiedRef(command="codex").run("task", {}, None, None)
+    assert_true(
+        not verify_incidental_failed["ok"]
+        and verify_incidental_failed["meta"].get("reason") == "shell_launch_failed",
+        f"anchors only in not_verified/supporting_gaps must not suppress shell failure: {verify_incidental_failed['meta']}",
+    )
+
+    # Healthy explore (entry_points) and verify (checks_run) anchored outputs stay ok: true.
+    class _ExploreAnchoredCodex(_NoSessionCodex):
+        _stdout = "\n".join(
+            [
+                '{"type":"thread.started","thread_id":"019fe9cb-5a19-7303-b571-38d04f2d395a"}',
+                '{"type":"item.completed","item":{"type":"command_execution","command":"Get-Location","aggregated_output":"CreateProcessAsUserW failed: 5","status":"failed","exit_code":1}}',
+                '{"type":"item.completed","item":{"type":"agent_message","text":"[EVIDENCE]\\nentry_points:\\n- src/app.py:12\\ngrounded:\\n- none"}}',
+                '{"type":"turn.completed","usage":{"output_tokens":10}}',
+            ]
+        )
+
+    assert_true(
+        _ExploreAnchoredCodex(command="codex").run("task", {}, None, None)["ok"],
+        "anchored explore entry_points must stay ok",
+    )
+
+    class _VerifyAnchoredCodex(_NoSessionCodex):
+        _stdout = "\n".join(
+            [
+                '{"type":"thread.started","thread_id":"019fe9cb-5a19-7303-b571-38d04f2d395a"}',
+                '{"type":"item.completed","item":{"type":"command_execution","command":"Get-Location","aggregated_output":"CreateProcessAsUserW failed: 5","status":"failed","exit_code":1}}',
+                '{"type":"item.completed","item":{"type":"agent_message","text":"[VERIFICATION]\\nverdict: DONE\\nblocking_findings:\\n- none\\nchecks_run:\\n- inspected src/app.py:12 clean"}}',
+                '{"type":"turn.completed","usage":{"output_tokens":10}}',
+            ]
+        )
+
+    assert_true(
+        _VerifyAnchoredCodex(command="codex").run("task", {}, None, None)["ok"],
+        "anchored verify checks_run must stay ok",
+    )
+
     # A healthy Codex turn reading a file that mentions CreateProcessAsUserW still succeeds.
     class _ShellWordsHealthyCodex(_NoSessionCodex):
         _stdout = "\n".join(

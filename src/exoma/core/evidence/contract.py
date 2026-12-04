@@ -326,6 +326,49 @@ def _section(content: str, name: str) -> list[str]:
     return out
 
 
+_EVIDENCE_ANCHOR_SECTIONS = (
+    "grounded",
+    "entry_points",
+    "durable_facts",
+    "dependencies",
+    "dependents",
+    "flow",
+    "related_modules",
+)
+_VERIFY_ANCHOR_SECTIONS = (
+    "checks_run",
+    "blocking_findings",
+    "escalations",
+    "notes",
+)
+
+
+def has_grounded_evidence_anchor(content: str) -> bool:
+    """True when `content` carries a `file:line` anchor inside an evidence-bearing section.
+
+    Excludes `uncertainties`, `assumptions`, `scope_not_covered`, `not_verified`,
+    `supporting_gaps`, and `[DIGEST]` so incidental paths cited while explaining a failure
+    never pass as grounded evidence.
+    """
+    body = content or ""
+    lowered = body.lower()
+    if "[verification]" in lowered or (
+        "[evidence]" not in lowered and bool(_section_items(body, "checks_run"))
+    ):
+        for section in _VERIFY_ANCHOR_SECTIONS:
+            for item in _meaningful_items(_section_items(body, section)):
+                if _FILELINE.search(item):
+                    return True
+        return False
+
+    evidence_body = re.split(r"(?im)^\s*\[DIGEST\]\s*$", body, maxsplit=1)[0]
+    for section in _EVIDENCE_ANCHOR_SECTIONS:
+        for bullet in _section(evidence_body, section):
+            if bullet.lower() not in {"none", "(none)"} and _FILELINE.search(bullet):
+                return True
+    return False
+
+
 _BRACKET_REF = re.compile(r"\[([^\[\]]+)\]")
 
 # Not every bracket is an anchor. Treating them all as one deleted the marker out of

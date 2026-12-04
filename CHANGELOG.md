@@ -11,6 +11,7 @@ Release procedure: `RELEASE.md`.
 
 | Version | Notes | Theme |
 |---------|-------|-------|
+| 1.3.3 | [docs/releases/v1.3.3.md](docs/releases/v1.3.3.md) | Windows Store `pwsh.exe` guard for Codex (`PATH` fallback, zero-exit shell-launch surfacing, `doctor` check) and updated provider `stable_version` baselines (OpenCode `1.19.6`, Codex `0.173.0`, Agy `1.5.23`, Claude `2.1.336`) |
 | 1.3.2 | [docs/releases/v1.3.2.md](docs/releases/v1.3.2.md) | Windows post-reboot stale-job cleanup tolerates up to 10s backward clock-sync skew against Kernel-Boot Event ID 27 while keeping matching windows disjoint |
 | 1.3.1 | [docs/releases/v1.3.1.md](docs/releases/v1.3.1.md) | Targeted verify tests (`verify_untargeted_commands`), execution-scoped verify identity, `concurrent_scope` attribution, Windows gate recovery after failed verify, attachment path detection (POSIX, UNC, sentence-final), and Windows process-tree stale-parent filtering |
 | 1.3.0 | [docs/releases/v1.3.0.md](docs/releases/v1.3.0.md) | Execution-scoped verification follow-up (`[FOLLOWUP]`), explicit `/.fanout` opt-in, runtime thread/pointer hardening, and 4-host workflow/session gates |

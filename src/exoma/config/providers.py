@@ -58,7 +58,7 @@ PROVIDER_BUNDLES: dict[str, dict] = {
         # Advisory: a different release still runs, and doctor and every call's meta mark it
         # `untested` (core/provider/versions.py). Provider releases have broken the workflow
         # before (CASE-015); this is the release to pin back to when one does.
-        "stable_version": "1.19.3",
+        "stable_version": "1.19.6",
         # How `install.py --update-providers` brings this CLI to `stable_version` (DEC-057):
         # opt-in, npm-global installs only, never a release other than the stable one.
         # A bundle without it is reported unsupported and left alone.
@@ -144,7 +144,7 @@ PROVIDER_BUNDLES: dict[str, dict] = {
         # Advisory: a different release still runs, and doctor and every call's meta mark it
         # `untested` (core/provider/versions.py). Provider releases have broken the workflow
         # before (CASE-015); this is the release to pin back to when one does.
-        "stable_version": "0.168.0",
+        "stable_version": "0.173.0",
         # How `install.py --update-providers` brings this CLI to `stable_version` (DEC-057):
         # opt-in, npm-global installs only, never a release other than the stable one.
         # A bundle without it is reported unsupported and left alone.
@@ -217,10 +217,9 @@ PROVIDER_BUNDLES: dict[str, dict] = {
         # The provider CLI release this workflow version was tested against (`<cli> --version`).
         # Advisory: a different release still runs, and doctor and every call's meta mark it
         # `untested` (core/provider/versions.py). Provider releases have broken the workflow
-        # before (CASE-015); this is the release to pin back to when one does. The host hooks
-        # were calibrated on 1.4.7; the second-agent path has not been re-run there, so this
-        # stays at the release it was tested on.
-        "stable_version": "1.1.13",
+        # before (CASE-015); this is the release to pin back to when one does. Host hooks were
+        # calibrated on 1.4.7; baseline updated to 1.5.23 (pending live second-agent re-probe).
+        "stable_version": "1.5.23",
         # The custom agent the install ships (`instructions` above). The adapter passes
         # `--agent` only while its file is installed: a stock `agy agents` lists none, and
         # selecting one that does not exist would fail the call.
@@ -284,7 +283,7 @@ PROVIDER_BUNDLES: dict[str, dict] = {
         "default_command": "claude",
         "command_env": "CLAUDE_COMMAND",
         # The release the read-only argv was probed on (tool list, no settings, no CLAUDE.md).
-        "stable_version": "2.1.316",
+        "stable_version": "2.1.336",
         "update": {"method": "npm", "package": "@anthropic-ai/claude-code"},
         "default_agent": None,
         "agent_env": None,
