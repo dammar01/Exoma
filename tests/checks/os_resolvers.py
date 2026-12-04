@@ -169,7 +169,7 @@ def _test_find_bash_and_os_locations() -> None:
     finally:
         osutil.shutil.which, osutil.IS_WINDOWS = real_which, real_windows
 
-    real_env, real_windows = dict(osutil.os.environ), osutil.IS_WINDOWS
+    real_env, real_windows, real_pathsep = dict(osutil.os.environ), osutil.IS_WINDOWS, osutil.os.pathsep
     try:
         osutil.IS_WINDOWS = True
         osutil.os.environ.pop("LOCALAPPDATA", None)
@@ -188,6 +188,7 @@ def _test_find_bash_and_os_locations() -> None:
         assert_true(osutil.user_env_location(Path("/h")) == ("profile", str(Path("/h") / ".bashrc")), "everyone else gets .bashrc")
         assert_true(osutil.split_command("a 'b c' d") == ["a", "b c", "d"], "POSIX quoting outside Windows")
         osutil.IS_WINDOWS = True
+        osutil.os.pathsep = ";"
         assert_true(osutil.split_command(r'C:\x\y.exe -k') == [r"C:\x\y.exe", "-k"], "Windows keeps backslashes")
 
         assert_true(
@@ -231,6 +232,7 @@ def _test_find_bash_and_os_locations() -> None:
             "standalone pwsh is not affected",
         )
         osutil.IS_WINDOWS = False
+        osutil.os.pathsep = real_pathsep
         assert_true(
             not osutil.codex_pwsh_status(sample_path)["affected"],
             "non-Windows hosts are never affected by WindowsApps pwsh",
@@ -238,5 +240,6 @@ def _test_find_bash_and_os_locations() -> None:
     finally:
         osutil.shutil.which = real_which
         osutil.IS_WINDOWS = real_windows
+        osutil.os.pathsep = real_pathsep
         osutil.os.environ.clear()
         osutil.os.environ.update(real_env)
