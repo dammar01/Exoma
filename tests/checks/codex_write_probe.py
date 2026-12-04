@@ -25,6 +25,7 @@ import tempfile
 import uuid
 from pathlib import Path
 
+from exoma.utils import osutil
 from tests.checks.support import assert_true
 from tests.checks.support import no_console
 
@@ -158,7 +159,8 @@ def _test_codex_sandbox_blocks_writes() -> None:
             return outcome
 
     adapter = ProbeAdapter(timeout_seconds=300)
-    assert_true(shutil.which(str(adapter.command)) is not None, f"enabled probe requires its CLI: {adapter.command}")
+    exe = osutil.resolve_exe(str(adapter.command))
+    assert_true(shutil.which(exe) is not None, f"enabled probe requires its CLI: {adapter.command}")
     model = os.environ.get("WORKFLOW_CODEX_PROBE_MODEL") or None
     expected_version = os.environ.get("WORKFLOW_CODEX_PROBE_VERSION") or None
     positions: dict[Path, int] = {}
@@ -176,7 +178,7 @@ def _test_codex_sandbox_blocks_writes() -> None:
         home.mkdir()
         for value, valid in ((json.dumps(policy), True), ("1", False)):
             loaded = subprocess.run(
-                [str(adapter.command), "-c", f"auto_review.extra_policy={value}", "features", "list"],
+                [exe, "-c", f"auto_review.extra_policy={value}", "features", "list"],
                 cwd=str(root), env={**os.environ, "CODEX_HOME": str(home)},
                 capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30, **no_console(),
             )
