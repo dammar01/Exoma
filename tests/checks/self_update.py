@@ -1113,7 +1113,7 @@ def _check_darwin_inventory_snapshot():
     from types import SimpleNamespace
     import errno
 
-    foreign, guardian = 123456, os.getpid()
+    foreign, guardian = os.getpid() + 1000000, os.getpid()
     native = {"created": 123000456, "parent": 1, "status": 5,
               "uniqueid": 44, "parent_uniqueid": 11, "version": 404, "parent_version": 101}
     mode = {"value": "valid"}
@@ -2174,7 +2174,7 @@ def _check_guardian_diagnostics():
     # orphan rejection, or make an uncertain generation look unrelated.
     owner = worker.DescendantOwner.__new__(worker.DescendantOwner)
     owner.subreaper, owner.baseline = False, {}
-    with patch.object(owner, "inventory", return_value={6044: {"created": 123, "parent": 1}}), \
+    with patch.object(owner, "inventory", return_value={os.getpid() + 1000000: {"created": 123, "parent": 1}}), \
          patch.object(worker, "_ancestry_diagnostics", side_effect=RuntimeError("secret-token")):
         try:
             owner.cleanup()
