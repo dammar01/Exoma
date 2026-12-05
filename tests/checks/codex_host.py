@@ -763,8 +763,8 @@ def _test_codex_host_install():
         fakebin = home / "bin"
         fakebin.mkdir()
         command = fakebin / ("codex.cmd" if os.name == "nt" else "codex")
-        command.write_text("@echo off\necho codex-cli 0.163.0\n" if os.name == "nt"
-                           else '#!/bin/sh\nprintf "codex-cli 0.163.0\\n"\n', encoding="utf-8")
+        command.write_text("@echo off\necho codex-cli 0.173.0\n" if os.name == "nt"
+                           else '#!/bin/sh\nprintf "codex-cli 0.173.0\\n"\n', encoding="utf-8")
         if os.name != "nt":
             command.chmod(0o755)
         env = dict(os.environ, HOME=str(home), USERPROFILE=str(home), AGENT_HOME=str(home),
