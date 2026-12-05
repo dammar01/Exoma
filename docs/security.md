@@ -137,11 +137,13 @@ it. Provider selection and any required authorization for sending repository con
 separate from the runner's command prefix. See [reference, Hosts](reference.md#hosts).
 
 Choosing Codex as the primary host automatically adds task-scoped authorization context
-to `auto_review.extra_policy`; no extra flag or opt-in prompt is required. An explicit
+to `auto_review.policy`; no extra flag or opt-in prompt is required. An explicit
 `--no-codex-auto-review-context` opt-out persists across updates; the positive flag clears
 it. Boolean-only legacy states adopt the automatic default because the former format
-did not distinguish default off from an explicit opt-out. The context keeps all existing deny
-rules, reviewer/sandbox settings, user replacement policy and managed requirements. A
+did not distinguish default off from an explicit opt-out. Legacy Exoma-owned
+`auto_review.extra_policy` blocks from earlier Codex baselines migrate automatically to
+`auto_review.policy`. The context keeps all existing deny
+rules, reviewer/sandbox settings and managed requirements. A
 project predicate is an instruction to the reviewer, not an enforced read boundary or a
 guarantee that an action will be approved. It does not authorize retrying a previously
 denied action through a workaround. Owned metadata is kept in a TOML comment; it is not

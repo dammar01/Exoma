@@ -18,12 +18,10 @@ from tests.checks.support import assert_true, no_console
 def check_codex_auto_review():
     body = (base.DIST_CONFIG / codex_policy.TEMPLATE_KEY).read_text(encoding="utf-8")
     for banner, expected in (
-        ('codex-cli 0.163.0', True), ('0.163.0', True),
-        ('codex-cli 0.168.0', True), ('0.168.0', True),
-        ('codex-cli 0.163.0-beta', False), ('codex-cli 0.163.0+local', False),
-        ('codex-cli 0.163.0.1', False), ('codex-cli 0.163.1', False),
-        ('codex-cli 0.168.0-beta', False), ('codex-cli 0.168.0+local', False),
-        ('codex-cli 0.168.0.1', False), ('codex-cli 0.168.1', False),
+        ('codex-cli 0.173.0', True), ('0.173.0', True),
+        ('codex-cli 0.163.0', False), ('codex-cli 0.168.0', False),
+        ('codex-cli 0.173.0-beta', False), ('codex-cli 0.173.0+local', False),
+        ('codex-cli 0.173.0.1', False), ('codex-cli 0.173.1', False),
     ):
         with patch('exoma.core.provider.versions.read_version', return_value=banner):
             assert_true(codex_policy.cli_supported() is expected,
@@ -31,13 +29,12 @@ def check_codex_auto_review():
     import tomllib
     samples = [
         '', 'model = "mine"', 'model = "mine"\n',
-        '[auto_review]\npolicy = "keep replacement"\n',
-        '[auto_review]\nextra_policy = \'user rule\' # user comment\n',
-        '[auto_review]\nextra_policy = "user \\"quote\\" and \\\\path"\n[other]\nx = 1\n',
-        "[auto_review]\nextra_policy = '''user\nmultiline'''\n",
-        '[auto_review]\nextra_policy = """user\nmultiline"""\n',
-        "notes = '''\n[auto_review]\nextra_policy = fake\n'''\n",
-        'auto_review.extra_policy = "dotted user policy"\n',
+        '[auto_review]\npolicy = \'user rule\' # user comment\n',
+        '[auto_review]\npolicy = "user \\"quote\\" and \\\\path"\n[other]\nx = 1\n',
+        "[auto_review]\npolicy = '''user\nmultiline'''\n",
+        '[auto_review]\npolicy = """user\nmultiline"""\n',
+        "notes = '''\n[auto_review]\npolicy = fake\n'''\n",
+        'auto_review.policy = "dotted user policy"\n',
     ]
     samples += [text.replace('\n', '\r\n') for text in samples if '\n' in text]
     for original in samples:
@@ -47,8 +44,8 @@ def check_codex_auto_review():
         assert_true(codex_policy.merge(text, body, True)["text"] == text,
                     "repeated installation is byte-idempotent")
         parsed = tomllib.loads(text)
-        assert_true(parsed["auto_review"]["extra_policy"].count(codex_policy.START) == 1,
-                    "exactly one owned block, even with an existing extra policy")
+        assert_true(parsed["auto_review"]["policy"].count(codex_policy.START) == 1,
+                    "exactly one owned block, even with an existing policy")
         removed = codex_policy.merge(text, '', False)
         assert_true(not removed["error"] and removed["text"] == original,
                     f"uninstall restores untouched user bytes: {removed}: {original!r}")
@@ -67,19 +64,20 @@ def check_codex_auto_review():
         assert_true(codex_policy.merge(changed_meta, '', False)['status'] == 'conflict',
                     'edited ownership metadata cannot remove unrelated user text')
 
-    original = '[auto_review]\npolicy = "my replacement"\nextra_policy = "user"\n'
+    original = '[auto_review]\npolicy = "user"\n'
     installed = codex_policy.merge(original, body, True)["text"]
-    value = tomllib.loads(installed)["auto_review"]["extra_policy"]
+    value = tomllib.loads(installed)["auto_review"]["policy"]
     edited = installed.replace(json.dumps(value, ensure_ascii=False),
                                json.dumps('prefix\n' + value + '\nsuffix', ensure_ascii=False))
     removed = codex_policy.merge(edited, '', False)
     parsed = tomllib.loads(removed["text"])
-    assert_true(parsed['auto_review']['extra_policy'] == 'prefix\nuser\nsuffix'
-                and parsed['auto_review']['policy'] == 'my replacement',
-                "user prefix/suffix edits and replacement policy survive uninstall")
-    for malformed in ('[auto_review\n', '[auto_review]\nextra_policy = 2\n',
+    assert_true(parsed['auto_review']['policy'] == 'prefix\nuser\nsuffix',
+                "user prefix/suffix edits survive uninstall")
+    for malformed in ('[auto_review\n', '[auto_review]\npolicy = 2\n',
+                      '[auto_review]\nextra_policy = "unowned legacy"\n',
+                      'auto_review.extra_policy = "unowned dotted legacy"\n',
                       installed.replace(codex_policy.END, ''), installed + installed,
-                      'auto_review = { extra_policy = "inline" }\n'):
+                      'auto_review = { policy = "inline" }\n'):
         result = codex_policy.merge(malformed, body, True)
         assert_true(result['error'] and result['text'] == malformed,
                     "invalid, ambiguous or unsupported layouts stay untouched")
@@ -87,6 +85,33 @@ def check_codex_auto_review():
         failed = codex_policy.merge('model = "user"\n', body, True)
         assert_true(failed['status'] == 'conflict' and failed['text'] == 'model = "user"\n',
                     "a parse failure is a conflict that writes nothing, never a successful install")
+
+    # Legacy owned auto_review.extra_policy blocks from <=0.168.0 migrate cleanly to policy.
+    import hashlib
+    legacy_digest = hashlib.sha256(body.strip().encode('utf-8')).hexdigest()
+    legacy_block = f"{codex_policy.START} sha256={legacy_digest} -->\n{body.strip()}\n{codex_policy.END}"
+    legacy_meta = {"sha256": legacy_digest, "original": None, "joiner": "", "new_table": True,
+                   "new_key": True, "separator": "\n"}
+    legacy_meta["integrity"] = codex_policy._metadata_hash(legacy_meta)
+    legacy_toml = (
+        'model = "user"\n\n[auto_review]\n'
+        + codex_policy.META + json.dumps(legacy_meta, ensure_ascii=True, separators=(",", ":")) + "\n"
+        + f"extra_policy = {json.dumps(legacy_block, ensure_ascii=False)}\n"
+    )
+    migrated = codex_policy.merge(legacy_toml, body, True)
+    assert_true(not migrated["error"] and migrated["status"] == "outdated",
+                f"legacy owned extra_policy reports outdated before migration: {migrated}")
+    migrated_parsed = tomllib.loads(migrated["text"])
+    assert_true("extra_policy" not in migrated_parsed.get("auto_review", {})
+                and codex_policy.START in migrated_parsed["auto_review"]["policy"],
+                "migration removes legacy owned extra_policy and installs into policy")
+    legacy_removed = codex_policy.merge(legacy_toml, "", False)
+    assert_true(not legacy_removed["error"] and legacy_removed["status"] == "removed"
+                and legacy_removed["text"] == 'model = "user"\n',
+                f"uninstall removes legacy owned extra_policy cleanly: {legacy_removed}")
+    legacy_tampered = legacy_toml.replace("Routine inspection", "Changed inspection")
+    assert_true(codex_policy.merge(legacy_tampered, body, True)["status"] == "conflict",
+                "hand-edited legacy owned extra_policy is preserved as conflict")
     _lifecycle(body)
     _missing_template()
     _choice()
@@ -204,7 +229,7 @@ def _lifecycle(body):
                 patch.dict(os.environ, {'CODEX_HOME': str(home / '.codex')}):
             dest = base.codex_config_dest()
             dest.parent.mkdir(parents=True)
-            original = 'model = "user"\n[auto_review]\npolicy = "user replacement"\nextra_policy = \'user rule\'\n'
+            original = 'model = "user"\n[auto_review]\npolicy = \'user rule\'\n'
             dest.write_bytes(original.encode('utf-8'))
             if os.name != 'nt':
                 dest.chmod(0o600)
@@ -287,8 +312,8 @@ def _orchestration():
         fakebin = home / 'bin'
         fakebin.mkdir()
         command = fakebin / ('codex.cmd' if os.name == 'nt' else 'codex')
-        command.write_text('@echo off\necho codex-cli 0.163.0\n' if os.name == 'nt'
-                           else '#!/bin/sh\nprintf "codex-cli 0.163.0\\n"\n', encoding='utf-8')
+        command.write_text('@echo off\necho codex-cli 0.173.0\n' if os.name == 'nt'
+                           else '#!/bin/sh\nprintf "codex-cli 0.173.0\\n"\n', encoding='utf-8')
         if os.name != 'nt':
             command.chmod(0o755)
         codex = home / '.codex'
@@ -418,7 +443,7 @@ def _orchestration():
             unsupported = run('codex', '--no-input', '--provider', 'codex', expected=1)
         assert_true('support-unverified' in unsupported.stdout and config.read_bytes() == before,
                     'automatic context preserves the location guard and cannot partially mutate config')
-        command.write_text(command.read_text(encoding='utf-8').replace('0.163.0', '0.163.1'), encoding='utf-8')
+        command.write_text(command.read_text(encoding='utf-8').replace('0.173.0', '0.173.1'), encoding='utf-8')
         unsupported = run('codex', '--no-input', '--provider', 'codex', expected=1)
         assert_true('support-unverified' in unsupported.stdout and config.read_bytes() == before,
                     'automatic context reports an unverified CLI as an incomplete install')
@@ -427,7 +452,7 @@ def _orchestration():
                     'full uninstall preserves user replacement policy and original bytes')
         broken = original + '\n' + base.CODEX_GRANT_MARKERS[0] + '\n'
         config.write_bytes(broken.encode('utf-8'))
-        command.write_text(command.read_text(encoding='utf-8').replace('0.163.1', '0.163.0'), encoding='utf-8')
+        command.write_text(command.read_text(encoding='utf-8').replace('0.173.1', '0.173.0'), encoding='utf-8')
         run('codex', '--no-input', '--provider', 'codex', expected=1)
         assert_true(config.read_bytes() == broken.encode('utf-8'),
                     'requested context with broken grant fails without changing user config')

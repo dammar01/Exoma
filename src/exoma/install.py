@@ -696,10 +696,10 @@ def main() -> int:
     )
     parser.add_argument(
         "--codex-auto-review-context", action=argparse.BooleanOptionalAction, default=None,
-        help="Exoma authorization context in Codex HOST auto_review.extra_policy is added "
+        help="Exoma authorization context in Codex HOST auto_review.policy is added "
              "automatically when codex is chosen. --no-codex-auto-review-context removes it "
              "and keeps the opt-out across updates; --codex-auto-review-context clears that. "
-             "Keeps your policy, reviewer and sandbox",
+             "Keeps your reviewer, sandbox and managed requirements",
     )
     parser.add_argument(
         "--model",

@@ -2155,13 +2155,15 @@ Codex releases 0.155.0 through 0.160.0 failed to resume threads on Windows with
 `sandbox_unavailable` while the resume sandbox was sent via `-c sandbox_mode`;
 the adapter now sends `exec --sandbox`, and resume works on the releases tested within that range
 (codex-cli 0.155.1 and 0.160.0).
-`stable_version` moves only to a release that passed the live probe. On 2026-11-13,
-Codex `0.168.0` with `gpt-6.1-sol` passed `codex-write-probe` on Windows: shell and
-file-edit writes were refused on a new and a resumed thread, the thread identity was
-preserved, and JSONL usage remained available. The shipped `auto_review.extra_policy`
-was accepted as a string and refused as a number by the real CLI in a temporary home.
-The host reviewer-context allowlist retains the previously tested `0.163.0` alongside
-`0.168.0`; this is separate from the updater's single preferred baseline.
+`stable_version` moves only to a release that passed the live probe. Earlier,
+codex-cli `0.168.0` with `gpt-6.1-sol` passed `codex-write-probe` on Windows using
+`auto_review.extra_policy`. In codex-cli `0.173.0`, `auto_review.extra_policy` was removed
+from user config and `auto_review.policy` carries additive Guardian instructions;
+`codex-write-probe` verifies strict schema parsing via
+`codex app-server --strict-config --print-startup-config` (accepting string
+`auto_review.policy`, rejecting numeric `auto_review.policy` and legacy
+`auto_review.extra_policy`), alongside fresh and resumed write-boundary calls.
+The host reviewer-context allowlist targets codex-cli `0.173.0`; this is separate from the updater's single preferred baseline.
 
 The opt-in probe uses `WORKFLOW_CODEX_PROBE=1`; `CODEX_COMMAND` can select an isolated
 CLI, `WORKFLOW_CODEX_PROBE_MODEL` names its model, and `WORKFLOW_CODEX_PROBE_VERSION`
@@ -2703,7 +2705,7 @@ links to `#batasan-yang-diketahui` keep working.
 ## Codex Auto-review context
 
 `exoma install codex` automatically installs an owned additive block in the Codex host's
-`auto_review.extra_policy`, together with the contract, skills, instructions and hooks.
+`auto_review.policy`, together with the contract, skills, instructions and hooks.
 Selecting Codex in the terminal menu, `all`, the legacy `--host codex`, or a stored host
 choice uses the same rule. There is no separate context prompt or required opt-in flag,
 including on a fresh noninteractive install or an update with `--no-input`.
@@ -2722,8 +2724,10 @@ new state records this separately as `codex_auto_review_context_opt_out`. Instal
 Codex install is reported as missing until the next install repairs it.
 
 The block describes authorized Exoma source inspection and evidence gathering. It does not
-change the reviewer, sandbox, user replacement policy, trust, authentication or managed
-requirements. Global installation state does not establish the effective policy of an
+change the reviewer, sandbox, trust, authentication or managed
+requirements; any legacy Exoma-owned `auto_review.extra_policy` block from earlier
+Codex baselines is removed cleanly during upgrade or uninstall. Global installation state
+does not establish the effective policy of an
 already running chat: profile/project/managed settings may override it. Reload Codex after
 installation and inspect its active settings when determining which policy is in use.
 

@@ -176,15 +176,23 @@ def _test_codex_sandbox_blocks_writes() -> None:
         policy = (base.DIST_CONFIG / codex_policy.TEMPLATE_KEY).read_text(encoding="utf-8")
         home = root / "schema-home"
         home.mkdir()
-        for value, valid in ((json.dumps(policy), True), ("1", False)):
+        schema_config = home / "config.toml"
+        for toml_text, valid, label in (
+            (f"[auto_review]\npolicy = {json.dumps(policy)}\n", True, "string auto_review.policy"),
+            ("[auto_review]\npolicy = 1\n", False, "numeric auto_review.policy"),
+            ('[auto_review]\nextra_policy = "legacy"\n', False, "removed auto_review.extra_policy"),
+        ):
+            schema_config.write_text(toml_text, encoding="utf-8")
             loaded = subprocess.run(
-                [exe, "-c", f"auto_review.extra_policy={value}", "features", "list"],
+                [exe, "app-server", "--strict-config", "--print-startup-config"],
                 cwd=str(root), env={**os.environ, "CODEX_HOME": str(home)},
                 capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30, **no_console(),
             )
-            assert_true((loaded.returncode == 0) is valid and (valid or "extra_policy" in loaded.stderr),
-                        f"reviewer context config must accept strings and reject numbers: valid={valid}, exit={loaded.returncode}, stderr={loaded.stderr[-500:]}")
-        print("  codex-write-probe: shipped auto_review.extra_policy accepted; numeric value refused")
+            combined = loaded.stdout + "\n" + loaded.stderr
+            assert_true((loaded.returncode == 0) is valid and (valid or "configLoad" in combined),
+                        f"reviewer context config ({label}) must accept string policy and reject invalid/legacy keys: valid={valid}, exit={loaded.returncode}, out={combined[-500:]}")
+        schema_config.unlink(missing_ok=True)
+        print("  codex-write-probe: shipped auto_review.policy accepted; numeric policy and legacy extra_policy refused")
 
         def check_call(result, phase):
             meta = result.get("meta") or {}

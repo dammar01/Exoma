@@ -100,7 +100,7 @@ host's second agent are remembered for later upgrades; run the other flag to swi
 extra for `/.verify-browser` is installed only with `--with-e2e`.
 
 Choosing Codex as a host (`exoma install codex`, the terminal menu, or `all`) also installs
-the Exoma authorization context in `auto_review.extra_policy`, alongside the contract,
+the Exoma authorization context in `auto_review.policy`, alongside the contract,
 skills, instructions and hooks. No extra flag or context prompt is needed; noninteractive
 updates use the same default. An explicit `--no-codex-auto-review-context` opt-out is
 remembered; `--codex-auto-review-context` clears it. Old boolean-only `false` states migrate
