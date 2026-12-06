@@ -138,6 +138,29 @@ def _anchor_counts(entry: dict) -> tuple[int, int, bool]:
     )
 
 
+def _reuse_quality_miss(command: str, content: str, digest) -> bool:
+    """True when a stored artifact is too weak to serve in place of a fresh delegation.
+
+    Anchor freshness proves the cited lines are unchanged; it says nothing about whether
+    the answer was ever whole. Judged from the artifact itself rather than the stored
+    digest: a row's digest is written once at record time and does not follow the file
+    it describes. Each test is one the fresh path already applies to the same output.
+    """
+    issues = contract_warnings(command, content)
+    if any(issue["kind"] in STRUCTURAL_KINDS for issue in issues):
+        return True
+    if extract_digest(content) is None:
+        return True
+    if _scope_incomplete(content):
+        return True
+    # The stored digest carries the caps applied before recording (structural damage,
+    # unbacked grounded claims, false unreachable scope); `low` is the level they set
+    # when the answer cannot be trusted as given. `medium` stays reusable: a stale graph
+    # alone caps there, and refusing it would end reuse on most workspaces.
+    confidence = digest.get("confidence") if isinstance(digest, dict) else None
+    return str(confidence or "").strip().lower() == "low"
+
+
 
 def graph_leads_for_call(project_root, task: str) -> tuple[dict | None, str, int]:
     """Graph leads for one delegated call, with what happened and what it cost.
@@ -871,6 +894,11 @@ class Executor:
             )
             if not content or not content.strip():
                 self._reuse_outcome = "unreadable"
+                return None
+            if _reuse_quality_miss(command, content, hit.get("digest")):
+                # Fall through to delegation; the fresh answer is recorded as a newer row,
+                # so a weak artifact never holds this query on a zero-token wrong answer.
+                self._reuse_outcome = "low_quality"
                 return None
             certified_count, cited_count, scanned_all = _anchor_counts(hit)
             result = {

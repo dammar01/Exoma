@@ -352,6 +352,29 @@ def _test_evidence_anchor_relocation() -> None:
             ) == (None, "no_prior"),
             "a miss names its cause: a moved anchor is `stale`, an unseen query `no_prior`",
         )
+        other_context = {**context, "facts": "different-fingerprint"}
+        assert_true(
+            evidence_store.find_fresh_with_reason(
+                root, "analyze", "shifted query", context=other_context
+            ) == (None, "context_changed"),
+            "the same task under a different context is `context_changed`, never a hit",
+        )
+        assert_true(
+            evidence_store.find_fresh_with_reason(
+                root, "plan", "shifted query", context=other_context
+            ) == (None, "no_prior"),
+            "the task identity includes the command: another command is `no_prior`",
+        )
+        legacy = evidence_store._load(root)
+        for row in legacy:
+            row.pop("task_hash", None)
+        evidence_store._save(root, legacy)
+        assert_true(
+            evidence_store.find_fresh_with_reason(
+                root, "analyze", "shifted query", context=other_context
+            ) == (None, "no_prior"),
+            "a row written before `task_hash` cannot be matched on the task and stays `no_prior`",
+        )
     finally:
         _shutil.rmtree(root, ignore_errors=True)
 

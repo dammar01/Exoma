@@ -127,6 +127,18 @@ def _query_hash(command: str, task: str | None, context: dict | None = None) -> 
     return hashlib.sha256(encoded).hexdigest()[:24]
 
 
+def _task_hash(command: str, task: str | None) -> str:
+    """Hash the command and literal task alone, without the execution context.
+
+    `query_hash` folds the context in and cannot be split again, so a repeat of the same
+    task under different facts, knowledge or leads reads as `no_prior`. This key is what
+    lets the lookup name that miss `context_changed` instead.
+    """
+    payload = {"command": str(command or "").strip().lower(), "task": task or ""}
+    encoded = json.dumps(payload, ensure_ascii=False, sort_keys=True).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()[:24]
+
+
 def _content_hash(content: str) -> str:
     return hashlib.sha256((content or "").encode("utf-8")).hexdigest()
 
@@ -390,6 +402,9 @@ def record(
     anchors, anchors_complete = scan["anchors"], scan["complete"]
     entry = {
         "query_hash": _query_hash(command, task, context),
+        # Rows written before this field carry none of it; a lookup cannot match them on
+        # the task alone and reports their misses as `no_prior`, as it always did.
+        "task_hash": _task_hash(command, task),
         "context_hash": _context_hash(context),
         "command": safe_command,
         "task_preview": task_preview,
@@ -437,12 +452,16 @@ def find_fresh_with_reason(
     task: str | None,
     context: dict | None = None,
 ) -> tuple[dict | None, str]:
-    """`find_fresh`, plus why it missed: `hit`, `no_prior`, or `stale`.
+    """`find_fresh`, plus why it missed: `hit`, `stale`, `context_changed`, or `no_prior`.
 
     The reason is what CASE-009 could not measure. A zero reuse rate made of queries that
     never repeat and one made of repeats whose anchors moved call for different fixes.
+    `context_changed` separates a third case: the same task asked before, under a
+    different execution context (facts, knowledge, leads, route). It is a miss, never a
+    hit: the stored answer was produced from inputs this call no longer has.
     """
     qh = _query_hash(command, task, context)
+    th = _task_hash(command, task)
     with _EvidenceLock(project_root):
         rows = _load(project_root)
         usable = [
@@ -457,4 +476,6 @@ def find_fresh_with_reason(
             if _is_fresh(project_root, entry):
                 return entry, "hit"
             return None, "stale"
+    if any(entry.get("task_hash") == th for entry in usable):
+        return None, "context_changed"
     return None, "no_prior"

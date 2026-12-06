@@ -231,7 +231,9 @@ browser, and an incomplete Stage 2 browser run skips Stage 3 delegated review:
 **Strict separation between stores:**
 
 - **Evidence reuse vs. fact retrieval:** whole-artifact reuse (`evidence_store.py`) requires an
-  exact command/task/context match with every anchor still at its recorded line; fact retrieval
+  exact command/task/context match with every anchor still at its recorded line, and an artifact
+  that closes on a complete digest without unreachable in-scope ground or `low` confidence
+  (judged from the artifact, not the stored digest); fact retrieval
   (`fact_store.py`) ranks individual claims and can relocate a shifted line while dropping
   vanished anchors.
 - **Facts & browser knowledge vs. promoted knowledge:** nothing moves automatically from

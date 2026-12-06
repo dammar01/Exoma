@@ -1587,7 +1587,10 @@ fail differently:
 Usage rows carry contract version 4 (below). Version 3 added six fields, all `None` on older rows:
 
 - `reuse_outcome` — why the reuse lookup did or did not serve the command: `hit`,
-  `no_prior`, `stale`, `unreadable`, `error`, `not_offered`, `disabled`.
+  `no_prior`, `context_changed` (same command and task asked before under a different
+  context), `stale`, `low_quality` (anchors fresh but the artifact has no complete
+  `[DIGEST]`, reports in-scope ground it could not reach, or carries `low` confidence),
+  `unreadable`, `error`, `not_offered`, `disabled`.
 - `graph_status` — `used`, `empty`, `absent`, `refreshing`, `disabled`; for `verify-browser`, `available`, `absent` or `refreshing` from `graph_state_for_call`, taken once per command before the browser pipeline: its prompts carry no leads, so only whether a refresh ran beside it is recorded, and `graph_ms` is the cost of that check.
 - `graph_ms` — how long the graph lookup took.
 - `provider_resumed` — whether the provider resumed an existing thread, as the adapter

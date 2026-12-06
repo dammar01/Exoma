@@ -489,6 +489,86 @@ def _confidence_caps_keep_their_reasons() -> None:
     )
 
 
+def _whole_evidence(grounded: str, confidence: str = "high", scope: str = "- none") -> str:
+    """An artifact that closes on a complete [DIGEST], the shape reuse may serve."""
+    return (
+        "[EVIDENCE]\n"
+        f"grounded:\n- {grounded}\n\n"
+        f"scope_not_covered:\n{scope}\n\n"
+        "[DIGEST]\n"
+        "summary: recalled\n"
+        "key_findings:\n- one finding\n"
+        "risk_level: low\n"
+        "recommended_next_action: none\n"
+        f"confidence: {confidence}\n"
+    )
+
+
+def _weak_evidence_is_not_reused() -> None:
+    """Anchor freshness is not enough: an artifact that was never whole falls through.
+
+    Each case records a row whose anchors are all intact, so only the quality gate can
+    refuse it. The last case mirrors the Stage 2 `bad-cache-warmup` probe: the artifact
+    is replaced by a stub after a sound digest was stored beside it.
+    """
+    from exoma.core.evidence import evidence_store
+    from exoma.core.evidence.runtime_io import write_response_snapshot
+    from exoma.core.workspace.workspace_paths import workflow_paths
+
+    root = Path(tempfile.mkdtemp(prefix="reuse-quality-"))
+    try:
+        (root / "src.py").write_text("\n".join(f"line_{i} = {i}" for i in range(1, 30)) + "\n", encoding="utf-8")
+        session_id = "quality-session"
+        context = {"model": "provider/model-a", "agent": "analyze"}
+        sound = {"summary": "recalled", "confidence": "high"}
+        cases = [
+            ("no digest", "claim [src.py:3]", sound, "low_quality"),
+            ("truncated digest", "claim [src.py:3]\n\n[DIGEST]\nsummary: cut\nkey_findings:\n- x", sound, "low_quality"),
+            ("unreachable scope", _whole_evidence("claim [src.py:3]", scope="- [in_scope_unreachable] src/other.py was not read"), sound, "low_quality"),
+            ("low confidence", _whole_evidence("claim [src.py:3]", confidence="low"), {"summary": "recalled", "confidence": "low"}, "low_quality"),
+            ("medium confidence", _whole_evidence("claim [src.py:3]", confidence="medium"), {"summary": "recalled", "confidence": "medium"}, "hit"),
+            ("non-capping scope", _whole_evidence("claim [src.py:3]", scope="- [live_state] no runtime rows inspected"), sound, "hit"),
+        ]
+        for index, (label, content, digest, expected) in enumerate(cases):
+            run_id = f"run-quality-{index}"
+            task = f"quality query {index}"
+            write_response_snapshot(root, content, run_id, session_id)
+            evidence_store.record(
+                root, "analyze", task, session_id, digest,
+                workflow_paths(root, session_id)["logs_dir"] / run_id / "output.raw.md",
+                content, context=context,
+            )
+            executor = Executor()
+            result = executor._maybe_reuse(root, "analyze", task, session_id, context)
+            assert_true(
+                executor._reuse_outcome == expected and (result is None) == (expected != "hit"),
+                f"{label}: expected `{expected}`, got `{executor._reuse_outcome}` (served={result is not None})",
+            )
+
+        # The probe: a sound row whose artifact is swapped for a stub, hash updated to match.
+        content = _whole_evidence("claim [src.py:3]")
+        write_response_snapshot(root, content, "run-swapped", session_id)
+        evidence_store.record(
+            root, "analyze", "swapped query", session_id, sound,
+            workflow_paths(root, session_id)["logs_dir"] / "run-swapped" / "output.raw.md",
+            content, context=context,
+        )
+        stub = "[EVIDENCE]\ngrounded:\n- Stub note only [src.py:3]\n"
+        artifact = workflow_paths(root, session_id)["logs_dir"] / "run-swapped" / "output.raw.md"
+        artifact.write_text(stub, encoding="utf-8")
+        rows = evidence_store._load(root)
+        rows[-1]["artifact_hash"] = evidence_store._content_hash(stub)
+        evidence_store._save(root, rows)
+        executor = Executor()
+        assert_true(
+            executor._maybe_reuse(root, "analyze", "swapped query", session_id, context) is None
+            and executor._reuse_outcome == "low_quality",
+            f"a stub behind a sound stored digest is judged by the stub: {executor._reuse_outcome}",
+        )
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+
+
 def _reused_evidence_reports_its_anchor_ratio() -> None:
     """A recalled digest says how much of it could be verified, in the block read first."""
     from exoma.core.evidence import evidence_store
@@ -499,7 +579,7 @@ def _reused_evidence_reports_its_anchor_ratio() -> None:
     try:
         (root / "src.py").write_text("\n".join(f"line_{i} = {i}" for i in range(1, 30)) + "\n", encoding="utf-8")
         session_id = "ratio-session"
-        content = "claim [src.py:3] and claim [src.py:9]"
+        content = _whole_evidence("claim [src.py:3] and claim [src.py:9]")
         context = {"model": "provider/model-a", "agent": "analyze"}
         write_response_snapshot(root, content, "run-ratio", session_id)
         stored = {"summary": "recalled", "confidence": "high"}
@@ -865,6 +945,7 @@ def _test_workflow_contracts() -> None:
     _scope_gaps_cap_only_what_the_answer_needed()
     _confidence_caps_keep_their_reasons()
     _reused_evidence_reports_its_anchor_ratio()
+    _weak_evidence_is_not_reused()
     _partial_anchor_evidence_is_priced_in()
     _round_trips()
     _correlation_scoping()
