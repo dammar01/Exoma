@@ -173,6 +173,32 @@ def _correlation_chain() -> None:
             "a chainless verify must fall back to derivation, never inherit another "
             "session's chain",
         )
+
+        # Passing verify clears the active chain so later unrelated work in sid-1 derives its own id.
+        from exoma.core.runtime.state import active_chain_correlation
+
+        assert_true(
+            active_chain_correlation(root, "sid-1") is None,
+            "passing verify must clear active_chain_correlation to prevent cross-task leakage",
+        )
+        executor._finalize_runtime_result(
+            {"ok": True, "content": _VERIFICATION, "meta": {}},
+            root, "verify", "second unrelated check", "sid-1",
+            {"session_reset": False}, False,
+        )
+        rows = [
+            json.loads(line)
+            for line in (data_dir(root) / "usage.jsonl")
+            .read_text(encoding="utf-8")
+            .splitlines()
+            if line
+        ]
+        second_sid1 = [row for row in rows if row["session_id"] == "sid-1"][-1]
+        assert_true(
+            second_sid1["correlation_id"]
+            == correlation_id_for(root, "sid-1", "second unrelated check"),
+            "after chain clear, a new verify derives its own correlation id",
+        )
     finally:
         shutil.rmtree(root, ignore_errors=True)
 
@@ -954,8 +980,10 @@ def _knowledge_attribution_contracts() -> None:
     item = KnowledgeAttributionItem.from_dict(
         {
             "knowledge_id": "fact:abc123",
+            "evidence_ids": ["ev_1", "ev_2"],
             "source_origin": "fact",
             "decision": "injected",
+            "reuse_classification": "exact_context_reuse",
             "injected": True,
             "referenced": True,
             "used": True,
@@ -964,7 +992,11 @@ def _knowledge_attribution_contracts() -> None:
         }
     )
     assert_true(
-        item.knowledge_id == "fact:abc123" and item.used is True and item.token_cost == 12,
+        item.knowledge_id == "fact:abc123"
+        and item.used is True
+        and item.token_cost == 12
+        and item.evidence_ids == ["ev_1", "ev_2"]
+        and item.reuse_classification == "exact_context_reuse",
         f"KnowledgeAttributionItem coerces known fields cleanly: {item}",
     )
     spec = TaskSpec(command="analyze", task="t", session_id="s", correlation_id="c")
@@ -1004,6 +1036,7 @@ def _knowledge_attribution_contracts() -> None:
         event = KnowledgeAttributionEvent(
             recorded_at="2026-12-06T00:00:00+00:00",
             correlation_id="c1",
+            linked_correlation_ids=["exp-1"],
             session_id="s1",
             prompt_id="p1",
             command="analyze",

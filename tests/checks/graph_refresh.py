@@ -677,11 +677,63 @@ def _check_source_extensions_agree() -> None:
         shutil.rmtree(root, ignore_errors=True)
 
 
+def _check_runtime_lifecycle_refresh() -> None:
+    from unittest.mock import patch
+    from exoma.core.graph import graph_refresh
+    from exoma.core.runtime.state import ensure_workflow_workspace
+
+    root = Path(tempfile.mkdtemp(prefix="graph-runtime-refresh-"))
+    try:
+        ensure_workflow_workspace(root, None)
+        (root / "graphify-out").mkdir()
+        (root / "graphify-out" / "graph.json").write_text("{}", encoding="utf-8")
+        non_src = graph_refresh.maybe_spawn_refresh(
+            root, trigger="execute_end", changed_paths=["README.md", "docs/notes.md"]
+        )
+        assert_true(
+            non_src["spawned"] is False and non_src["outcome"] == "skipped_non_source",
+            f"non-source edits must not trigger graphify update: {non_src}",
+        )
+        (root / "app.py").write_text("x = 1\n", encoding="utf-8")
+        with (
+            patch.object(graph_refresh.shutil, "which", return_value="graphify"),
+            patch.object(graph_refresh.git, "head_commit", return_value=None),
+            patch.object(graph_refresh.subprocess, "Popen") as popen_mock,
+        ):
+            popen_mock.return_value.pid = 4242
+            first = graph_refresh.maybe_spawn_refresh(
+                root, trigger="execute_end", changed_paths=["app.py"], cooldown_seconds=60
+            )
+            assert_true(
+                first["spawned"] is True and first["outcome"] == "spawned",
+                f"stale source change on execute_end spawns refresh: {first}",
+            )
+            # Active lock prevents concurrent spawn.
+            running = graph_refresh.maybe_spawn_refresh(
+                root, trigger="verify_pass", changed_paths=["app.py"], cooldown_seconds=60
+            )
+            assert_true(
+                running["spawned"] is False and running["outcome"] == "skipped_running",
+                f"active lock prevents concurrent graph refresh: {running}",
+            )
+            (root / "graphify-out" / ".refresh.lock").unlink(missing_ok=True)
+            cooled = graph_refresh.maybe_spawn_refresh(
+                root, trigger="execute_end", changed_paths=["app.py"], cooldown_seconds=60
+            )
+            assert_true(
+                cooled["spawned"] is False and cooled["outcome"] == "skipped_cooldown",
+                f"cooldown suppresses back-to-back execute_end refresh: {cooled}",
+            )
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+
+
 def _test_graph_refresh_hook() -> None:
     _check_source_extensions_agree()
     _check_lock_rule_agrees()
     _check_doctor_and_clean_read_the_lock()
     _check_hand_off_only_while_the_lock_is_ours()
     _check_call_during_refresh()
+    _check_runtime_lifecycle_refresh()
     for flavour, command in _runners():
         _check_runner(flavour, command)

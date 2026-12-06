@@ -206,6 +206,7 @@ def load_relevant(
                     "branch": branch,
                     "commit": verified_commit or head,
                     "injected": False,
+                    "token_cost": len(json.dumps(doc.get("claims") or [], ensure_ascii=False)) // 4,
                 })
             continue
         excluded = set(verdict["excluded_claims"])
@@ -227,6 +228,7 @@ def load_relevant(
                         "branch": branch,
                         "commit": verified_commit or head,
                         "injected": False,
+                        "token_cost": len(json.dumps(claim, ensure_ascii=False)) // 4,
                     })
                 continue
             freshness = verify.verify_claim(
@@ -246,6 +248,7 @@ def load_relevant(
                         "branch": branch,
                         "commit": verified_commit or head,
                         "injected": False,
+                        "token_cost": len(json.dumps(claim, ensure_ascii=False)) // 4,
                     })
                 continue
             retained.append(claim)
@@ -274,6 +277,7 @@ def load_relevant(
                     "branch": branch,
                     "commit": verified_commit or head,
                     "injected": False,
+                    "token_cost": 0,
                 })
             continue
         # The original summary may describe excluded/stale claims. Only surviving
@@ -282,18 +286,32 @@ def load_relevant(
         score, id_hits = _score({**doc, "summary": summary, "claims": retained}, task)
         if score < MIN_RELEVANCE_SCORE:
             if trace is not None:
-                trace.append({
-                    "knowledge_id": f"knowledge:{doc.get('id')}",
-                    "source_origin": "promoted_knowledge",
-                    "decision": "rejected_irrelevant",
-                    "retrieval_reason": f"score<{MIN_RELEVANCE_SCORE}",
-                    "applicability": verdict["status"],
-                    "source_version": production_ref,
-                    "branch": branch,
-                    "commit": verified_commit or head,
-                    "injected": False,
-                    "score": round(score, 3),
-                })
+                for raw_claim, formatted_claim in zip(retained, claims):
+                    claim_eids = [
+                        eid
+                        for src in (raw_claim.get("sources") or [])
+                        if isinstance(src, dict)
+                        for eid in (src.get("evidence_ids") or [])
+                        if isinstance(eid, str) and eid
+                    ]
+                    cid = formatted_claim.get("id")
+                    kid = f"knowledge:{doc.get('id')}#{cid}" if cid else f"knowledge:{doc.get('id')}"
+                    trace.append({
+                        "knowledge_id": kid,
+                        "source_origin": "promoted_knowledge",
+                        "decision": "rejected_irrelevant",
+                        "retrieval_reason": f"score<{MIN_RELEVANCE_SCORE}",
+                        "applicability": verdict["status"],
+                        "freshness": formatted_claim.get("freshness"),
+                        "source_version": production_ref,
+                        "branch": branch,
+                        "commit": verified_commit or head,
+                        "injected": False,
+                        "token_cost": len(json.dumps(formatted_claim, ensure_ascii=False)) // 4,
+                        "score": round(score, 3),
+                        "evidence_id": claim_eids[0] if claim_eids else None,
+                        "evidence_ids": list(dict.fromkeys(claim_eids)),
+                    })
             continue
         entry = {
             "id": doc.get("id"),
@@ -308,56 +326,57 @@ def load_relevant(
             (
                 (-score, -id_hits, str(doc.get("id"))),
                 entry,
-                {"score": round(score, 3), "id_hits": id_hits},
+                {"score": round(score, 3), "id_hits": id_hits, "retained": retained},
             )
         )
 
     scored.sort(key=lambda pair: pair[0])
     selected = scored[:limit]
     if trace is not None:
+        def _emit_claim_traces(entry: dict, meta: dict, *, decision: str, injected: bool) -> None:
+            retained_claims = meta.get("retained") or []
+            entry_claims = entry.get("claims") or []
+            reason = (
+                f"score={meta['score']},id_hits={meta['id_hits']};{entry['applicability_reason']}"
+                if injected
+                else f"rank>{limit},score={meta['score']}"
+            )
+            for idx, c in enumerate(entry_claims):
+                raw_c = retained_claims[idx] if idx < len(retained_claims) else {}
+                claim_eids = list(
+                    dict.fromkeys(
+                        eid
+                        for src in (raw_c.get("sources") or [])
+                        if isinstance(src, dict)
+                        for eid in (src.get("evidence_ids") or [])
+                        if isinstance(eid, str) and eid
+                    )
+                )
+                cid = c.get("id")
+                kid = f"knowledge:{entry['id']}#{cid}" if cid else f"knowledge:{entry['id']}"
+                trace.append({
+                    "knowledge_id": kid,
+                    "source_origin": "promoted_knowledge",
+                    "decision": decision,
+                    "retrieval_reason": reason,
+                    "applicability": entry["applicability"],
+                    "freshness": c.get("freshness"),
+                    "source_version": production_ref,
+                    "branch": branch,
+                    "commit": entry.get("verified_commit") or head,
+                    "injected": injected,
+                    "token_cost": len(json.dumps(c, ensure_ascii=False)) // 4,
+                    "score": meta["score"],
+                    "sources": list(c.get("sources") or []),
+                    "statement": str(c.get("statement") or ""),
+                    "evidence_id": claim_eids[0] if claim_eids else None,
+                    "evidence_ids": claim_eids,
+                })
+
         for _, entry, meta in selected:
-            doc_tokens = len(json.dumps(entry, ensure_ascii=False)) // 4
-            freshness_set = sorted({c.get("freshness") or "" for c in entry.get("claims") or [] if c.get("freshness")})
-            evidence_ids = []
-            for rc in retained:
-                for src in rc.get("sources") or []:
-                    if isinstance(src, dict):
-                        for eid in src.get("evidence_ids") or []:
-                            if isinstance(eid, str) and eid:
-                                evidence_ids.append(eid)
-            doc_paths = []
-            for c in entry.get("claims") or []:
-                for src in c.get("sources") or []:
-                    doc_paths.append(src)
-            trace.append({
-                "knowledge_id": f"knowledge:{entry['id']}",
-                "source_origin": "promoted_knowledge",
-                "decision": "injected",
-                "retrieval_reason": f"score={meta['score']},id_hits={meta['id_hits']};{entry['applicability_reason']}",
-                "applicability": entry["applicability"],
-                "freshness": ",".join(freshness_set) or None,
-                "source_version": production_ref,
-                "branch": branch,
-                "commit": entry.get("verified_commit") or head,
-                "injected": True,
-                "token_cost": doc_tokens,
-                "score": meta["score"],
-                "sources": doc_paths,
-                "evidence_id": evidence_ids[0] if evidence_ids else None,
-            })
+            _emit_claim_traces(entry, meta, decision="injected", injected=True)
         for _, entry, meta in scored[limit:]:
-            trace.append({
-                "knowledge_id": f"knowledge:{entry['id']}",
-                "source_origin": "promoted_knowledge",
-                "decision": "rejected_over_limit",
-                "retrieval_reason": f"rank>{limit},score={meta['score']}",
-                "applicability": entry["applicability"],
-                "source_version": production_ref,
-                "branch": branch,
-                "commit": entry.get("verified_commit") or head,
-                "injected": False,
-                "score": meta["score"],
-            })
+            _emit_claim_traces(entry, meta, decision="rejected_over_limit", injected=False)
     return [entry for _score_value, entry, _meta in selected]
 
 

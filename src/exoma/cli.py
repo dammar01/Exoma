@@ -494,6 +494,22 @@ def _execution_command(command: str, project_root: Path, session_id: str, task: 
         },
     }
     changed, outside = closed.get("changed_files"), closed.get("outside_scope")
+    if not required and changed:
+        try:
+            from exoma.core.graph import graph_refresh
+
+            changed_paths = [
+                item["path"]
+                for item in changed
+                if isinstance(item, dict) and isinstance(item.get("path"), str)
+            ]
+            metadata["graph_refresh"] = graph_refresh.maybe_spawn_refresh(
+                project_root,
+                trigger="execute_end",
+                changed_paths=changed_paths,
+            )
+        except Exception:
+            pass
     if changed is None:
         summary = "changed files unknown (no tree snapshot to compare)"
     else:

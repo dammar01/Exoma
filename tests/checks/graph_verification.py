@@ -292,6 +292,58 @@ def _portable_sources() -> None:
                     and graph_index.subgraph(root) is None,
                     "an existing graph without usable source locations has a valid empty fallback")
 
+    # Scoped staleness + AST/import-delta overlay: unrelated edits keep matched leads non-stale,
+    # while new imports in changed files surface via related_paths & leads overlay.
+    scoped_root = Path(tempfile.mkdtemp(prefix="aw-graph-scope-")).resolve()
+    try:
+        _build_fixture(scoped_root)
+        import os as _os
+        import time as _time
+
+        gfile = scoped_root / "graphify-out" / "graph.json"
+        now_s = _time.time()
+        _os.utime(scoped_root / "pkg" / "alpha.py", (now_s - 20, now_s - 20))
+        _os.utime(scoped_root / "pkg" / "beta.py", (now_s - 20, now_s - 20))
+        _os.utime(gfile, (now_s - 5, now_s - 5))
+
+        (scoped_root / "other").mkdir()
+        (scoped_root / "other" / "feature_b.py").write_text("x = 1\n", encoding="utf-8")
+        _os.utime(scoped_root / "other" / "feature_b.py", (now_s, now_s))
+
+        assert_true(
+            graph_index.is_stale(scoped_root) is True
+            and graph_index.is_scope_stale(scoped_root, ["pkg/alpha.py", "pkg/beta.py"]) is False,
+            "unrelated feature edit marks global graph stale without condemning scoped subgraph",
+        )
+        scoped_leads = graph_index.leads(scoped_root, "alpha")
+        assert_true(
+            scoped_leads is not None
+            and scoped_leads["stale"] is False
+            and scoped_leads["stale_global"] is True
+            and isinstance(scoped_leads.get("graph_version"), str),
+            f"leads reports scoped staleness beside stale_global and graph_version: {scoped_leads}",
+        )
+
+        # Add an unindexed file importing pkg.alpha -> overlay surfaces it in related_paths.
+        (scoped_root / "other" / "caller.py").write_text(
+            "from pkg.alpha import alpha\n", encoding="utf-8"
+        )
+        _os.utime(scoped_root / "other" / "caller.py", (now_s + 1, now_s + 1))
+        with patch("exoma.utils.git.changed_paths", return_value={"other/caller.py"}):
+            rel = graph_index.related_paths(scoped_root, ["pkg/alpha.py"])
+            assert_true(
+                "other/caller.py" in rel and "pkg/beta.py" in rel,
+                f"related_paths combines graph 1-hop neighbors and AST import overlay: {rel}",
+            )
+            overlay_leads = graph_index.leads(scoped_root, "alpha")
+            assert_true(
+                overlay_leads is not None
+                and "other/caller.py" in {row["file"] for row in overlay_leads["files"]},
+                f"leads surfaces one-way AST overlay importer without set|tuple error: {overlay_leads}",
+            )
+    finally:
+        shutil.rmtree(scoped_root, ignore_errors=True)
+
 
 def _test_graph_verification() -> None:
     _path_flavours()

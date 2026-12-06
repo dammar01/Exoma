@@ -7,6 +7,7 @@ Edge confidence is honored: graphify tags every edge EXTRACTED (read from source
 INFERRED, or AMBIGUOUS. Treating an inferred edge as strong as an extracted one is
 how a shortlist starts pointing at files that were never really related.
 """
+import ast
 import hashlib
 import json
 import os
@@ -15,6 +16,7 @@ import time
 from pathlib import Path, PurePosixPath, PureWindowsPath
 
 from exoma.core.workspace.workspace_paths import atomic_write_text, workflow_paths
+from exoma.utils import git
 from exoma.utils.osutil import process_alive
 
 GRAPH_DIRNAME = "graphify-out"
@@ -135,6 +137,17 @@ def release_stale_refresh_lock(project_root) -> dict:
         return {**state, "removed": True}
     except OSError:
         return {**state, "removed": False}
+
+
+def graph_version(project_root) -> str | None:
+    """Short SHA-256 of graphify-out/graph.json, or None when absent/refreshing."""
+    if refresh_in_progress(project_root):
+        return None
+    try:
+        data = graph_path(project_root).read_bytes()
+    except OSError:
+        return None
+    return hashlib.sha256(data).hexdigest()[:16]
 
 
 def load_graph(project_root) -> dict | None:
@@ -269,6 +282,198 @@ def is_stale(project_root) -> bool | None:
     _STALE_CACHE[cache_key] = verdict
     _write_stale_cache(project_root, graph_mtime_ns, source_fingerprint, verdict)
     return verdict
+
+
+def is_scope_stale(project_root, scope_paths) -> bool | None:
+    """True when any file in `scope_paths` (or new source in their parent dirs) is newer than graph.json.
+
+    Falls back to global `is_stale()` when `scope_paths` is empty. Editing unrelated
+    tests or parallel feature directories does not mark a matched subgraph stale.
+    """
+    paths = [p.replace("\\", "/").lstrip("./") for p in (scope_paths or []) if isinstance(p, str) and p.strip()]
+    if not paths:
+        return is_stale(project_root)
+    gpath = graph_path(project_root)
+    if not gpath.exists():
+        return None
+    try:
+        graph_mtime_ns = gpath.stat().st_mtime_ns
+    except OSError:
+        return None
+
+    root = Path(project_root)
+    checked_dirs: set[Path] = set()
+    for rel in paths:
+        target = root / rel
+        try:
+            if target.exists() and target.stat().st_mtime_ns > graph_mtime_ns:
+                return True
+        except OSError:
+            continue
+        parent = target.parent
+        if parent in checked_dirs or not parent.is_dir():
+            continue
+        checked_dirs.add(parent)
+        try:
+            for entry in parent.iterdir():
+                if entry.is_file() and entry.name.lower().endswith(SOURCE_EXTENSIONS):
+                    if entry.stat().st_mtime_ns > graph_mtime_ns:
+                        return True
+        except OSError:
+            continue
+    return False
+
+
+_JS_IMPORT_RE = re.compile(
+    r"""(?:import\s+[^'"]*?from\s+|require\s*\()\s*['"](\.[^'"]+)['"]"""
+)
+
+
+def _resolve_python_module(project_root: Path, current_rel: str, module: str | None, level: int) -> str | None:
+    cur = Path(current_rel)
+    if level > 0:
+        base_dir = cur.parent
+        for _ in range(level - 1):
+            base_dir = base_dir.parent
+        parts = [p for p in (module or "").split(".") if p]
+        candidates = [
+            base_dir.joinpath(*parts).with_suffix(".py"),
+            base_dir.joinpath(*parts, "__init__.py"),
+        ]
+    else:
+        if not module:
+            return None
+        parts = [p for p in module.split(".") if p]
+        candidates = [
+            Path(*parts).with_suffix(".py"),
+            Path(*parts, "__init__.py"),
+            Path("src", *parts).with_suffix(".py"),
+            Path("src", *parts, "__init__.py"),
+        ]
+    for cand in candidates:
+        full = project_root / cand
+        if full.is_file():
+            return cand.as_posix()
+    return None
+
+
+def _parse_file_imports(project_root: Path, rel_path: str) -> set[str]:
+    target = project_root / rel_path
+    try:
+        text = target.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return set()
+    imported: set[str] = set()
+    lower = rel_path.lower()
+    if lower.endswith(".py"):
+        try:
+            tree = ast.parse(text)
+        except SyntaxError:
+            return imported
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    resolved = _resolve_python_module(project_root, rel_path, alias.name, 0)
+                    if resolved:
+                        imported.add(resolved)
+            elif isinstance(node, ast.ImportFrom):
+                resolved = _resolve_python_module(project_root, rel_path, node.module, node.level or 0)
+                if resolved:
+                    imported.add(resolved)
+                elif node.module:
+                    for alias in node.names:
+                        sub = _resolve_python_module(
+                            project_root, rel_path, f"{node.module}.{alias.name}", node.level or 0
+                        )
+                        if sub:
+                            imported.add(sub)
+    elif lower.endswith((".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx")):
+        base_dir = Path(rel_path).parent
+        for m in _JS_IMPORT_RE.finditer(text):
+            raw_ref = m.group(1)
+            for ext in ("", ".ts", ".tsx", ".js", ".jsx", ".mjs", "/index.ts", "/index.js"):
+                cand = (base_dir / (raw_ref + ext)).as_posix()
+                try:
+                    resolved = (project_root / cand).resolve()
+                    root_resolved = project_root.resolve()
+                    if resolved.is_file() and resolved.is_relative_to(root_resolved):
+                        imported.add(resolved.relative_to(root_resolved).as_posix())
+                        break
+                except (OSError, ValueError):
+                    continue
+    return imported
+
+
+def _import_delta_overlay(project_root, graph: dict | None = None) -> dict:
+    """Parse lightweight import edges for dirty or post-graph changed source files."""
+    root = Path(project_root)
+    gpath = graph_path(root)
+    graph_mtime_ns = 0
+    try:
+        if gpath.exists():
+            graph_mtime_ns = gpath.stat().st_mtime_ns
+    except OSError:
+        pass
+
+    candidates: set[str] = set()
+    dirty = git.changed_paths(root) or set()
+    for p in dirty:
+        norm = p.replace("\\", "/").lstrip("./")
+        if norm.lower().endswith(SOURCE_EXTENSIONS):
+            candidates.add(norm)
+    if graph and graph_mtime_ns:
+        for node in _nodes(graph):
+            rel = _relative_source(node.get("source_file"), root)
+            if rel and rel.lower().endswith(SOURCE_EXTENSIONS):
+                try:
+                    if (root / rel).stat().st_mtime_ns > graph_mtime_ns:
+                        candidates.add(rel)
+                except OSError:
+                    continue
+
+    forward: dict[str, set[str]] = {}
+    reverse: dict[str, set[str]] = {}
+    edge_count = 0
+    for rel in sorted(candidates)[:50]:
+        targets = _parse_file_imports(root, rel)
+        if not targets:
+            continue
+        forward[rel] = targets
+        for tgt in targets:
+            reverse.setdefault(tgt, set()).add(rel)
+            edge_count += 1
+    return {"forward": forward, "reverse": reverse, "edge_count": edge_count, "changed": candidates}
+
+
+def related_paths(project_root, seed_paths, *, graph: dict | None = None) -> set[str]:
+    """Return `seed_paths` plus 1-hop graph neighbors and AST/import-overlay neighbors."""
+    root = Path(project_root)
+    seeds = {p.replace("\\", "/").lstrip("./") for p in (seed_paths or []) if isinstance(p, str) and p.strip()}
+    if not seeds:
+        return set()
+    out = set(seeds)
+    loaded = graph if graph is not None else load_graph(root)
+    if loaded:
+        node_to_file: dict[str, str] = {}
+        seed_nodes: set[str] = set()
+        for node in _nodes(loaded):
+            nid = str(node.get("id") or "")
+            rel = _relative_source(node.get("source_file"), root)
+            if nid and rel:
+                node_to_file[nid] = rel
+                if rel in seeds:
+                    seed_nodes.add(nid)
+        for edge in _links(loaded):
+            src, tgt = _edge_endpoints(edge)
+            if src in seed_nodes and tgt in node_to_file:
+                out.add(node_to_file[tgt])
+            if tgt in seed_nodes and src in node_to_file:
+                out.add(node_to_file[src])
+    overlay = _import_delta_overlay(root, loaded)
+    for seed in list(seeds):
+        out.update(overlay["forward"].get(seed, ()))
+        out.update(overlay["reverse"].get(seed, ()))
+    return out
 
 
 def _source_relative_parts(source_file, root, *, same_root=None) -> tuple[str, ...] | None:
@@ -627,7 +832,7 @@ def _edge_confidence_mix(graph: dict) -> dict[str, int]:
 def leads(project_root, hint: str = "", limit: int = MAX_LEADS) -> dict | None:
     """Shortlist for one delegated call, or None when no graph exists.
 
-    Shape: {'files': [...], 'communities': [...], 'stale': bool|None, 'node_count': int}
+    Shape: {'files': [...], 'communities': [...], 'stale': bool|None, 'stale_global': bool|None, ...}
     """
     # Parse once and pass the graph to helpers used by this delegated call.
     graph = load_graph(project_root)
@@ -636,6 +841,28 @@ def leads(project_root, hint: str = "", limit: int = MAX_LEADS) -> dict | None:
     files = top_files(project_root, hint, limit, graph=graph)
     if not files:
         return None
+
+    overlay = _import_delta_overlay(project_root, graph)
+    lead_paths = [row["file"] for row in files if isinstance(row, dict) and row.get("file")]
+    seen_files = set(lead_paths)
+    if overlay["edge_count"]:
+        for lp in list(lead_paths):
+            rev = overlay["reverse"].get(lp) or set()
+            fwd = overlay["forward"].get(lp) or set()
+            for extra in sorted(rev | fwd):
+                if extra not in seen_files and len(files) < limit:
+                    seen_files.add(extra)
+                    files.append(
+                        {
+                            "file": extra,
+                            "score": 5.0,
+                            "matched": 0,
+                            "matched_terms": [],
+                            "community": None,
+                            "label": Path(extra).stem,
+                            "overlay": True,
+                        }
+                    )
 
     communities: list[dict] = []
     seen: set = set()
@@ -650,10 +877,16 @@ def leads(project_root, hint: str = "", limit: int = MAX_LEADS) -> dict | None:
         if len(communities) >= MAX_COMMUNITIES:
             break
 
+    final_paths = [row["file"] for row in files if isinstance(row, dict) and row.get("file")]
+    stale_scope = is_scope_stale(project_root, final_paths)
+    stale_global = is_stale(project_root)
     return {
         "files": files,
         "communities": communities,
-        "stale": is_stale(project_root),
+        "stale": stale_scope,
+        "stale_global": stale_global,
+        "graph_version": graph_version(project_root),
+        "overlay_edges": overlay["edge_count"],
         "node_count": len(_nodes(graph)),
         "edge_count": len(_links(graph)),
         # The evidence quality behind the ranking, not just its output. Already used to

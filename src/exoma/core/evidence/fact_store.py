@@ -1013,14 +1013,17 @@ def load_relevant(
         if placed is None:
             counts["rejected_stale"] += 1
             if trace is not None:
+                rendered = f"{f.get('claim', '')} [{f.get('file')}:{f.get('line')}]"
                 trace.append({
                     "knowledge_id": f"fact:{_fact_key(f)}",
                     "source_origin": "fact",
                     "decision": "rejected_stale",
                     "retrieval_reason": "anchor_unplaceable",
+                    "applicability": f.get("origin"),
                     "freshness": "stale",
                     "source_version": f.get("anchor_hash"),
                     "injected": False,
+                    "token_cost": len(rendered) // 4,
                     "file": f.get("file"),
                     "line": f.get("line"),
                 })
@@ -1030,14 +1033,17 @@ def load_relevant(
         if score < floor:
             counts["rejected_irrelevant"] += 1
             if trace is not None:
+                rendered = f"{placed.get('claim', '')} [{placed.get('file')}:{placed.get('line')}]"
                 trace.append({
                     "knowledge_id": f"fact:{_fact_key(placed)}",
                     "source_origin": "fact",
                     "decision": "rejected_irrelevant",
                     "retrieval_reason": f"score<{floor}",
+                    "applicability": placed.get("origin"),
                     "freshness": freshness,
                     "source_version": placed.get("anchor_hash"),
                     "injected": False,
+                    "token_cost": len(rendered) // 4,
                     "file": placed.get("file"),
                     "line": placed.get("line"),
                     "score": round(score, 3),
@@ -1073,6 +1079,7 @@ def load_relevant(
                 "score": meta["score"],
             })
         for _, placed, meta in scored[limit:]:
+            rendered = f"{placed.get('claim', '')} [{placed.get('file')}:{placed.get('line')}]"
             trace.append({
                 "knowledge_id": f"fact:{_fact_key(placed)}",
                 "source_origin": "fact",
@@ -1082,6 +1089,7 @@ def load_relevant(
                 "freshness": meta["freshness"],
                 "source_version": placed.get("anchor_hash"),
                 "injected": False,
+                "token_cost": len(rendered) // 4,
                 "file": placed.get("file"),
                 "line": placed.get("line"),
                 "score": meta["score"],

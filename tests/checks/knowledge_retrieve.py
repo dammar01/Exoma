@@ -69,12 +69,12 @@ def _test_knowledge_retrieval() -> None:
         )
         assert_true(
             knowledge_fingerprint(traced_first) == first_identity
-            and len(k_trace) == 1
-            and k_trace[0]["decision"] == "injected"
-            and k_trace[0]["branch"] == "main"
-            and k_trace[0]["commit"] == baseline
-            and isinstance(k_trace[0].get("token_cost"), int),
-            f"knowledge trace records branch/commit/tokens without mutating fingerprint: {k_trace}",
+            and len(k_trace) == 2
+            and [item["knowledge_id"] for item in k_trace] == ["knowledge:auth#c1", "knowledge:auth#c2"]
+            and all(item["decision"] == "injected" for item in k_trace)
+            and all(item["branch"] == "main" and item["commit"] == baseline for item in k_trace)
+            and all(isinstance(item.get("token_cost"), int) for item in k_trace),
+            f"knowledge trace emits claim-level branch/commit/tokens without mutating fingerprint: {k_trace}",
         )
 
         (root / "auth.py").write_text("def authenticate():\n    return 'b'\n", encoding="utf-8")

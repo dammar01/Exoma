@@ -38,7 +38,7 @@ from exoma.core.audit import task_telemetry, telemetry
 from exoma.core.evidence import fact_store, verify_followup, verify_tests
 from exoma.core.runtime import execution
 from exoma.core.evidence import evidence_store
-from exoma.core.graph import graph_index
+from exoma.core.graph import graph_index, graph_refresh
 from exoma.core.prompt.prompt_builder import build_prompt
 from exoma.core.prompt.router import Router
 from exoma.utils import git
@@ -71,7 +71,20 @@ from exoma.core.workspace.runtime_lock import (
 from exoma.core.runtime.agent_output import parse_questions
 from exoma.core.knowledge import retrieve as knowledge_retrieve
 from exoma.core.runtime.config_defaults import auto_verify_after_execute, graph_leads_enabled, knowledge_relevant_limit, production_branch, subagent_fanout_enabled, verify_mode
-from exoma.core.runtime.state import active_chain_correlation, bind_session, fanout_capability, set_fanout_capability, stamp_task_chain, update_command_cache, update_plan_scope, update_state_from_agent_output
+from exoma.core.runtime.state import (
+    active_chain_correlation,
+    active_chain_links,
+    bind_session,
+    clear_task_chain,
+    consume_investigation_correlations,
+    fanout_capability,
+    record_investigation_correlation,
+    set_fanout_capability,
+    stamp_task_chain,
+    update_command_cache,
+    update_plan_scope,
+    update_state_from_agent_output,
+)
 from exoma.core.provider.continuation import (
     _EVIDENCE_MARKERS,
     _contract_gap,
@@ -175,9 +188,10 @@ def _build_lead_trace(graph_leads: dict | None, graph_status: str | None) -> lis
     """Build attribution trace items for graph leads considered before a delegated call."""
     if graph_leads and isinstance(graph_leads.get("files"), list) and graph_leads["files"]:
         freshness = "stale" if graph_leads.get("stale") else "fresh"
+        graph_ver = graph_leads.get("graph_version")
         items: list[dict] = []
         for entry in graph_leads["files"]:
-            path = entry.get("path") if isinstance(entry, dict) else str(entry)
+            path = entry.get("file") or entry.get("path") if isinstance(entry, dict) else str(entry)
             if not path:
                 continue
             items.append(
@@ -187,6 +201,7 @@ def _build_lead_trace(graph_leads: dict | None, graph_status: str | None) -> lis
                     "decision": "injected",
                     "retrieval_reason": "graph_lead_matched",
                     "freshness": freshness,
+                    "source_version": graph_ver,
                     "injected": True,
                     "token_cost": len(json.dumps(entry, ensure_ascii=False)) // 4,
                     "file": path,
@@ -246,6 +261,7 @@ def _finalize_attribution(
     for raw in items:
         item = dict(raw)
         sources = item.pop("sources", None) or []
+        statement = item.pop("statement", None) or ""
         if reused and item.get("source_origin") != "evidence_artifact":
             if item.get("injected"):
                 item["decision"] = "skipped_on_reuse"
@@ -269,7 +285,6 @@ def _finalize_attribution(
                 is_ref = fact_store.is_anchor_cited(item.get("file"), item.get("line"), cited)
                 is_used = fact_store.is_anchor_cited(item.get("file"), item.get("line"), grounded_cited)
             elif origin == "promoted_knowledge":
-                doc_slug = str(item.get("knowledge_id") or "").removeprefix("knowledge:").lower()
                 for src in sources:
                     if ":" in str(src):
                         spath, _, sline = str(src).rpartition(":")
@@ -278,10 +293,18 @@ def _finalize_attribution(
                                 is_ref = True
                             if fact_store.is_anchor_cited(spath, int(sline), grounded_cited):
                                 is_used = True
-                if doc_slug and doc_slug in content_lower:
-                    is_ref = True
-                if doc_slug and doc_slug in grounded_lower:
-                    is_used = True
+                if not sources and statement:
+                    terms = [
+                        tok.lower()
+                        for tok in statement.split()
+                        if len(tok.strip(".,:;()[]`'\"")) >= 4
+                    ]
+                    if terms:
+                        needed = min(2, len(terms))
+                        if sum(1 for t in terms if t in content_lower) >= needed:
+                            is_ref = True
+                        if sum(1 for t in terms if t in grounded_lower) >= needed:
+                            is_used = True
             elif origin == "graph_lead":
                 norm = fact_store._norm_citation_path(item.get("file"))
                 if norm:
@@ -494,6 +517,7 @@ class Executor:
     _attribution_summary: dict | None = None
     _current_branch: str | None = None
     _current_head: str | None = None
+    _watched_seed_paths: list[str] | None = None
 
     def _adapter_for(self, project_root):
         """The adapter THIS project selects, resolved late enough to know the project.
@@ -900,11 +924,19 @@ class Executor:
             # else (explore, analyze) stays per-task derived. Inside this try on
             # purpose — chain state is instrumentation, never a reason a call fails.
             correlation = None
+            linked_correlations: list[str] = []
             if command == "plan":
                 correlation = correlation_id_for(project_root, session_id, task)
-                stamp_task_chain(project_root, session_id, correlation)
+                linked_correlations = consume_investigation_correlations(project_root, session_id)
+                stamp_task_chain(
+                    project_root,
+                    session_id,
+                    correlation,
+                    linked_correlation_ids=linked_correlations,
+                )
             elif command in ("execute", "verify"):
                 correlation = active_chain_correlation(project_root, session_id)
+                linked_correlations = active_chain_links(project_root, session_id)
             spec = TaskSpec.build(
                 command,
                 task,
@@ -913,6 +945,8 @@ class Executor:
                 model=None,
                 correlation_id=correlation,
             )
+            if command in ("explore", "analyze") and result.get("ok"):
+                record_investigation_correlation(project_root, session_id, spec.correlation_id)
             recorded_at = now_iso()
             # One row per provider invocation, still written from this single place. The
             # alternative — recording inside the provider flow — would lose the reuse hit,
@@ -1021,6 +1055,7 @@ class Executor:
                 attr_event = KnowledgeAttributionEvent(
                     recorded_at=recorded_at,
                     correlation_id=payload["correlation_id"],
+                    linked_correlation_ids=linked_correlations if command == "plan" else [],
                     session_id=session_id,
                     prompt_id=payload["prompt_id"],
                     command=command,
@@ -1036,6 +1071,7 @@ class Executor:
                     event_type="outcome_link",
                     recorded_at=recorded_at,
                     correlation_id=payload["correlation_id"],
+                    linked_correlation_ids=linked_correlations,
                     session_id=session_id,
                     prompt_id=payload["prompt_id"],
                     command="verify",
@@ -1045,6 +1081,9 @@ class Executor:
                     accepted=payload.get("accepted"),
                 )
                 write_knowledge_attribution(project_root, outcome_event.to_dict())
+                if payload.get("accepted") is True:
+                    clear_task_chain(project_root, session_id)
+                    graph_refresh.maybe_spawn_refresh(project_root, trigger="verify_pass")
         except Exception:
             # Instrumentation, not the call. Broad on purpose: this runs on the return
             # path of every delegated command, and there is no failure here worth
@@ -1117,9 +1156,13 @@ class Executor:
                             "evidence_id": details.get("evidence_id"),
                             "source_origin": "evidence_artifact",
                             "decision": self._reuse_outcome,
+                            "reuse_classification": details.get("reuse_classification")
+                            or evidence_store.classify_reuse_outcome(self._reuse_outcome),
                             "retrieval_reason": f"reuse_lookup:{self._reuse_outcome}",
                             "freshness": "stale" if self._reuse_outcome == "stale" else None,
                             "source_version": details.get("prior_context_hash") or details.get("context_hash"),
+                            "branch": details.get("branch"),
+                            "commit": details.get("commit"),
                             "injected": False,
                         }
                     )
@@ -1138,8 +1181,11 @@ class Executor:
                             "evidence_id": eid,
                             "source_origin": "evidence_artifact",
                             "decision": "unreadable",
+                            "reuse_classification": evidence_store.classify_reuse_outcome("unreadable"),
                             "retrieval_reason": "reuse_lookup:unreadable",
                             "source_version": details.get("context_hash"),
+                            "branch": details.get("branch"),
+                            "commit": details.get("commit"),
                             "injected": False,
                         }
                     )
@@ -1155,8 +1201,11 @@ class Executor:
                             "evidence_id": eid,
                             "source_origin": "evidence_artifact",
                             "decision": "low_quality",
+                            "reuse_classification": evidence_store.classify_reuse_outcome("low_quality"),
                             "retrieval_reason": "reuse_lookup:low_quality",
                             "source_version": details.get("context_hash"),
+                            "branch": details.get("branch"),
+                            "commit": details.get("commit"),
                             "injected": False,
                         }
                     )
@@ -1168,9 +1217,12 @@ class Executor:
                         "evidence_id": eid,
                         "source_origin": "evidence_artifact",
                         "decision": "reused",
+                        "reuse_classification": evidence_store.classify_reuse_outcome("hit"),
                         "retrieval_reason": "exact_context_match",
                         "freshness": "fresh",
                         "source_version": details.get("context_hash"),
+                        "branch": details.get("branch"),
+                        "commit": details.get("commit"),
                         "injected": True,
                         "token_cost": len(content) // 4,
                     }
@@ -1889,6 +1941,7 @@ class Executor:
         self._attribution_summary = None
         self._current_branch = None
         self._current_head = None
+        self._watched_seed_paths = None
         # Per-call instrumentation for the usage row (v3.8.0 phase 1): why reuse missed,
         # and whether graph leads were there to use. None means the call never got as far
         # as asking — the runtime-only paths return before either question comes up.
@@ -2092,6 +2145,12 @@ class Executor:
             )
         else:
             self._graph_status = "disabled"
+        seed_paths: list[str] = []
+        if graph_leads and isinstance(graph_leads.get("files"), list):
+            for entry in graph_leads["files"]:
+                p = entry.get("file") or entry.get("path") if isinstance(entry, dict) else entry
+                if isinstance(p, str) and p:
+                    seed_paths.append(p)
         if route["role"] in ("exploration", "reasoning"):
             self._attribution_items = _build_lead_trace(graph_leads, self._graph_status)
             try:
@@ -2106,6 +2165,9 @@ class Executor:
             )
             self._attribution_items.extend(fact_trace)
             self._served_facts = fact_store.served_fact_refs(facts)
+            for f in facts:
+                if f.get("file"):
+                    seed_paths.append(str(f["file"]))
             known_facts = [
                 f"{f['claim']} [{f['file']}:{f['line']}]"
                 for f in facts
@@ -2132,10 +2194,21 @@ class Executor:
                         trace=knowledge_trace,
                     ) or None
                     self._attribution_items.extend(knowledge_trace)
+                    for kdoc in known_knowledge or []:
+                        for kclaim in kdoc.get("claims") or []:
+                            for ksrc in kclaim.get("sources") or []:
+                                if isinstance(ksrc, str) and ":" in ksrc:
+                                    seed_paths.append(ksrc.rpartition(":")[0])
                 except Exception:
                     known_knowledge = None
+        self._watched_seed_paths = sorted(dict.fromkeys(seed_paths))
         evidence_context = _evidence_context(
-            route, fanout, graph_leads, known_facts, known_knowledge
+            route,
+            fanout,
+            graph_leads,
+            known_facts,
+            known_knowledge,
+            branch=self._current_branch or git.current_branch(project_root),
         )
 
         # Sidecars keep dynamic evidence off the Windows-limited command line; the
@@ -2467,6 +2540,9 @@ class Executor:
                     / str(prompt_id)
                     / "output.raw.md"
                 )
+                extra_watched = sorted(
+                    graph_index.related_paths(project_root, self._watched_seed_paths or [])
+                )
                 entry = evidence_store.record(
                     project_root,
                     normalized_command,
@@ -2476,6 +2552,7 @@ class Executor:
                     artifact_path,
                     result.get("content") or "",
                     evidence_context,
+                    extra_watched=extra_watched,
                 )
                 certified_count, cited_count, scanned_all = _anchor_counts(entry)
                 eid = evidence_store.evidence_id_for(entry)

@@ -292,8 +292,8 @@ def _test_fact_selection() -> None:
             and "injected" in decisions
             and "rejected_over_limit" in decisions
             and all(row["knowledge_id"].startswith("fact:") for row in fact_trace)
-            and any(isinstance(row.get("token_cost"), int) for row in fact_trace if row["injected"]),
-            f"load_relevant trace records injected and rejected_over_limit items: {fact_trace}",
+            and all(isinstance(row.get("token_cost"), int) for row in fact_trace),
+            f"load_relevant trace records injected and rejected_over_limit items with token_cost: {fact_trace}",
         )
     finally:
         _shutil.rmtree(root, ignore_errors=True)
@@ -375,9 +375,10 @@ def _test_evidence_anchor_relocation() -> None:
         )
         assert_true(
             details["reason"] == "context_changed"
+            and details.get("reuse_classification") == "context_changed"
             and isinstance(details.get("evidence_id"), str)
             and details["evidence_id"].startswith("ev_"),
-            f"lookup_with_details exposes evidence_id and reason: {details}",
+            f"lookup_with_details exposes evidence_id, reason, and reuse_classification: {details}",
         )
         assert_true(
             evidence_store.find_fresh_with_reason(
@@ -696,3 +697,81 @@ def _test_evidence_reuse() -> None:
         )
     finally:
         _shutil.rmtree(root, ignore_errors=True)
+
+    # Watched-scope diff-intersection: parallel edits in unrelated dirs preserve reuse,
+    # while non-cited edits/new files in watched dirs or branch switches invalidate reuse.
+    import subprocess as _sub
+    from exoma.utils import osutil as _osutil
+
+    git_root = Path(tempfile.mkdtemp(prefix="evidence-watched-"))
+    try:
+        def _g(*args: str) -> None:
+            res = _sub.run(
+                ["git", *args], cwd=git_root, capture_output=True, text=True, **_osutil.hidden_run_kwargs()
+            )
+            assert_true(res.returncode == 0, f"git {args}: {res.stderr}")
+
+        _g("init", "-b", "main")
+        _g("config", "user.email", "test@example.invalid")
+        _g("config", "user.name", "Exoma Test")
+        _g("config", "core.autocrlf", "false")
+        (git_root / "auth").mkdir()
+        (git_root / "billing").mkdir()
+        (git_root / "auth" / "login.py").write_text(
+            "def login():\n    return True\n\ndef extra():\n    return 1\n", encoding="utf-8"
+        )
+        (git_root / "billing" / "pay.py").write_text("def pay():\n    return 2\n", encoding="utf-8")
+        _g("add", ".")
+        _g("commit", "-m", "init")
+
+        sid = "watched-sid"
+        auth_content = "AUTH [auth/login.py:1]"
+        write_response_snapshot(git_root, auth_content, "run-auth", sid)
+        auth_art = workflow_paths(git_root, sid)["logs_dir"] / "run-auth" / "output.raw.md"
+        ctx = {"schema": 4, "branch": "main"}
+        evidence_store.record(
+            git_root, "analyze", "check login", sid, {"summary": "login"}, auth_art, auth_content, ctx
+        )
+
+        # Parallel edit + commit in billing/ does not invalidate auth/ evidence.
+        (git_root / "billing" / "pay.py").write_text("def pay():\n    return 99\n", encoding="utf-8")
+        _g("add", "billing/pay.py")
+        _g("commit", "-m", "parallel billing commit")
+        (git_root / "billing" / "dirty_wip.py").write_text("x = 1\n", encoding="utf-8")
+        hit_details = evidence_store.lookup_with_details(git_root, "analyze", "check login", ctx)
+        assert_true(
+            hit_details["reason"] == "hit"
+            and hit_details["reuse_classification"] == "exact_context_reuse",
+            f"parallel feature edit/commit in unrelated dir keeps exact_context_reuse: {hit_details}",
+        )
+
+        # Non-cited line edit in watched file triggers context_changed even though anchor line 1 holds.
+        (git_root / "auth" / "login.py").write_text(
+            "def login():\n    return True\n\ndef extra():\n    return 999\n", encoding="utf-8"
+        )
+        changed_line = evidence_store.lookup_with_details(git_root, "analyze", "check login", ctx)
+        assert_true(
+            changed_line["reason"] == "context_changed"
+            and changed_line["reuse_classification"] == "context_changed",
+            f"non-cited edit inside watched file invalidates reuse: {changed_line}",
+        )
+
+        # Restore login.py, then add a new file inside watched dir auth/ -> context_changed.
+        _g("checkout", "--", "auth/login.py")
+        (git_root / "auth" / "new_guard.py").write_text("GUARD = True\n", encoding="utf-8")
+        added_file = evidence_store.lookup_with_details(git_root, "analyze", "check login", ctx)
+        assert_true(
+            added_file["reason"] == "context_changed",
+            f"new file in watched dir invalidates reuse: {added_file}",
+        )
+        (git_root / "auth" / "new_guard.py").unlink()
+
+        # Branch switch triggers context_changed.
+        _g("checkout", "-b", "feature/other")
+        switched = evidence_store.lookup_with_details(git_root, "analyze", "check login", ctx)
+        assert_true(
+            switched["reason"] == "context_changed",
+            f"branch switch invalidates reuse: {switched}",
+        )
+    finally:
+        _shutil.rmtree(git_root, ignore_errors=True)

@@ -63,9 +63,11 @@ def default_policies() -> dict:
         "fact_max_claim_chars": 400,
         # store ceiling; past it the least-used, least-recent facts go first
         "fact_max_facts": 500,
-        # --- runtime-consumed (core/graph/graph_index.py) ---
+        # --- runtime-consumed (core/graph/graph_index.py, graph_refresh.py) ---
         # inject a ranked file shortlist from graphify-out/graph.json into evidence prompts
         "graph_leads_enabled": True,
+        # minimum seconds between lifecycle graphify update runs (execute_end/stop)
+        "graph_refresh_cooldown_seconds": 30,
         # --- runtime-consumed (core/knowledge/) ---
         # the branch /.promote treats as production. Promotion is refused anywhere else:
         # promoted knowledge describes what is live, and a hypothesis written on a
@@ -332,6 +334,16 @@ def graph_leads_enabled(project_root: Path) -> bool:
     if not isinstance(policies, dict):
         return True
     return bool(policies.get("graph_leads_enabled", True))
+
+
+def graph_refresh_cooldown_seconds(project_root: Path) -> int:
+    """policies.graph_refresh_cooldown_seconds, floored at 0."""
+    value = _policy(
+        project_root,
+        "graph_refresh_cooldown_seconds",
+        default_policies()["graph_refresh_cooldown_seconds"],
+    )
+    return max(0, int(value))
 
 def _policy(project_root: Path, key: str, fallback):
     """One policy value, falling back rather than failing.

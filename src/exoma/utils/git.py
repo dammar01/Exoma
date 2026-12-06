@@ -198,6 +198,32 @@ def diff_names(project_root: Path, ref_a: str, ref_b: str = "HEAD") -> list[str]
     return [line for line in out.splitlines() if line]
 
 
+def diff_paths_between(
+    project_root: Path, since_commit: str, target_ref: str = "HEAD"
+) -> set[str] | None:
+    """Project-relative paths changed between `since_commit` and `target_ref` (`A..B`).
+
+    Returns None when either endpoint cannot be resolved (e.g. after rebase/amend or outside
+    a git repository) so callers can fail closed rather than assuming no changes occurred.
+    """
+    if not since_commit or not target_ref:
+        return None
+    base = _git(["rev-parse", "--verify", "--end-of-options", f"{since_commit}^{{commit}}"], project_root)
+    head = _git(["rev-parse", "--verify", "--end-of-options", f"{target_ref}^{{commit}}"], project_root)
+    if not base or not head:
+        return None
+    if base == head:
+        return set()
+    raw = _git_bytes(
+        ["diff", "--no-renames", "--relative", "--name-only", "-z", f"{base}..{head}", "--", "."],
+        project_root,
+    )
+    records = None if raw is None else _nul_records(raw)
+    if records is None:
+        return None
+    return set(records)
+
+
 def is_ignored(project_root: Path, path: str) -> bool:
     """Whether git ignores this path.
 

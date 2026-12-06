@@ -21,8 +21,25 @@ from exoma.core.workspace.workspace_paths import (
     now_iso,
     workflow_paths,
 )
-from exoma.utils import osutil
+from exoma.utils import git, osutil
 from exoma.utils.redact import redact, redact_value
+
+REUSE_CLASSIFICATION = {
+    "hit": "exact_context_reuse",
+    "stale": "stale_context",
+    "context_changed": "context_changed",
+    "no_prior": "no_prior_evidence",
+    "unreadable": "cache_miss",
+    "low_quality": "cache_miss",
+    "error": "cache_miss",
+}
+
+
+def classify_reuse_outcome(reason: str | None) -> str | None:
+    """Map runtime reuse reason codes to canonical Area 2 classifications."""
+    if not isinstance(reason, str):
+        return None
+    return REUSE_CLASSIFICATION.get(reason.strip().lower())
 
 EVIDENCE_FILENAME = "evidence.jsonl"
 LOCK_FILENAME = "evidence.jsonl.lock"
@@ -372,6 +389,177 @@ def evidence_id_for(entry: dict | None) -> str | None:
     return None
 
 
+_WATCH_SKIP_DIRS = {"__pycache__", ".git", ".workflow", "graphify-out", "node_modules", ".venv", "venv"}
+_MAX_WATCHED_PATHS = 100
+
+
+def _norm_rel_path(project_root: Path, raw_path: str | None) -> str | None:
+    if not isinstance(raw_path, str) or not raw_path.strip():
+        return None
+    rel = raw_path.strip().replace("\\", "/").lstrip("./")
+    p = Path(rel)
+    if p.is_absolute() or ".." in p.parts:
+        try:
+            root = Path(project_root).resolve()
+            resolved = Path(raw_path).resolve()
+            if not resolved.is_relative_to(root):
+                return None
+            return resolved.relative_to(root).as_posix()
+        except (OSError, ValueError):
+            return None
+    return Path(rel).as_posix()
+
+
+def _parent_dir(rel_path: str) -> str:
+    parent = Path(rel_path).parent.as_posix()
+    return "." if parent in ("", ".") else parent
+
+
+def _file_sig(project_root: Path, rel_path: str) -> str:
+    target = Path(project_root) / rel_path
+    try:
+        data = target.read_bytes()
+    except OSError:
+        return "MISSING"
+    return hashlib.sha256(data).hexdigest()[:16]
+
+
+def _dir_listing_sig(project_root: Path, rel_dir: str) -> str:
+    target = Path(project_root) if rel_dir == "." else Path(project_root) / rel_dir
+    try:
+        entries = sorted(
+            entry.name
+            for entry in target.iterdir()
+            if entry.name not in _WATCH_SKIP_DIRS and not entry.name.startswith(".")
+        )
+    except OSError:
+        return "MISSING"
+    return hashlib.sha256("\n".join(entries).encode("utf-8")).hexdigest()[:16]
+
+
+def _extract_context_watched(project_root: Path, context: dict | None) -> list[str]:
+    if not isinstance(context, dict):
+        return []
+    paths: list[str] = []
+    leads = context.get("graph_leads")
+    if isinstance(leads, dict):
+        for entry in leads.get("files") or []:
+            raw = entry.get("file") or entry.get("path") if isinstance(entry, dict) else entry
+            norm = _norm_rel_path(project_root, raw if isinstance(raw, str) else None)
+            if norm:
+                paths.append(norm)
+    for fact_line in context.get("known_facts") or []:
+        if isinstance(fact_line, str):
+            for m in _FILELINE.finditer(fact_line):
+                norm = _norm_rel_path(project_root, m.group(1))
+                if norm:
+                    paths.append(norm)
+    return paths
+
+
+def _collect_repo_provenance(
+    project_root: Path,
+    anchors: list[dict],
+    context: dict | None,
+    extra_watched: list[str] | None = None,
+) -> dict:
+    raw_candidates: list[str] = []
+    for a in anchors:
+        if isinstance(a, dict):
+            norm = _norm_rel_path(project_root, a.get("file"))
+            if norm:
+                raw_candidates.append(norm)
+    raw_candidates.extend(_extract_context_watched(project_root, context))
+    for item in extra_watched or []:
+        norm = _norm_rel_path(project_root, item)
+        if norm:
+            raw_candidates.append(norm)
+
+    watched_paths = sorted(set(raw_candidates))[:_MAX_WATCHED_PATHS]
+    watched_dirs = sorted({_parent_dir(p) for p in watched_paths})
+    watched_signatures = {p: _file_sig(project_root, p) for p in watched_paths}
+    watched_dir_listings = {d: _dir_listing_sig(project_root, d) for d in watched_dirs}
+
+    branch = git.current_branch(project_root)
+    head = git.head_commit(project_root)
+    dirty_all = git.changed_paths(project_root)
+    watched_dir_set = set(watched_dirs)
+    watched_path_set = set(watched_paths)
+    watched_dirty_sigs: dict[str, str] = {}
+    if dirty_all:
+        for p in sorted(dirty_all):
+            norm = _norm_rel_path(project_root, p)
+            if norm and (norm in watched_path_set or _parent_dir(norm) in watched_dir_set):
+                watched_dirty_sigs[norm] = _file_sig(project_root, norm)
+
+    return {
+        "branch": branch,
+        "head_commit": head,
+        "watched_paths": watched_paths,
+        "watched_dirs": watched_dirs,
+        "watched_signatures": watched_signatures,
+        "watched_dir_listings": watched_dir_listings,
+        "watched_dirty_sigs": watched_dirty_sigs,
+    }
+
+
+def _watched_context_changed(project_root: Path, entry: dict) -> bool:
+    prov = entry.get("repo_provenance")
+    if not isinstance(prov, dict):
+        return False
+
+    recorded_branch = prov.get("branch")
+    current_branch = git.current_branch(project_root)
+    if recorded_branch != current_branch:
+        return True
+
+    watched_paths = prov.get("watched_paths") or []
+    watched_dirs = prov.get("watched_dirs") or []
+    recorded_sigs = prov.get("watched_signatures") or {}
+    for p in watched_paths:
+        if _file_sig(project_root, p) != recorded_sigs.get(p):
+            return True
+
+    recorded_listings = prov.get("watched_dir_listings") or {}
+    for d in watched_dirs:
+        if _dir_listing_sig(project_root, d) != recorded_listings.get(d):
+            return True
+
+    recorded_head = prov.get("head_commit")
+    current_head = git.head_commit(project_root)
+    dirty_all = git.changed_paths(project_root)
+
+    if not watched_paths:
+        # Broad/unanchored query: fail closed on any repo commit or worktree change.
+        if recorded_head and current_head != recorded_head:
+            return True
+        if dirty_all:
+            return True
+        return False
+
+    watched_dir_set = set(watched_dirs)
+    watched_path_set = set(watched_paths)
+    current_dirty_sigs: dict[str, str] = {}
+    if dirty_all:
+        for p in sorted(dirty_all):
+            norm = _norm_rel_path(project_root, p)
+            if norm and (norm in watched_path_set or _parent_dir(norm) in watched_dir_set):
+                current_dirty_sigs[norm] = _file_sig(project_root, norm)
+    if current_dirty_sigs != (prov.get("watched_dirty_sigs") or {}):
+        return True
+
+    if recorded_head and current_head != recorded_head:
+        delta = git.diff_paths_between(project_root, recorded_head, "HEAD")
+        if delta is None:
+            return True
+        for p in delta:
+            norm = _norm_rel_path(project_root, p)
+            if norm and (norm in watched_path_set or _parent_dir(norm) in watched_dir_set):
+                return True
+
+    return False
+
+
 def record(
     project_root: Path,
     command: str,
@@ -381,6 +569,8 @@ def record(
     artifact_path,
     content: str,
     context: dict | None = None,
+    *,
+    extra_watched: list[str] | None = None,
 ) -> dict:
     """Index one delegated evidence artifact. Returns the stored entry."""
     _, content_redactions = redact(content)
@@ -413,6 +603,9 @@ def record(
     safe_command, _ = redact(command)
     scan = scan_anchors(project_root, content)
     anchors, anchors_complete = scan["anchors"], scan["complete"]
+    repo_provenance = _collect_repo_provenance(
+        project_root, anchors, context, extra_watched=extra_watched
+    )
     entry = {
         "evidence_id": f"ev_{provisional['artifact_hash'][:16]}",
         "query_hash": _query_hash(command, task, context),
@@ -426,6 +619,7 @@ def record(
         **provisional,
         "anchors": anchors,
         "anchors_complete": anchors_complete,
+        "repo_provenance": repo_provenance,
         # Rows written before this field carry none of it; readers fall back to the
         # stored-prefix count, which is what those rows always reported.
         "anchor_scan": {
@@ -482,43 +676,70 @@ def lookup_with_details(
     for entry in reversed(usable):
         if entry.get("query_hash") == qh:
             eid = evidence_id_for(entry)
-            if _is_fresh(project_root, entry):
+            prov = entry.get("repo_provenance") if isinstance(entry.get("repo_provenance"), dict) else {}
+            if not _is_fresh(project_root, entry):
                 return {
-                    "entry": entry,
-                    "reason": "hit",
+                    "entry": None,
+                    "reason": "stale",
+                    "reuse_classification": classify_reuse_outcome("stale"),
                     "evidence_id": eid,
                     "query_hash": qh,
                     "task_hash": th,
                     "context_hash": ch,
+                    "branch": prov.get("branch"),
+                    "commit": prov.get("head_commit"),
+                    "captured_at": entry.get("captured_at"),
+                    "session": entry.get("session"),
+                }
+            if _watched_context_changed(project_root, entry):
+                return {
+                    "entry": None,
+                    "reason": "context_changed",
+                    "reuse_classification": classify_reuse_outcome("context_changed"),
+                    "evidence_id": eid,
+                    "query_hash": qh,
+                    "task_hash": th,
+                    "context_hash": ch,
+                    "prior_context_hash": entry.get("context_hash"),
+                    "branch": prov.get("branch"),
+                    "commit": prov.get("head_commit"),
                     "captured_at": entry.get("captured_at"),
                     "session": entry.get("session"),
                 }
             return {
-                "entry": None,
-                "reason": "stale",
+                "entry": entry,
+                "reason": "hit",
+                "reuse_classification": classify_reuse_outcome("hit"),
                 "evidence_id": eid,
                 "query_hash": qh,
                 "task_hash": th,
                 "context_hash": ch,
+                "branch": prov.get("branch"),
+                "commit": prov.get("head_commit"),
                 "captured_at": entry.get("captured_at"),
                 "session": entry.get("session"),
             }
     for entry in reversed(usable):
         if entry.get("task_hash") == th:
+            prov = entry.get("repo_provenance") if isinstance(entry.get("repo_provenance"), dict) else {}
             return {
                 "entry": None,
                 "reason": "context_changed",
+                "reuse_classification": classify_reuse_outcome("context_changed"),
                 "evidence_id": evidence_id_for(entry),
                 "query_hash": qh,
                 "task_hash": th,
                 "context_hash": ch,
                 "prior_context_hash": entry.get("context_hash"),
+                "branch": prov.get("branch"),
+                "commit": prov.get("head_commit"),
                 "captured_at": entry.get("captured_at"),
                 "session": entry.get("session"),
             }
     return {
         "entry": None,
         "reason": "no_prior",
+        "reuse_classification": classify_reuse_outcome("no_prior"),
         "evidence_id": None,
         "query_hash": qh,
         "task_hash": th,

@@ -561,8 +561,10 @@ class KnowledgeAttributionItem:
 
     knowledge_id: str = ""
     evidence_id: str | None = None
+    evidence_ids: list[str] = field(default_factory=list)
     source_origin: str = ""
     decision: str = ""
+    reuse_classification: str | None = None
     retrieval_reason: str = ""
     applicability: str | None = None
     freshness: str | None = None
@@ -594,6 +596,7 @@ class KnowledgeAttributionEvent:
     event_type: str = "call_attribution"
     recorded_at: str = ""
     correlation_id: str = ""
+    linked_correlation_ids: list[str] = field(default_factory=list)
     session_id: str = ""
     prompt_id: str | None = None
     command: str = ""

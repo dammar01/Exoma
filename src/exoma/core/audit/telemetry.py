@@ -492,16 +492,23 @@ def evidence_reuse(rows) -> dict:
     reused = sum(1 for group in groups if any(row.reused_evidence for row in group))
     # One outcome per command. Rows written before contract v3 carry none and are counted
     # as `unrecorded`, so the breakdown never claims more history than it has.
+    from exoma.core.evidence.evidence_store import classify_reuse_outcome
+
     outcomes: dict[str, int] = {}
+    classifications: dict[str, int] = {}
     for group in groups:
         recorded = next((row.reuse_outcome for row in group if row.reuse_outcome), None)
         key = recorded or "unrecorded"
         outcomes[key] = outcomes.get(key, 0) + 1
+        mapped = classify_reuse_outcome(recorded)
+        if mapped:
+            classifications[mapped] = classifications.get(mapped, 0) + 1
     return {
         "reused": reused,
         "eligible_commands": len(groups),
         "rate": round(reused / len(groups), 3) if groups else None,
         "by_outcome": dict(sorted(outcomes.items())),
+        "by_classification": dict(sorted(classifications.items())),
         "role_unrecorded_rows": sum(1 for row in rows if row.role is None),
     }
 
@@ -707,6 +714,9 @@ def knowledge_attribution(project_root, rows: list[dict] | None = None) -> dict:
             verdict = event.get("verdict")
             if cid and isinstance(verdict, str) and verdict:
                 verify_verdicts[cid] = verdict
+                for linked_cid in event.get("linked_correlation_ids") or []:
+                    if isinstance(linked_cid, str) and linked_cid:
+                        verify_verdicts.setdefault(linked_cid, verdict)
         elif etype == "call_attribution":
             calls.append(event)
 
@@ -720,6 +730,7 @@ def knowledge_attribution(project_root, rows: list[dict] | None = None) -> dict:
     }
     by_origin: dict[str, dict] = {}
     by_outcome: dict[str, int] = {}
+    by_reuse_classification: dict[str, int] = {}
 
     for call in calls:
         cid = call.get("correlation_id") or ""
@@ -730,6 +741,9 @@ def knowledge_attribution(project_root, rows: list[dict] | None = None) -> dict:
             origin = item.get("source_origin") or "unknown"
             kid = item.get("knowledge_id") or ""
             decision = item.get("decision") or ""
+            rclass = item.get("reuse_classification")
+            if isinstance(rclass, str) and rclass:
+                by_reuse_classification[rclass] = by_reuse_classification.get(rclass, 0) + 1
             if kid == "graph_lead:none" or (
                 origin == "evidence_artifact" and decision == "no_prior"
             ):
@@ -788,6 +802,7 @@ def knowledge_attribution(project_root, rows: list[dict] | None = None) -> dict:
         "use_rate": _rate(totals["used"], totals["injected"]),
         "by_origin": dict(sorted(by_origin.items())),
         "by_outcome": dict(sorted(by_outcome.items())),
+        "by_reuse_classification": dict(sorted(by_reuse_classification.items())),
     }
 
 

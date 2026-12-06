@@ -207,9 +207,11 @@ def _reuse_misses_are_broken_down_by_reason() -> None:
     ]
     reuse = telemetry.evidence_reuse(rows)
     assert_true(
-        reuse["by_outcome"] == {"hit": 1, "no_prior": 1, "stale": 1, "unrecorded": 1},
+        reuse["by_outcome"] == {"hit": 1, "no_prior": 1, "stale": 1, "unrecorded": 1}
+        and reuse["by_classification"]
+        == {"exact_context_reuse": 1, "no_prior_evidence": 1, "stale_context": 1},
         "each reuse-eligible command carries one outcome, a continuation counted once and a "
-        f"pre-v3 row as unrecorded; got {reuse['by_outcome']}",
+        f"pre-v3 row as unrecorded; got {reuse}",
     )
 
 
@@ -543,6 +545,11 @@ def _knowledge_attribution_end_to_end() -> None:
             "recommended_next_action: proceed\nconfidence: high\n"
         )
         sess = _session()
+        explored = Executor(adapter=_ScriptedAdapter([cited_plan])).execute(
+            "explore", "inspect `LIMIT` in store", sess, str(root)
+        )
+        assert_true(explored.get("ok") is True, f"explore call succeeded: {explored}")
+
         first = Executor(adapter=_ScriptedAdapter([cited_plan])).execute(
             "plan", "how `LIMIT` works", sess, str(root)
         )
@@ -562,8 +569,13 @@ def _knowledge_attribution_end_to_end() -> None:
             f"second call hit exact-context reuse: {reused.get('meta')}",
         )
 
-        # Verify on the same session links outcome via correlation_id.
+        # Verify on the same session links outcome via correlation_id and linked explore id.
         verify_exec = Executor()
+        verify_exec._last_call_meta = {
+            "prompt_id": "p-verify",
+            "provider": "opencode",
+            "role": "verification",
+        }
         verify_exec._finalize_runtime_result(
             {"ok": True, "content": _VERIFICATION, "meta": {}},
             root,
@@ -577,11 +589,14 @@ def _knowledge_attribution_end_to_end() -> None:
         rep = telemetry.report(root)
         ka = rep["knowledge_attribution"]
         assert_true(
-            ka["calls_recorded"] == 2
-            and ka["by_origin"].get("fact", {}).get("used", 0) >= 1
+            ka["calls_recorded"] == 3
+            and ka["by_origin"].get("fact", {}).get("used", 0) >= 2
             and ka["by_origin"].get("evidence_artifact", {}).get("used", 0) >= 1
-            and ka["by_outcome"].get("helpful_candidate", 0) >= 2,
-            f"report aggregates fact + reuse attribution with verify outcome link: {ka}",
+            and ka["by_outcome"].get("helpful_candidate", 0) >= 3
+            and ka.get("by_reuse_classification", {}).get("exact_context_reuse", 0) >= 1
+            and rep["evidence_reuse"].get("by_classification", {}).get("no_prior_evidence", 0) == 2
+            and rep["accepted_tasks"]["accepted"] == 1,
+            f"report links explore->plan->verify attribution without inflating accepted_tasks: {rep}",
         )
     finally:
         shutil.rmtree(root, ignore_errors=True)

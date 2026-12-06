@@ -281,19 +281,19 @@ def _evidence_context(
     graph_leads: dict | None,
     known_facts: list[str] | None,
     known_knowledge: list[dict] | None = None,
+    branch: str | None = None,
 ) -> dict:
     """Inputs that can materially change an otherwise identical delegated answer.
 
-    Schema 3 adds promoted knowledge. It rode the same prompt as facts but stayed out of
-    this hash, so promoting a correction left the old answer — reasoned without it —
-    served as a fresh hit for the identical task. Rows written under schema 2 hash
-    differently and therefore miss once; that is the intended cost of the fix.
+    Schema 3 added promoted knowledge. Schema 4 adds the current branch so switching
+    branches never silently reuses evidence collected under another branch.
     """
     return {
-        "schema": 3,
+        "schema": 4,
         "runtime_config_version": CONFIG_VERSION,
         "route": dict(route),
         "fanout": bool(fanout),
+        "branch": branch,
         "graph_leads": graph_leads,
         "known_facts": known_facts or [],
         "known_knowledge": knowledge_fingerprint(known_knowledge),

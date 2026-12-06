@@ -252,7 +252,11 @@ def update_state_from_agent_output(
     return state
 
 def stamp_task_chain(
-    project_root: Path, session_id: str, correlation_id: str
+    project_root: Path,
+    session_id: str,
+    correlation_id: str,
+    *,
+    linked_correlation_ids: list[str] | None = None,
 ) -> dict:
     """Record a plan's correlation id as this session's active task chain.
 
@@ -264,9 +268,67 @@ def stamp_task_chain(
     """
     loaded = load_workspace_state(project_root, session_id)
     state = loaded["state"]
-    state["chain"] = {"correlation_id": str(correlation_id), "started_at": now_iso()}
+    links = [str(cid) for cid in (linked_correlation_ids or []) if isinstance(cid, str) and cid]
+    prev = state.get("chain") if isinstance(state.get("chain"), dict) else {}
+    if prev.get("correlation_id") == str(correlation_id):
+        existing_links = [
+            str(cid) for cid in (prev.get("linked_correlation_ids") or [])
+            if isinstance(cid, str) and cid
+        ]
+        links = existing_links + links
+    state["chain"] = {
+        "correlation_id": str(correlation_id),
+        "started_at": now_iso(),
+        **({"linked_correlation_ids": list(dict.fromkeys(links))} if links else {}),
+    }
     atomic_write_json(loaded["paths"]["state"], state)
     return state
+
+def clear_task_chain(project_root: Path, session_id: str) -> None:
+    """Clear the active plan chain once its verification has passed (fail-open)."""
+    try:
+        loaded = load_workspace_state(project_root, session_id)
+        state = loaded["state"]
+        if "chain" in state:
+            state.pop("chain", None)
+            atomic_write_json(loaded["paths"]["state"], state)
+    except (OSError, ValueError):
+        pass
+
+def record_investigation_correlation(
+    project_root: Path, session_id: str, correlation_id: str
+) -> None:
+    """Record an explore/analyze correlation id so the next plan can link its attribution."""
+    cid = str(correlation_id or "").strip()
+    if not cid:
+        return
+    try:
+        loaded = load_workspace_state(project_root, session_id)
+        state = loaded["state"]
+        existing = [
+            str(x) for x in (state.get("investigation_correlations") or [])
+            if isinstance(x, str) and x and x != cid
+        ]
+        existing.append(cid)
+        state["investigation_correlations"] = existing[-20:]
+        atomic_write_json(loaded["paths"]["state"], state)
+    except (OSError, ValueError):
+        pass
+
+def consume_investigation_correlations(project_root: Path, session_id: str) -> list[str]:
+    """Return and clear pending explore/analyze correlation ids when a plan opens."""
+    try:
+        loaded = load_workspace_state(project_root, session_id)
+        state = loaded["state"]
+        pending = [
+            str(x) for x in (state.pop("investigation_correlations", None) or [])
+            if isinstance(x, str) and x
+        ]
+        if pending:
+            atomic_write_json(loaded["paths"]["state"], state)
+        return list(dict.fromkeys(pending))
+    except (OSError, ValueError):
+        return []
 
 def active_chain_correlation(project_root: Path, session_id: str) -> str | None:
     """The correlation id of the chain the last plan opened, or None outside a chain.
@@ -281,6 +343,18 @@ def active_chain_correlation(project_root: Path, session_id: str) -> str | None:
     chain = loaded["state"].get("chain")
     value = chain.get("correlation_id") if isinstance(chain, dict) else None
     return str(value) if value else None
+
+def active_chain_links(project_root: Path, session_id: str) -> list[str]:
+    """Investigation correlation ids linked to the active plan chain, or empty list."""
+    try:
+        loaded = load_workspace_state(project_root, session_id)
+    except (OSError, ValueError):
+        return []
+    chain = loaded["state"].get("chain")
+    links = chain.get("linked_correlation_ids") if isinstance(chain, dict) else None
+    if not isinstance(links, list):
+        return []
+    return [str(x) for x in links if isinstance(x, str) and x]
 
 def update_plan_scope(project_root: Path, content: str, session_id: str) -> dict:
     loaded = load_workspace_state(project_root, session_id)
