@@ -16,6 +16,7 @@ import json
 from pathlib import Path
 
 from exoma.core.evidence.contracts import (
+    KNOWLEDGE_ATTRIBUTION_STREAM_NAME,
     QUALITY_STREAM_NAME,
     USAGE_STREAM_NAME,
     UsageRecord,
@@ -55,9 +56,9 @@ def load_usage(project_root) -> list[UsageRecord]:
     return rows
 
 
-def load_quality(project_root) -> list[dict]:
-    """Recorded check outcomes (tests, security, e2e, graph refresh), oldest first."""
-    path = _stream_path(project_root, QUALITY_STREAM_NAME)
+def _load_jsonl_dicts(project_root, name: str) -> list[dict]:
+    """Read JSON objects from an append-only stream, skipping torn or malformed lines."""
+    path = _stream_path(project_root, name)
     rows: list[dict] = []
     try:
         text = path.read_text(encoding="utf-8", errors="replace")
@@ -74,6 +75,16 @@ def load_quality(project_root) -> list[dict]:
         if isinstance(payload, dict):
             rows.append(payload)
     return rows
+
+
+def load_quality(project_root) -> list[dict]:
+    """Recorded check outcomes (tests, security, e2e, graph refresh), oldest first."""
+    return _load_jsonl_dicts(project_root, QUALITY_STREAM_NAME)
+
+
+def load_knowledge_attribution(project_root) -> list[dict]:
+    """Recorded per-call knowledge attribution and outcome-link events, oldest first."""
+    return _load_jsonl_dicts(project_root, KNOWLEDGE_ATTRIBUTION_STREAM_NAME)
 
 
 def _mean(values: list[float]) -> float | None:
@@ -682,6 +693,104 @@ def provider_less_browser_run(row: UsageRecord) -> bool:
     )
 
 
+def knowledge_attribution(project_root, rows: list[dict] | None = None) -> dict:
+    """Per-item knowledge attribution breakdown joined with verify outcomes by correlation_id."""
+    events = load_knowledge_attribution(project_root) if rows is None else rows
+    verify_verdicts: dict[str, str] = {}
+    calls: list[dict] = []
+    for event in events:
+        if not isinstance(event, dict):
+            continue
+        etype = event.get("event_type") or "call_attribution"
+        cid = event.get("correlation_id") or ""
+        if etype == "outcome_link":
+            verdict = event.get("verdict")
+            if cid and isinstance(verdict, str) and verdict:
+                verify_verdicts[cid] = verdict
+        elif etype == "call_attribution":
+            calls.append(event)
+
+    totals = {
+        "considered": 0,
+        "injected": 0,
+        "rejected": 0,
+        "referenced": 0,
+        "used": 0,
+        "tokens": 0,
+    }
+    by_origin: dict[str, dict] = {}
+    by_outcome: dict[str, int] = {}
+
+    for call in calls:
+        cid = call.get("correlation_id") or ""
+        linked_verdict = verify_verdicts.get(cid)
+        for item in call.get("items") or []:
+            if not isinstance(item, dict):
+                continue
+            origin = item.get("source_origin") or "unknown"
+            kid = item.get("knowledge_id") or ""
+            decision = item.get("decision") or ""
+            if kid == "graph_lead:none" or (
+                origin == "evidence_artifact" and decision == "no_prior"
+            ):
+                continue
+            bucket = by_origin.setdefault(
+                origin,
+                {
+                    "considered": 0,
+                    "injected": 0,
+                    "rejected": 0,
+                    "referenced": 0,
+                    "used": 0,
+                    "tokens": 0,
+                    "decisions": {},
+                },
+            )
+            totals["considered"] += 1
+            bucket["considered"] += 1
+            if decision:
+                bucket["decisions"][decision] = bucket["decisions"].get(decision, 0) + 1
+
+            injected = bool(item.get("injected"))
+            referenced = bool(item.get("referenced"))
+            used = bool(item.get("used"))
+            if injected:
+                totals["injected"] += 1
+                bucket["injected"] += 1
+                token_cost = item.get("token_cost")
+                if isinstance(token_cost, int) and not isinstance(token_cost, bool):
+                    totals["tokens"] += token_cost
+                    bucket["tokens"] += token_cost
+                if referenced:
+                    totals["referenced"] += 1
+                    bucket["referenced"] += 1
+                if used:
+                    totals["used"] += 1
+                    bucket["used"] += 1
+
+                if item.get("outcome") == "call_failed":
+                    outcome = "call_failed"
+                elif linked_verdict == "pass":
+                    outcome = "helpful_candidate" if (used or referenced) else "neutral"
+                elif linked_verdict == "fail":
+                    outcome = "harmful_candidate" if (used or referenced) else "neutral"
+                else:
+                    outcome = item.get("outcome") or "unattributable"
+                by_outcome[outcome] = by_outcome.get(outcome, 0) + 1
+            else:
+                totals["rejected"] += 1
+                bucket["rejected"] += 1
+
+    return {
+        "calls_recorded": len(calls),
+        **totals,
+        "reference_rate": _rate(totals["referenced"], totals["injected"]),
+        "use_rate": _rate(totals["used"], totals["injected"]),
+        "by_origin": dict(sorted(by_origin.items())),
+        "by_outcome": dict(sorted(by_outcome.items())),
+    }
+
+
 def report(project_root) -> dict:
     """Every P1 metric, over the whole recorded history of this project."""
     rows = [row for row in load_usage(project_root) if not provider_less_browser_run(row)]
@@ -747,6 +856,7 @@ def report(project_root) -> dict:
         },
         "evidence_reuse": evidence_reuse(rows),
         "facts": fact_lifecycle(rows),
+        "knowledge_attribution": knowledge_attribution(project_root),
         "provider_cache": provider_cache(rows),
         "provider_threads": provider_threads(rows),
         "by_effort": by_effort(rows),
@@ -779,7 +889,12 @@ def _report_provenance(project_root) -> dict:
     from exoma.core.evidence.contracts import TASK_STREAM_NAME
     from exoma.core.workspace.workspace_paths import data_dir
 
-    streams = [USAGE_STREAM_NAME, QUALITY_STREAM_NAME, TASK_STREAM_NAME]
+    streams = [
+        USAGE_STREAM_NAME,
+        QUALITY_STREAM_NAME,
+        TASK_STREAM_NAME,
+        KNOWLEDGE_ATTRIBUTION_STREAM_NAME,
+    ]
     inputs = [_stream_path(project_root, name) for name in streams]
     inputs.append(data_dir(Path(project_root)) / TASK_HOOK_DIAGNOSTICS_REL)
     return metrics.provenance(

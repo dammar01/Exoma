@@ -15,6 +15,7 @@ authentication says nothing about payment, and blanking every document because o
 them is under construction throws away the knowledge the session most likely needs.
 """
 
+import json
 import re
 from pathlib import Path
 
@@ -146,48 +147,111 @@ def load_relevant(
     *,
     production_ref: str,
     limit: int = DEFAULT_LIMIT,
+    trace: list[dict] | None = None,
 ) -> list[dict]:
     """The knowledge entries worth putting in front of a delegated call.
 
     Documents that are excluded outright are dropped rather than shipped with a warning:
     a sidecar entry the agent is told to ignore still spends context and still invites
-    being used.
+    being used. `trace`, when given, captures considered/rejected/injected items with
+    branch, head, freshness, applicability, and estimated token cost without altering the
+    returned entry structure or `knowledge_fingerprint`.
     """
     branch = git.current_branch(project_root)
     head = git.head_commit(project_root)
     worktree = {"paths": git.changed_paths(project_root)}
     comparison = {"paths": git.changed_paths(project_root, production_ref)}
     cache: dict = {}
-    scored: list[tuple[tuple, dict]] = []
+    scored: list[tuple[tuple, dict, dict]] = []
     for doc_id in store.list_docs(project_root):
         loaded = store.load(project_root, doc_id)
         doc = loaded.get("doc")
         if not loaded.get("ok") or not isinstance(doc, dict):
+            if trace is not None:
+                trace.append({
+                    "knowledge_id": f"knowledge:{doc_id}",
+                    "source_origin": "promoted_knowledge",
+                    "decision": "invalid_schema",
+                    "retrieval_reason": "load_failed",
+                    "branch": branch,
+                    "commit": head,
+                    "injected": False,
+                })
             continue
         if schema.validate(doc):
+            if trace is not None:
+                trace.append({
+                    "knowledge_id": f"knowledge:{doc.get('id') or doc_id}",
+                    "source_origin": "promoted_knowledge",
+                    "decision": "invalid_schema",
+                    "retrieval_reason": "schema_validation_failed",
+                    "branch": branch,
+                    "commit": head,
+                    "injected": False,
+                })
             continue
         verdict = applicability(
             project_root, doc, branch=branch, production_ref=production_ref, comparison=comparison
         )
+        verified_commit = (doc.get("production") or {}).get("verified_commit")
         if verdict["status"] == EXCLUDED:
+            if trace is not None:
+                trace.append({
+                    "knowledge_id": f"knowledge:{doc.get('id')}",
+                    "source_origin": "promoted_knowledge",
+                    "decision": "excluded_branch",
+                    "retrieval_reason": verdict["reason"],
+                    "applicability": EXCLUDED,
+                    "source_version": production_ref,
+                    "branch": branch,
+                    "commit": verified_commit or head,
+                    "injected": False,
+                })
             continue
         excluded = set(verdict["excluded_claims"])
         claims = []
         retained = []
-        verified_commit = (doc.get("production") or {}).get("verified_commit")
         for claim in doc.get("claims") or []:
-            if not isinstance(claim, dict) or claim.get("id") in excluded:
+            if not isinstance(claim, dict):
+                continue
+            cid = claim.get("id")
+            if cid in excluded:
+                if trace is not None:
+                    trace.append({
+                        "knowledge_id": f"knowledge:{doc.get('id')}#{cid}",
+                        "source_origin": "promoted_knowledge",
+                        "decision": "excluded_branch",
+                        "retrieval_reason": verdict["reason"],
+                        "applicability": EXCLUDED,
+                        "source_version": production_ref,
+                        "branch": branch,
+                        "commit": verified_commit or head,
+                        "injected": False,
+                    })
                 continue
             freshness = verify.verify_claim(
                 project_root, claim, head=head, verified_commit=verified_commit,
                 cache=cache, worktree=worktree,
             )
             if freshness["status"] in (verify.SOURCE_MISSING, verify.NEEDS_VERIFICATION):
+                if trace is not None:
+                    trace.append({
+                        "knowledge_id": f"knowledge:{doc.get('id')}#{cid}",
+                        "source_origin": "promoted_knowledge",
+                        "decision": "rejected_stale",
+                        "retrieval_reason": f"claim_freshness:{freshness['status']}",
+                        "applicability": verdict["status"],
+                        "freshness": freshness["status"],
+                        "source_version": production_ref,
+                        "branch": branch,
+                        "commit": verified_commit or head,
+                        "injected": False,
+                    })
                 continue
             retained.append(claim)
             sources = [s for s in claim.get("sources") or [] if isinstance(s, dict)]
             claims.append({
-                "id": claim.get("id"),
+                "id": cid,
                 "type": claim.get("type"),
                 "statement": claim.get("statement"),
                 "freshness": freshness["status"],
@@ -198,30 +262,103 @@ def load_relevant(
                 ],
             })
         if not claims:
+            if trace is not None:
+                trace.append({
+                    "knowledge_id": f"knowledge:{doc.get('id')}",
+                    "source_origin": "promoted_knowledge",
+                    "decision": "rejected_stale",
+                    "retrieval_reason": "no_fresh_claims",
+                    "applicability": verdict["status"],
+                    "freshness": verify.NEEDS_VERIFICATION,
+                    "source_version": production_ref,
+                    "branch": branch,
+                    "commit": verified_commit or head,
+                    "injected": False,
+                })
             continue
         # The original summary may describe excluded/stale claims. Only surviving
         # statements may influence ranking or ride the knowledge sidecar.
         summary = " ".join(str(c.get("statement", "")) for c in retained)
         score, id_hits = _score({**doc, "summary": summary, "claims": retained}, task)
         if score < MIN_RELEVANCE_SCORE:
+            if trace is not None:
+                trace.append({
+                    "knowledge_id": f"knowledge:{doc.get('id')}",
+                    "source_origin": "promoted_knowledge",
+                    "decision": "rejected_irrelevant",
+                    "retrieval_reason": f"score<{MIN_RELEVANCE_SCORE}",
+                    "applicability": verdict["status"],
+                    "source_version": production_ref,
+                    "branch": branch,
+                    "commit": verified_commit or head,
+                    "injected": False,
+                    "score": round(score, 3),
+                })
             continue
+        entry = {
+            "id": doc.get("id"),
+            "title": doc.get("title"),
+            "summary": summary,
+            "applicability": verdict["status"],
+            "applicability_reason": verdict["reason"],
+            "verified_commit": verified_commit,
+            "claims": claims,
+        }
         scored.append(
             (
                 (-score, -id_hits, str(doc.get("id"))),
-                {
-                    "id": doc.get("id"),
-                    "title": doc.get("title"),
-                    "summary": summary,
-                    "applicability": verdict["status"],
-                    "applicability_reason": verdict["reason"],
-                    "verified_commit": (doc.get("production") or {}).get("verified_commit"),
-                    "claims": claims,
-                },
+                entry,
+                {"score": round(score, 3), "id_hits": id_hits},
             )
         )
 
     scored.sort(key=lambda pair: pair[0])
-    return [entry for _score_value, entry in scored[:limit]]
+    selected = scored[:limit]
+    if trace is not None:
+        for _, entry, meta in selected:
+            doc_tokens = len(json.dumps(entry, ensure_ascii=False)) // 4
+            freshness_set = sorted({c.get("freshness") or "" for c in entry.get("claims") or [] if c.get("freshness")})
+            evidence_ids = []
+            for rc in retained:
+                for src in rc.get("sources") or []:
+                    if isinstance(src, dict):
+                        for eid in src.get("evidence_ids") or []:
+                            if isinstance(eid, str) and eid:
+                                evidence_ids.append(eid)
+            doc_paths = []
+            for c in entry.get("claims") or []:
+                for src in c.get("sources") or []:
+                    doc_paths.append(src)
+            trace.append({
+                "knowledge_id": f"knowledge:{entry['id']}",
+                "source_origin": "promoted_knowledge",
+                "decision": "injected",
+                "retrieval_reason": f"score={meta['score']},id_hits={meta['id_hits']};{entry['applicability_reason']}",
+                "applicability": entry["applicability"],
+                "freshness": ",".join(freshness_set) or None,
+                "source_version": production_ref,
+                "branch": branch,
+                "commit": entry.get("verified_commit") or head,
+                "injected": True,
+                "token_cost": doc_tokens,
+                "score": meta["score"],
+                "sources": doc_paths,
+                "evidence_id": evidence_ids[0] if evidence_ids else None,
+            })
+        for _, entry, meta in scored[limit:]:
+            trace.append({
+                "knowledge_id": f"knowledge:{entry['id']}",
+                "source_origin": "promoted_knowledge",
+                "decision": "rejected_over_limit",
+                "retrieval_reason": f"rank>{limit},score={meta['score']}",
+                "applicability": entry["applicability"],
+                "source_version": production_ref,
+                "branch": branch,
+                "commit": entry.get("verified_commit") or head,
+                "injected": False,
+                "score": meta["score"],
+            })
+    return [entry for _score_value, entry, _meta in selected]
 
 
 def prune_dead_exclusions(project_root: Path, doc: dict) -> dict:

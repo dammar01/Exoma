@@ -88,6 +88,39 @@ _FILELINE = re.compile(
 )
 _CATEGORY = re.compile(r"^\[(config|pattern|invariant)\]", re.IGNORECASE)
 _WORD = re.compile(r"[a-z0-9_]+")
+# path:line or path:start-end; the path may carry a drive letter and either slash.
+_CITATION = re.compile(r"((?:[A-Za-z]:)?[\w./\\-]+\.[\w]+):(\d+)(?:-(\d+))?")
+
+
+def _norm_citation_path(path: str | None) -> str:
+    return (path or "").replace("\\", "/").lstrip("./").lower()
+
+
+def extract_citations(text: str) -> list[tuple[str, int, int]]:
+    """Every file:line or file:start-end in `text`, as (normalized path, start, end)."""
+    out: list[tuple[str, int, int]] = []
+    for match in _CITATION.finditer(text or ""):
+        start = int(match.group(2))
+        end = int(match.group(3)) if match.group(3) else start
+        out.append((_norm_citation_path(match.group(1)), start, max(start, end)))
+    return out
+
+
+def is_anchor_cited(
+    file: str | None, line: int | None, cited: list[tuple[str, int, int]]
+) -> bool:
+    """True when `file:line` matches any extracted citation path/line or range."""
+    norm_file = _norm_citation_path(file)
+    if not norm_file or not isinstance(line, int):
+        return False
+    for path, start, end in cited:
+        if (
+            path == norm_file
+            or path.endswith("/" + norm_file)
+            or norm_file.endswith("/" + path)
+        ) and start <= line <= end:
+            return True
+    return False
 # "X is cached" and "X is not cached" share almost every word — high similarity, opposite
 # meaning. A polarity mismatch vetoes a collapse outright.
 _NEGATION = re.compile(
@@ -854,6 +887,11 @@ def _fact_key(fact: dict) -> str:
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]
 
 
+def fact_key(fact: dict) -> str:
+    """Public alias for `_fact_key`, used by attribution telemetry."""
+    return _fact_key(fact)
+
+
 def served_fact_refs(facts: list[dict]) -> list[dict]:
     """Identity of each served fact, for the call's archived meta (EXP-013).
 
@@ -944,13 +982,15 @@ def load_relevant(
     *,
     role: str | None = None,
     stats: dict | None = None,
+    trace: list[dict] | None = None,
 ) -> list[dict]:
     """FRESH facts relevant to `task` (stale ones dropped — never served as fresh).
 
     Scored by `relevance` and kept only at or above `fact_min_relevance` (default 2.0).
     Ties break on identifier hits, then recency, then the claim text, so the same store
     and task always serve the same facts. `stats`, when given, receives `candidates`,
-    `rejected_stale`, `rejected_irrelevant` and `injected`.
+    `rejected_stale`, `rejected_irrelevant` and `injected`. `trace`, when given, receives
+    per-candidate attribution records without altering the returned facts list.
     """
     counts = stats if stats is not None else {}
     for key in ("candidates", "rejected_stale", "rejected_irrelevant", "injected"):
@@ -963,7 +1003,7 @@ def load_relevant(
     counts["candidates"] += len(facts)
     if not facts:
         return []
-    scored: list[tuple[tuple, dict]] = []
+    scored: list[tuple[tuple, dict, dict]] = []
     index_cache: dict = {}
     for f in facts:
         # A moved line comes back as a copy: the dicts come from _load_facts and writing
@@ -972,17 +1012,80 @@ def load_relevant(
         placed = _anchors_placeable(project_root, f, index_cache)
         if placed is None:
             counts["rejected_stale"] += 1
+            if trace is not None:
+                trace.append({
+                    "knowledge_id": f"fact:{_fact_key(f)}",
+                    "source_origin": "fact",
+                    "decision": "rejected_stale",
+                    "retrieval_reason": "anchor_unplaceable",
+                    "freshness": "stale",
+                    "source_version": f.get("anchor_hash"),
+                    "injected": False,
+                    "file": f.get("file"),
+                    "line": f.get("line"),
+                })
             continue  # stale/invalid/unplaceable → drop, do not inject
         score, id_hits = relevance(task, placed.get("claim", ""), placed.get("file"))
+        freshness = "relocated" if placed is not f else "fresh"
         if score < floor:
             counts["rejected_irrelevant"] += 1
+            if trace is not None:
+                trace.append({
+                    "knowledge_id": f"fact:{_fact_key(placed)}",
+                    "source_origin": "fact",
+                    "decision": "rejected_irrelevant",
+                    "retrieval_reason": f"score<{floor}",
+                    "freshness": freshness,
+                    "source_version": placed.get("anchor_hash"),
+                    "injected": False,
+                    "file": placed.get("file"),
+                    "line": placed.get("line"),
+                    "score": round(score, 3),
+                })
             continue  # below the floor == irrelevant; do not pad the top-N with noise
         rank = (-score, -id_hits, _newest_first(placed.get("captured_at")), placed.get("claim", ""))
-        scored.append((rank, placed))
+        meta = {
+            "score": round(score, 3),
+            "id_hits": id_hits,
+            "freshness": freshness,
+        }
+        scored.append((rank, placed, meta))
     scored.sort(key=lambda pair: pair[0])
-    served = [f for _, f in scored[:limit]]
+    served_items = scored[:limit]
+    served = [f for _, f, _ in served_items]
     counts["injected"] += len(served)
     _record_usage(project_root, served)
+    if trace is not None:
+        for _, placed, meta in served_items:
+            rendered = f"{placed.get('claim', '')} [{placed.get('file')}:{placed.get('line')}]"
+            trace.append({
+                "knowledge_id": f"fact:{_fact_key(placed)}",
+                "source_origin": "fact",
+                "decision": "injected",
+                "retrieval_reason": f"score={meta['score']},id_hits={meta['id_hits']}",
+                "applicability": placed.get("origin"),
+                "freshness": meta["freshness"],
+                "source_version": placed.get("anchor_hash"),
+                "injected": True,
+                "token_cost": len(rendered) // 4,
+                "file": placed.get("file"),
+                "line": placed.get("line"),
+                "score": meta["score"],
+            })
+        for _, placed, meta in scored[limit:]:
+            trace.append({
+                "knowledge_id": f"fact:{_fact_key(placed)}",
+                "source_origin": "fact",
+                "decision": "rejected_over_limit",
+                "retrieval_reason": f"rank>{limit},score={meta['score']}",
+                "applicability": placed.get("origin"),
+                "freshness": meta["freshness"],
+                "source_version": placed.get("anchor_hash"),
+                "injected": False,
+                "file": placed.get("file"),
+                "line": placed.get("line"),
+                "score": meta["score"],
+            })
     return served
 
 

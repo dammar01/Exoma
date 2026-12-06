@@ -1,3 +1,4 @@
+import json
 import time
 from pathlib import Path
 
@@ -24,7 +25,13 @@ from exoma.core.evidence.contract import (
     readable_claims,
     validate_verification_contract,
 )
-from exoma.core.evidence.contracts import TaskSpec, correlation_id_for, usage_from_result
+from exoma.core.evidence.contracts import (
+    KnowledgeAttributionEvent,
+    KnowledgeAttributionItem,
+    TaskSpec,
+    correlation_id_for,
+    usage_from_result,
+)
 from exoma.adapters.shared.usage import token_source_for
 from exoma.core.policy.governance import budget_limit, budget_state, tools_for
 from exoma.core.audit import task_telemetry, telemetry
@@ -34,6 +41,7 @@ from exoma.core.evidence import evidence_store
 from exoma.core.graph import graph_index
 from exoma.core.prompt.prompt_builder import build_prompt
 from exoma.core.prompt.router import Router
+from exoma.utils import git
 from exoma.utils.redact import redact_value
 from exoma.core.evidence import quick_verify
 from exoma.core.audit.diagnostics import run_sweep
@@ -41,6 +49,7 @@ from exoma.core.evidence.runtime_io import (
     write_audit_record,
     write_call_meta,
     write_evidence_sidecars,
+    write_knowledge_attribution,
     write_prompt_handoff,
     write_redaction_audit,
     write_first_reply,
@@ -160,6 +169,160 @@ def _reuse_quality_miss(command: str, content: str, digest) -> bool:
     confidence = digest.get("confidence") if isinstance(digest, dict) else None
     return str(confidence or "").strip().lower() == "low"
 
+
+
+def _build_lead_trace(graph_leads: dict | None, graph_status: str | None) -> list[dict]:
+    """Build attribution trace items for graph leads considered before a delegated call."""
+    if graph_leads and isinstance(graph_leads.get("files"), list) and graph_leads["files"]:
+        freshness = "stale" if graph_leads.get("stale") else "fresh"
+        items: list[dict] = []
+        for entry in graph_leads["files"]:
+            path = entry.get("path") if isinstance(entry, dict) else str(entry)
+            if not path:
+                continue
+            items.append(
+                {
+                    "knowledge_id": f"graph_lead:{path}",
+                    "source_origin": "graph_lead",
+                    "decision": "injected",
+                    "retrieval_reason": "graph_lead_matched",
+                    "freshness": freshness,
+                    "injected": True,
+                    "token_cost": len(json.dumps(entry, ensure_ascii=False)) // 4,
+                    "file": path,
+                }
+            )
+        if items:
+            return items
+    status = graph_status or "absent"
+    return [
+        {
+            "knowledge_id": "graph_lead:none",
+            "source_origin": "graph_lead",
+            "decision": status,
+            "retrieval_reason": f"graph_status:{status}",
+            "injected": False,
+        }
+    ]
+
+
+def _grounded_block_text(content: str) -> str:
+    """Return text inside `[EVIDENCE]`'s `grounded:` section if present, else full content."""
+    lines = (content or "").splitlines()
+    captured: list[str] = []
+    in_grounded = False
+    for line in lines:
+        stripped = line.strip().lower()
+        if stripped == "grounded:":
+            in_grounded = True
+            continue
+        if in_grounded:
+            if stripped.endswith(":") and not line.startswith((" ", "\t", "-")):
+                break
+            captured.append(line)
+    return "\n".join(captured) if captured else (content or "")
+
+
+def _finalize_attribution(
+    items: list[dict],
+    content: str,
+    *,
+    ok: bool,
+    reused: bool,
+    branch: str | None,
+    head: str | None,
+) -> tuple[list[dict], dict]:
+    """Resolve `referenced`, `used`, `outcome`, and aggregate counts for one call."""
+    cited = fact_store.extract_citations(content)
+    grounded_cited = fact_store.extract_citations(_grounded_block_text(content))
+    cited_paths = {path for path, _, _ in cited}
+    grounded_paths = {path for path, _, _ in grounded_cited}
+    content_lower = (content or "").lower()
+    grounded_lower = _grounded_block_text(content).lower()
+    default_outcome = "unattributable" if ok else "call_failed"
+
+    finalized: list[dict] = []
+    considered = injected = rejected = referenced = used = tokens = 0
+    for raw in items:
+        item = dict(raw)
+        sources = item.pop("sources", None) or []
+        if reused and item.get("source_origin") != "evidence_artifact":
+            if item.get("injected"):
+                item["decision"] = "skipped_on_reuse"
+                item["retrieval_reason"] = "evidence_reused"
+                item["injected"] = False
+                item["token_cost"] = 0
+        if not item.get("branch") and branch:
+            item["branch"] = branch
+        if not item.get("commit") and head:
+            item["commit"] = head
+
+        origin = item.get("source_origin") or ""
+        is_injected = bool(item.get("injected"))
+        is_ref = False
+        is_used = False
+        if origin == "evidence_artifact" and item.get("decision") == "reused":
+            is_ref = True
+            is_used = True
+        elif is_injected:
+            if origin == "fact":
+                is_ref = fact_store.is_anchor_cited(item.get("file"), item.get("line"), cited)
+                is_used = fact_store.is_anchor_cited(item.get("file"), item.get("line"), grounded_cited)
+            elif origin == "promoted_knowledge":
+                doc_slug = str(item.get("knowledge_id") or "").removeprefix("knowledge:").lower()
+                for src in sources:
+                    if ":" in str(src):
+                        spath, _, sline = str(src).rpartition(":")
+                        if sline.isdigit():
+                            if fact_store.is_anchor_cited(spath, int(sline), cited):
+                                is_ref = True
+                            if fact_store.is_anchor_cited(spath, int(sline), grounded_cited):
+                                is_used = True
+                if doc_slug and doc_slug in content_lower:
+                    is_ref = True
+                if doc_slug and doc_slug in grounded_lower:
+                    is_used = True
+            elif origin == "graph_lead":
+                norm = fact_store._norm_citation_path(item.get("file"))
+                if norm:
+                    is_ref = any(
+                        p == norm or p.endswith("/" + norm) or norm.endswith("/" + p)
+                        for p in cited_paths
+                    )
+                    is_used = any(
+                        p == norm or p.endswith("/" + norm) or norm.endswith("/" + p)
+                        for p in grounded_paths
+                    )
+        item["referenced"] = is_ref
+        item["used"] = is_used
+        item["outcome"] = default_outcome
+        normalized = KnowledgeAttributionItem.from_dict(item).to_dict()
+        finalized.append(normalized)
+
+        is_placeholder = normalized["knowledge_id"] == "graph_lead:none" or (
+            origin == "evidence_artifact" and normalized["decision"] == "no_prior"
+        )
+        if not is_placeholder:
+            considered += 1
+            if normalized["injected"]:
+                injected += 1
+                tokens += int(normalized.get("token_cost") or 0)
+            else:
+                rejected += 1
+            if normalized["referenced"]:
+                referenced += 1
+            if normalized["used"]:
+                used += 1
+
+    summary = {
+        "considered": considered,
+        "injected": injected,
+        "rejected": rejected,
+        "referenced": referenced,
+        "used": used,
+        "tokens": tokens,
+    }
+    return finalized, summary
 
 
 def graph_leads_for_call(project_root, task: str) -> tuple[dict | None, str, int]:
@@ -327,6 +490,10 @@ class Executor:
     # that get no facts. Archived in call.meta.json so EXP-013 knows exactly what was served.
     _served_facts: list[dict] | None = None
     _graph_ms: int | None = None
+    _attribution_items: list[dict] | None = None
+    _attribution_summary: dict | None = None
+    _current_branch: str | None = None
+    _current_head: str | None = None
 
     def _adapter_for(self, project_root):
         """The adapter THIS project selects, resolved late enough to know the project.
@@ -472,6 +639,19 @@ class Executor:
         )
 
         content = result.get("content") or ""
+        if self._attribution_items is not None:
+            finalized_items, attr_summary = _finalize_attribution(
+                self._attribution_items,
+                content,
+                ok=bool(result.get("ok")),
+                reused=bool((result.get("meta") or {}).get("reused_evidence")),
+                branch=self._current_branch,
+                head=self._current_head,
+            )
+            self._attribution_items = finalized_items
+            self._attribution_summary = attr_summary
+            result.setdefault("meta", {})["attribution"] = attr_summary
+
         cache_names = {
             "explore": "last_explore_result",
             "analyze": "last_analyze_result",
@@ -755,6 +935,19 @@ class Executor:
             )
             if provider_less_run:
                 metas = []
+            if self._attribution_items is not None and self._attribution_summary is None:
+                finalized_items, attr_summary = _finalize_attribution(
+                    self._attribution_items,
+                    measured.get("content") or "",
+                    ok=bool(measured.get("ok")),
+                    reused=bool(result_meta.get("reused_evidence")),
+                    branch=self._current_branch,
+                    head=self._current_head,
+                )
+                self._attribution_items = finalized_items
+                self._attribution_summary = attr_summary
+                measured = dict(measured)
+                measured["meta"] = {**result_meta, "attribution": attr_summary}
             last = len(metas) - 1
             payload = None
             for index, call_meta in enumerate(metas):
@@ -771,6 +964,7 @@ class Executor:
                     row_meta.pop("e2e", None)
                     row_meta.pop("runtime_tests", None)
                     row_meta.pop("facts", None)
+                    row_meta.pop("attribution", None)
                     measured_row = {**measured, "digest": None, "meta": row_meta}
                 record = usage_from_result(
                     measured_row,
@@ -823,6 +1017,34 @@ class Executor:
                 if isinstance(result.get("digest"), dict) else None,
                 prompt_id=payload["prompt_id"] if payload else None,
             )
+            if payload is not None and self._attribution_items is not None:
+                attr_event = KnowledgeAttributionEvent(
+                    recorded_at=recorded_at,
+                    correlation_id=payload["correlation_id"],
+                    session_id=session_id,
+                    prompt_id=payload["prompt_id"],
+                    command=command,
+                    role=payload.get("role"),
+                    ok=bool(payload.get("ok")),
+                    reused_evidence=bool(payload.get("reused_evidence")),
+                    items=self._attribution_items,
+                    summary=self._attribution_summary or {},
+                )
+                write_knowledge_attribution(project_root, attr_event.to_dict())
+            if payload is not None and command == "verify" and payload.get("verdict") is not None:
+                outcome_event = KnowledgeAttributionEvent(
+                    event_type="outcome_link",
+                    recorded_at=recorded_at,
+                    correlation_id=payload["correlation_id"],
+                    session_id=session_id,
+                    prompt_id=payload["prompt_id"],
+                    command="verify",
+                    role=payload.get("role"),
+                    ok=bool(payload.get("ok")),
+                    verdict=payload.get("verdict"),
+                    accepted=payload.get("accepted"),
+                )
+                write_knowledge_attribution(project_root, outcome_event.to_dict())
         except Exception:
             # Instrumentation, not the call. Broad on purpose: this runs on the return
             # path of every delegated command, and there is no failure here worth
@@ -883,29 +1105,83 @@ class Executor:
         """
         try:
             self._reuse_outcome = "error"
-            hit, self._reuse_outcome = evidence_store.find_fresh_with_reason(
+            details = evidence_store.lookup_with_details(
                 project_root, command, task, context
             )
+            hit, self._reuse_outcome = details["entry"], details["reason"]
             if not hit:
+                if self._attribution_items is not None:
+                    self._attribution_items.append(
+                        {
+                            "knowledge_id": f"evidence:{details.get('evidence_id') or details.get('query_hash')}",
+                            "evidence_id": details.get("evidence_id"),
+                            "source_origin": "evidence_artifact",
+                            "decision": self._reuse_outcome,
+                            "retrieval_reason": f"reuse_lookup:{self._reuse_outcome}",
+                            "freshness": "stale" if self._reuse_outcome == "stale" else None,
+                            "source_version": details.get("prior_context_hash") or details.get("context_hash"),
+                            "injected": False,
+                        }
+                    )
                 return None
             ap = hit.get("artifact_path")
+            eid = evidence_store.evidence_id_for(hit)
             content, reuse_redactions = evidence_store.read_artifact_with_redactions(
                 project_root, hit
             )
             if not content or not content.strip():
                 self._reuse_outcome = "unreadable"
+                if self._attribution_items is not None:
+                    self._attribution_items.append(
+                        {
+                            "knowledge_id": f"evidence:{eid or details.get('query_hash')}",
+                            "evidence_id": eid,
+                            "source_origin": "evidence_artifact",
+                            "decision": "unreadable",
+                            "retrieval_reason": "reuse_lookup:unreadable",
+                            "source_version": details.get("context_hash"),
+                            "injected": False,
+                        }
+                    )
                 return None
             if _reuse_quality_miss(command, content, hit.get("digest")):
                 # Fall through to delegation; the fresh answer is recorded as a newer row,
                 # so a weak artifact never holds this query on a zero-token wrong answer.
                 self._reuse_outcome = "low_quality"
+                if self._attribution_items is not None:
+                    self._attribution_items.append(
+                        {
+                            "knowledge_id": f"evidence:{eid or details.get('query_hash')}",
+                            "evidence_id": eid,
+                            "source_origin": "evidence_artifact",
+                            "decision": "low_quality",
+                            "retrieval_reason": "reuse_lookup:low_quality",
+                            "source_version": details.get("context_hash"),
+                            "injected": False,
+                        }
+                    )
                 return None
+            if self._attribution_items is not None:
+                self._attribution_items.append(
+                    {
+                        "knowledge_id": f"evidence:{eid or details.get('query_hash')}",
+                        "evidence_id": eid,
+                        "source_origin": "evidence_artifact",
+                        "decision": "reused",
+                        "retrieval_reason": "exact_context_match",
+                        "freshness": "fresh",
+                        "source_version": details.get("context_hash"),
+                        "injected": True,
+                        "token_cost": len(content) // 4,
+                    }
+                )
             certified_count, cited_count, scanned_all = _anchor_counts(hit)
             result = {
                 "ok": True,
                 "content": content,
                 "evidence_ref": {
                     "artifact_path": ap,
+                    "evidence_id": eid,
                     "anchors": cited_count,
                     # Always equal to `anchors` on this path — reuse requires every anchor
                     # to have been certified — but reported anyway so a consumer can read
@@ -916,6 +1192,7 @@ class Executor:
                 },
                 "meta": {
                     "reused_evidence": True,
+                    "evidence_id": eid,
                     "reused_from_session": hit.get("session"),
                     "captured_at": hit.get("captured_at"),
                     "command": command,
@@ -1608,6 +1885,10 @@ class Executor:
         self._last_call_meta = None
         self._call_metas = []
         self._served_facts = None
+        self._attribution_items = None
+        self._attribution_summary = None
+        self._current_branch = None
+        self._current_head = None
         # Per-call instrumentation for the usage row (v3.8.0 phase 1): why reuse missed,
         # and whether graph leads were there to use. None means the call never got as far
         # as asking — the runtime-only paths return before either question comes up.
@@ -1812,9 +2093,18 @@ class Executor:
         else:
             self._graph_status = "disabled"
         if route["role"] in ("exploration", "reasoning"):
+            self._attribution_items = _build_lead_trace(graph_leads, self._graph_status)
+            try:
+                self._current_branch = git.current_branch(project_root)
+                self._current_head = git.head_commit(project_root)
+            except Exception:
+                self._current_branch = None
+                self._current_head = None
+            fact_trace: list[dict] = []
             facts = fact_store.load_relevant(
-                project_root, task, role=route["role"], stats=fact_stats
+                project_root, task, role=route["role"], stats=fact_stats, trace=fact_trace
             )
+            self._attribution_items.extend(fact_trace)
             self._served_facts = fact_store.served_fact_refs(facts)
             known_facts = [
                 f"{f['claim']} [{f['file']}:{f['line']}]"
@@ -1833,12 +2123,15 @@ class Executor:
             limit = knowledge_relevant_limit(project_root)
             if limit:
                 try:
+                    knowledge_trace: list[dict] = []
                     known_knowledge = knowledge_retrieve.load_relevant(
                         project_root,
                         task,
                         production_ref=production_branch(project_root),
                         limit=limit,
+                        trace=knowledge_trace,
                     ) or None
+                    self._attribution_items.extend(knowledge_trace)
                 except Exception:
                     known_knowledge = None
         evidence_context = _evidence_context(
@@ -2185,8 +2478,10 @@ class Executor:
                     evidence_context,
                 )
                 certified_count, cited_count, scanned_all = _anchor_counts(entry)
+                eid = evidence_store.evidence_id_for(entry)
                 result["evidence_ref"] = {
                     "artifact_path": str(artifact_path),
+                    "evidence_id": eid,
                     "anchors": cited_count,
                     "certified_anchors": certified_count,
                     "scanned_all": scanned_all,

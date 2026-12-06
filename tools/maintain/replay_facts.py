@@ -43,32 +43,20 @@ ONE_TOKEN_LIMIT = 3  # 3.8.4 RELEVANT_LIMIT
 ONE_TOKEN_WORD = re.compile(r"[a-z0-9_]{3,}")
 TASK_BLOCK = re.compile(r"\[TASK\]\r?\n(.*?)(?:\r?\n\[[A-Z_ ]+\]|\Z)", re.S)
 # path:line or path:start-end; the path may carry a drive letter and either slash.
-CITATION = re.compile(r"((?:[A-Za-z]:)?[\w./\\-]+\.[\w]+):(\d+)(?:-(\d+))?")
+CITATION = fact_store._CITATION
 
 
 def _norm(path: str | None) -> str:
-    return (path or "").replace("\\", "/").lstrip("./").lower()
+    return fact_store._norm_citation_path(path)
 
 
 def citations(text: str) -> list[tuple[str, int, int]]:
     """Every file:line or file:start-end in `text`, as (normalized path, start, end)."""
-    out = []
-    for m in CITATION.finditer(text or ""):
-        start = int(m.group(2))
-        end = int(m.group(3)) if m.group(3) else start
-        out.append((_norm(m.group(1)), start, max(start, end)))
-    return out
+    return fact_store.extract_citations(text)
 
 
 def is_cited(fact: dict, cited: list[tuple[str, int, int]]) -> bool:
-    file, line = _norm(fact.get("file")), fact.get("line")
-    if not file or not isinstance(line, int):
-        return False
-    for path, start, end in cited:
-        # An answer may cite a path relative to a deeper cwd or with the project prefix.
-        if (path == file or path.endswith("/" + file) or file.endswith("/" + path)) and start <= line <= end:
-            return True
-    return False
+    return fact_store.is_anchor_cited(fact.get("file"), fact.get("line"), cited)
 
 
 def task_text(prompt: str) -> str | None:

@@ -10,10 +10,12 @@ from pathlib import Path
 from exoma._bundle.config.hosts.claude.hooks.task_stream import append_task_rows
 from exoma.core.evidence.contracts import (
     AUDIT_STREAM_NAME,
+    KNOWLEDGE_ATTRIBUTION_STREAM_NAME,
     QUALITY_STREAM_NAME,
     TASK_STREAM_NAME,
     USAGE_STREAM_NAME,
 )
+from exoma.utils.redact import redact_value
 from exoma.core.workspace.runtime_lock import (
     _runtime_lock_payload,
     acquire_runtime_lock,
@@ -325,6 +327,24 @@ def write_usage_record(project_root: Path, record: dict) -> None:
     must not be able to fail it.
     """
     _append_stream(project_root, USAGE_STREAM_NAME, record)
+
+
+def write_knowledge_attribution(project_root: Path, record: dict) -> None:
+    """Append one per-call knowledge attribution or outcome-link record. Fail-open.
+
+    Redacts before append so item reasons/claims/paths never leak credential-shaped text.
+    """
+    try:
+        cleaned, _ = redact_value(record)
+        if isinstance(cleaned, dict):
+            _append_stream(
+                project_root,
+                KNOWLEDGE_ATTRIBUTION_STREAM_NAME,
+                cleaned,
+                guard_newline=True,
+            )
+    except Exception:
+        pass
 
 
 def write_call_meta(

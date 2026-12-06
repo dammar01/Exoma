@@ -518,6 +518,75 @@ def _call_meta_names_the_facts_it_served() -> None:
         shutil.rmtree(root, ignore_errors=True)
 
 
+def _knowledge_attribution_end_to_end() -> None:
+    """Executor records per-item attribution on provider calls, reuse hits, and verify outcomes."""
+    import os
+
+    from exoma.core.evidence import fact_store
+    from exoma.core.provider.executor import Executor
+    from exoma.core.runtime.state import ensure_workflow_workspace
+    from tests.checks.continuation import _ScriptedAdapter, _VERIFICATION, _session
+
+    root = Path(tempfile.mkdtemp(prefix="aw-attr-e2e-"))
+    try:
+        ensure_workflow_workspace(root, os.getenv("AGENT_PATH"))
+        (root / "store.py").write_text("LIMIT = 3\n", encoding="utf-8")
+        fact_store.ingest(
+            root,
+            "durable_facts:\n- [config] `LIMIT` caps store queries [store.py:1]\n",
+            "seed",
+        )
+        cited_plan = (
+            "[EVIDENCE]\nconfidence: high\n\n"
+            "grounded:\n- `LIMIT` caps store queries [store.py:1]\n\n"
+            "[DIGEST]\nsummary: checked LIMIT\nkey_findings:\n- limit=3\n"
+            "recommended_next_action: proceed\nconfidence: high\n"
+        )
+        sess = _session()
+        first = Executor(adapter=_ScriptedAdapter([cited_plan])).execute(
+            "plan", "how `LIMIT` works", sess, str(root)
+        )
+        assert_true(first.get("ok") is True, f"plan call succeeded: {first}")
+        attr_summary = (first.get("meta") or {}).get("attribution") or {}
+        assert_true(
+            attr_summary.get("injected", 0) >= 1 and attr_summary.get("used", 0) >= 1,
+            f"first call records injected and cited/used fact: {attr_summary}",
+        )
+
+        # Identical query hits exact-context evidence reuse and attributes evidence_artifact.
+        reused = Executor(adapter=_ScriptedAdapter([])).execute(
+            "plan", "how `LIMIT` works", sess, str(root)
+        )
+        assert_true(
+            (reused.get("meta") or {}).get("reused_evidence") is True,
+            f"second call hit exact-context reuse: {reused.get('meta')}",
+        )
+
+        # Verify on the same session links outcome via correlation_id.
+        verify_exec = Executor()
+        verify_exec._finalize_runtime_result(
+            {"ok": True, "content": _VERIFICATION, "meta": {}},
+            root,
+            "verify",
+            "verify plan",
+            sess["session_id"],
+            {"session_reset": False},
+            False,
+        )
+
+        rep = telemetry.report(root)
+        ka = rep["knowledge_attribution"]
+        assert_true(
+            ka["calls_recorded"] == 2
+            and ka["by_origin"].get("fact", {}).get("used", 0) >= 1
+            and ka["by_origin"].get("evidence_artifact", {}).get("used", 0) >= 1
+            and ka["by_outcome"].get("helpful_candidate", 0) >= 2,
+            f"report aggregates fact + reuse attribution with verify outcome link: {ka}",
+        )
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+
+
 def _test_telemetry_metrics() -> None:
     _provider_invocations_exclude_reuse()
     _call_meta_names_the_facts_it_served()
@@ -536,6 +605,7 @@ def _test_telemetry_metrics() -> None:
     _graph_refresh_reports_what_the_turn_paid()
     _torn_row_is_skipped_not_fatal()
     _torn_multibyte_row_is_skipped_not_fatal()
+    _knowledge_attribution_end_to_end()
 
 
 def _provider_invocations_exclude_reuse() -> None:

@@ -29,7 +29,8 @@ from typing import Any
 # reuse_outcome/graph_status/graph_ms/provider_resumed/provider_thread_changed/effort; a
 # v2 row reads them as None, "not recorded". Bumped to 4 for e2e_stage/browser_seconds,
 # and because a browser run that reached no provider stopped writing a row at all.
-CONTRACT_VERSION = 4
+# Bumped to 5 for per-call knowledge attribution summary counts.
+CONTRACT_VERSION = 5
 
 # Where the usage stream lands, relative to the project's `.workflow` directory. A sibling
 # of redactions.jsonl and deliberately project-local: telemetry about a codebase is
@@ -46,6 +47,11 @@ QUALITY_STREAM_NAME = "quality.jsonl"
 # task-events hook. Not usage: local skills and edits are not delegated calls, and governance
 # budgets read the usage stream as billable work.
 TASK_STREAM_NAME = "tasks.jsonl"
+# Per-item knowledge/evidence observability stream (Area 1): records which items were
+# considered, selected or ignored, injected, referenced, used, their token estimates,
+# and downstream verify outcome links without bloating usage.jsonl.
+KNOWLEDGE_ATTRIBUTION_STREAM_NAME = "knowledge_attribution.jsonl"
+ATTRIBUTION_SCHEMA_VERSION = 1
 # 2: the hook reads skills from the prompt and commits from HEAD at turn boundaries instead
 # of from every Read and Bash call; a commit row now always carries `paths`.
 TASK_EVENT_VERSION = 2
@@ -352,6 +358,15 @@ class UsageRecord:
     facts_rejected_irrelevant: int | None = None
     facts_ingested: int | None = None
     facts_ingest_rejected: int | None = None
+    # Per-call knowledge attribution summary (on final row only). Detailed per-item
+    # provenance, selection reasons, reference/use, and outcome links live in
+    # `knowledge_attribution.jsonl`.
+    attribution_considered: int | None = None
+    attribution_injected: int | None = None
+    attribution_rejected: int | None = None
+    attribution_referenced: int | None = None
+    attribution_used: int | None = None
+    attribution_tokens: int | None = None
     # How many credential-shaped values the redaction boundary scrubbed from this call.
     # A count, never the values: the whole reason they were scrubbed is that they should
     # exist nowhere on disk, and telemetry is not an exception to that.
@@ -517,7 +532,85 @@ def usage_from_result(
         ),
         **_runtime_tests_fields(meta.get("runtime_tests")),
         **_fact_fields(meta.get("facts")),
+        **_attribution_fields(meta.get("attribution")),
     )
+
+
+def _attribution_fields(attribution) -> dict:
+    """Extract nullable per-call knowledge attribution summary counts."""
+    if not isinstance(attribution, dict):
+        return {}
+
+    def count(key: str) -> int | None:
+        value = attribution.get(key)
+        return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+    return {
+        "attribution_considered": count("considered"),
+        "attribution_injected": count("injected"),
+        "attribution_rejected": count("rejected"),
+        "attribution_referenced": count("referenced"),
+        "attribution_used": count("used"),
+        "attribution_tokens": count("tokens"),
+    }
+
+
+@dataclass
+class KnowledgeAttributionItem:
+    """One considered, injected, or reused knowledge/evidence item for a delegated call."""
+
+    knowledge_id: str = ""
+    evidence_id: str | None = None
+    source_origin: str = ""
+    decision: str = ""
+    retrieval_reason: str = ""
+    applicability: str | None = None
+    freshness: str | None = None
+    source_version: str | None = None
+    branch: str | None = None
+    commit: str | None = None
+    injected: bool = False
+    referenced: bool = False
+    used: bool = False
+    outcome: str = "unattributable"
+    token_cost: int | None = None
+    file: str | None = None
+    line: int | None = None
+    score: float | None = None
+
+    def to_dict(self) -> dict:
+        return asdict(self)
+
+    @classmethod
+    def from_dict(cls, payload: dict | None) -> "KnowledgeAttributionItem":
+        return _coerce(cls, payload)
+
+
+@dataclass
+class KnowledgeAttributionEvent:
+    """One append-only attribution record (`call_attribution` or `outcome_link`)."""
+
+    schema_version: int = ATTRIBUTION_SCHEMA_VERSION
+    event_type: str = "call_attribution"
+    recorded_at: str = ""
+    correlation_id: str = ""
+    session_id: str = ""
+    prompt_id: str | None = None
+    command: str = ""
+    role: str | None = None
+    ok: bool = True
+    reused_evidence: bool = False
+    verdict: str | None = None
+    accepted: bool | None = None
+    items: list[dict] = field(default_factory=list)
+    summary: dict = field(default_factory=dict)
+
+    def to_dict(self) -> dict:
+        return asdict(self)
+
+    @classmethod
+    def from_dict(cls, payload: dict | None) -> "KnowledgeAttributionEvent":
+        return _coerce(cls, payload)
 
 
 def _fact_fields(facts) -> dict:

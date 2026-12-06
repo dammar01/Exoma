@@ -359,6 +359,19 @@ def _is_fresh(project_root: Path, entry: dict) -> bool:
     return True
 
 
+def evidence_id_for(entry: dict | None) -> str | None:
+    """Stable identifier for an evidence artifact row, derived from artifact_hash."""
+    if not isinstance(entry, dict):
+        return None
+    explicit = entry.get("evidence_id")
+    if isinstance(explicit, str) and explicit:
+        return explicit
+    artifact_hash = entry.get("artifact_hash")
+    if isinstance(artifact_hash, str) and artifact_hash:
+        return f"ev_{artifact_hash[:16]}"
+    return None
+
+
 def record(
     project_root: Path,
     command: str,
@@ -401,6 +414,7 @@ def record(
     scan = scan_anchors(project_root, content)
     anchors, anchors_complete = scan["anchors"], scan["complete"]
     entry = {
+        "evidence_id": f"ev_{provisional['artifact_hash'][:16]}",
         "query_hash": _query_hash(command, task, context),
         # Rows written before this field carry none of it; a lookup cannot match them on
         # the task alone and reports their misses as `no_prior`, as it always did.
@@ -446,6 +460,74 @@ def find_fresh(
     return find_fresh_with_reason(project_root, command, task, context)[0]
 
 
+def lookup_with_details(
+    project_root: Path,
+    command: str,
+    task: str | None,
+    context: dict | None = None,
+) -> dict:
+    """Look up fresh evidence and return structured attribution details alongside hit/reason."""
+    qh = _query_hash(command, task, context)
+    th = _task_hash(command, task)
+    ch = _context_hash(context)
+    with _EvidenceLock(project_root):
+        rows = _load(project_root)
+        usable = [
+            entry
+            for entry in rows
+            if _immutable_artifact_path(project_root, entry) is not None
+        ]
+        if len(usable) != len(rows):
+            _save(project_root, usable)
+    for entry in reversed(usable):
+        if entry.get("query_hash") == qh:
+            eid = evidence_id_for(entry)
+            if _is_fresh(project_root, entry):
+                return {
+                    "entry": entry,
+                    "reason": "hit",
+                    "evidence_id": eid,
+                    "query_hash": qh,
+                    "task_hash": th,
+                    "context_hash": ch,
+                    "captured_at": entry.get("captured_at"),
+                    "session": entry.get("session"),
+                }
+            return {
+                "entry": None,
+                "reason": "stale",
+                "evidence_id": eid,
+                "query_hash": qh,
+                "task_hash": th,
+                "context_hash": ch,
+                "captured_at": entry.get("captured_at"),
+                "session": entry.get("session"),
+            }
+    for entry in reversed(usable):
+        if entry.get("task_hash") == th:
+            return {
+                "entry": None,
+                "reason": "context_changed",
+                "evidence_id": evidence_id_for(entry),
+                "query_hash": qh,
+                "task_hash": th,
+                "context_hash": ch,
+                "prior_context_hash": entry.get("context_hash"),
+                "captured_at": entry.get("captured_at"),
+                "session": entry.get("session"),
+            }
+    return {
+        "entry": None,
+        "reason": "no_prior",
+        "evidence_id": None,
+        "query_hash": qh,
+        "task_hash": th,
+        "context_hash": ch,
+        "captured_at": None,
+        "session": None,
+    }
+
+
 def find_fresh_with_reason(
     project_root: Path,
     command: str,
@@ -460,22 +542,5 @@ def find_fresh_with_reason(
     different execution context (facts, knowledge, leads, route). It is a miss, never a
     hit: the stored answer was produced from inputs this call no longer has.
     """
-    qh = _query_hash(command, task, context)
-    th = _task_hash(command, task)
-    with _EvidenceLock(project_root):
-        rows = _load(project_root)
-        usable = [
-            entry
-            for entry in rows
-            if _immutable_artifact_path(project_root, entry) is not None
-        ]
-        if len(usable) != len(rows):
-            _save(project_root, usable)
-    for entry in reversed(usable):
-        if entry.get("query_hash") == qh:
-            if _is_fresh(project_root, entry):
-                return entry, "hit"
-            return None, "stale"
-    if any(entry.get("task_hash") == th for entry in usable):
-        return None, "context_changed"
-    return None, "no_prior"
+    details = lookup_with_details(project_root, command, task, context)
+    return details["entry"], details["reason"]

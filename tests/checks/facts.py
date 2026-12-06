@@ -284,6 +284,17 @@ def _test_fact_selection() -> None:
             and len(kept) == 2,
             f"a fact that has been served is not evicted for being old: {kept}",
         )
+        fact_trace: list[dict] = []
+        traced = fact_store.load_relevant(root, "`one_value` `three_value`", limit=1, trace=fact_trace)
+        decisions = {row["decision"] for row in fact_trace}
+        assert_true(
+            len(traced) == 1
+            and "injected" in decisions
+            and "rejected_over_limit" in decisions
+            and all(row["knowledge_id"].startswith("fact:") for row in fact_trace)
+            and any(isinstance(row.get("token_cost"), int) for row in fact_trace if row["injected"]),
+            f"load_relevant trace records injected and rejected_over_limit items: {fact_trace}",
+        )
     finally:
         _shutil.rmtree(root, ignore_errors=True)
 
@@ -358,6 +369,15 @@ def _test_evidence_anchor_relocation() -> None:
                 root, "analyze", "shifted query", context=other_context
             ) == (None, "context_changed"),
             "the same task under a different context is `context_changed`, never a hit",
+        )
+        details = evidence_store.lookup_with_details(
+            root, "analyze", "shifted query", context=other_context
+        )
+        assert_true(
+            details["reason"] == "context_changed"
+            and isinstance(details.get("evidence_id"), str)
+            and details["evidence_id"].startswith("ev_"),
+            f"lookup_with_details exposes evidence_id and reason: {details}",
         )
         assert_true(
             evidence_store.find_fresh_with_reason(

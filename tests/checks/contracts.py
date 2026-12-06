@@ -939,6 +939,96 @@ def _scope_gaps_cap_only_what_the_answer_needed() -> None:
     )
 
 
+def _knowledge_attribution_contracts() -> None:
+    """Attribution records tolerate unknown keys, redact secrets, and summarize into UsageRecord."""
+    from exoma.core.audit import telemetry
+    from exoma.core.evidence.contracts import (
+        KnowledgeAttributionEvent,
+        KnowledgeAttributionItem,
+        TaskSpec,
+        usage_from_result,
+    )
+    from exoma.core.evidence.runtime_io import write_knowledge_attribution
+    from exoma.core.workspace.workspace_paths import data_dir
+
+    item = KnowledgeAttributionItem.from_dict(
+        {
+            "knowledge_id": "fact:abc123",
+            "source_origin": "fact",
+            "decision": "injected",
+            "injected": True,
+            "referenced": True,
+            "used": True,
+            "token_cost": 12,
+            "future_extra_field": "ignored",
+        }
+    )
+    assert_true(
+        item.knowledge_id == "fact:abc123" and item.used is True and item.token_cost == 12,
+        f"KnowledgeAttributionItem coerces known fields cleanly: {item}",
+    )
+    spec = TaskSpec(command="analyze", task="t", session_id="s", correlation_id="c")
+    usage = usage_from_result(
+        {
+            "ok": True,
+            "meta": {
+                "attribution": {
+                    "considered": 5,
+                    "injected": 2,
+                    "rejected": 3,
+                    "referenced": 1,
+                    "used": 1,
+                    "tokens": 24,
+                }
+            },
+        },
+        spec=spec,
+        call_meta={"role": "reasoning", "prompt_id": "p1"},
+        recorded_at="now",
+    )
+    assert_true(
+        (
+            usage.attribution_considered,
+            usage.attribution_injected,
+            usage.attribution_rejected,
+            usage.attribution_referenced,
+            usage.attribution_used,
+            usage.attribution_tokens,
+        )
+        == (5, 2, 3, 1, 1, 24),
+        f"UsageRecord captures attribution summary counts: {usage}",
+    )
+
+    with tempfile.TemporaryDirectory(prefix="attr-stream-") as tmp:
+        root = Path(tmp)
+        event = KnowledgeAttributionEvent(
+            recorded_at="2026-12-06T00:00:00+00:00",
+            correlation_id="c1",
+            session_id="s1",
+            prompt_id="p1",
+            command="analyze",
+            role="reasoning",
+            items=[
+                {
+                    **item.to_dict(),
+                    "retrieval_reason": "token=sk-1234567890abcdefghijklmnop",
+                }
+            ],
+            summary={"considered": 1, "injected": 1, "rejected": 0, "referenced": 1, "used": 1, "tokens": 12},
+        )
+        write_knowledge_attribution(root, event.to_dict())
+        stream = data_dir(root) / "knowledge_attribution.jsonl"
+        text = stream.read_text(encoding="utf-8")
+        assert_true(
+            "sk-1234567890" not in text and "[REDACTED" in text,
+            f"write_knowledge_attribution must redact secret-shaped text: {text}",
+        )
+        with stream.open("a", encoding="utf-8") as handle:
+            handle.write("{broken json\n")
+        loaded = telemetry.load_knowledge_attribution(root)
+        assert_true(len(loaded) == 1, f"torn attribution line is skipped, not fatal: {loaded}")
+
+
 def _test_workflow_contracts() -> None:
     _anchor_scan_reads_past_the_stored_prefix()
     _short_citations_resolve_only_when_unique()
@@ -954,3 +1044,4 @@ def _test_workflow_contracts() -> None:
     _stream_append()
     _verify_verdict_is_recorded()
     _finalize_is_idempotent()
+    _knowledge_attribution_contracts()

@@ -63,6 +63,19 @@ def _test_knowledge_retrieval() -> None:
         assert_true(all(c["freshness"] == verify.FRESH_COMMIT for c in first[0]["claims"]),
                     "clean sources use the commit shortcut")
         first_identity = knowledge_fingerprint(first)
+        k_trace: list[dict] = []
+        traced_first = retrieve.load_relevant(
+            root, "authentication payments", production_ref="main", trace=k_trace
+        )
+        assert_true(
+            knowledge_fingerprint(traced_first) == first_identity
+            and len(k_trace) == 1
+            and k_trace[0]["decision"] == "injected"
+            and k_trace[0]["branch"] == "main"
+            and k_trace[0]["commit"] == baseline
+            and isinstance(k_trace[0].get("token_cost"), int),
+            f"knowledge trace records branch/commit/tokens without mutating fingerprint: {k_trace}",
+        )
 
         (root / "auth.py").write_text("def authenticate():\n    return 'b'\n", encoding="utf-8")
         dirty = load()
