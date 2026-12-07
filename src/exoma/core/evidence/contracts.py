@@ -51,6 +51,7 @@ TASK_STREAM_NAME = "tasks.jsonl"
 # considered, selected or ignored, injected, referenced, used, their token estimates,
 # and downstream verify outcome links without bloating usage.jsonl.
 KNOWLEDGE_ATTRIBUTION_STREAM_NAME = "knowledge_attribution.jsonl"
+FACT_HISTORY_STREAM_NAME = "fact_history.jsonl"
 ATTRIBUTION_SCHEMA_VERSION = 1
 # 2: the hook reads skills from the prompt and commits from HEAD at turn boundaries instead
 # of from every Read and Bash call; a commit row now always carries `paths`.
@@ -579,6 +580,8 @@ class KnowledgeAttributionItem:
     file: str | None = None
     line: int | None = None
     score: float | None = None
+    lifecycle_status: str | None = None
+    conflict_reason: str | None = None
 
     def to_dict(self) -> dict:
         return asdict(self)

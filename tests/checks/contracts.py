@@ -988,6 +988,8 @@ def _knowledge_attribution_contracts() -> None:
             "referenced": True,
             "used": True,
             "token_cost": 12,
+            "lifecycle_status": "demotion_candidate",
+            "conflict_reason": "contradicts_promoted:auth#c1",
             "future_extra_field": "ignored",
         }
     )
@@ -996,7 +998,9 @@ def _knowledge_attribution_contracts() -> None:
         and item.used is True
         and item.token_cost == 12
         and item.evidence_ids == ["ev_1", "ev_2"]
-        and item.reuse_classification == "exact_context_reuse",
+        and item.reuse_classification == "exact_context_reuse"
+        and item.lifecycle_status == "demotion_candidate"
+        and item.conflict_reason == "contradicts_promoted:auth#c1",
         f"KnowledgeAttributionItem coerces known fields cleanly: {item}",
     )
     spec = TaskSpec(command="analyze", task="t", session_id="s", correlation_id="c")

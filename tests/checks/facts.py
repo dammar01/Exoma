@@ -295,6 +295,268 @@ def _test_fact_selection() -> None:
             and all(isinstance(row.get("token_cost"), int) for row in fact_trace),
             f"load_relevant trace records injected and rejected_over_limit items with token_cost: {fact_trace}",
         )
+
+        _fact_scope_conflict_and_lifecycle()
+    finally:
+        _shutil.rmtree(root, ignore_errors=True)
+
+
+def _fact_scope_conflict_and_lifecycle() -> None:
+    """Scope/conflict guards reject mismatched facts and outcome feedback conservatively soft-demotes."""
+    import json as _json
+    import shutil as _shutil
+
+    from exoma.core.evidence import fact_store
+    from exoma.core.workspace.workspace_paths import workflow_paths
+
+    root = Path(tempfile.mkdtemp(prefix="facts-lifecycle-"))
+    try:
+        paths = workflow_paths(root)
+        paths["workflow_dir"].mkdir(parents=True, exist_ok=True)
+        (root / "auth.py").write_text(
+            "CACHE_ENABLED = True\nTOKEN_TTL = 60\nLEGACY_MODE = False\n", encoding="utf-8"
+        )
+        # 1. Branch scope guard: feature-a fact is excluded on feature-b; main fact survives.
+        fact_store.ingest(
+            root,
+            "durable_facts:\n- [config] `CACHE_ENABLED` is enabled in auth [auth.py:1]\n",
+            "s-fa",
+            branch="feature-a",
+        )
+        fact_store.ingest(
+            root,
+            "durable_facts:\n- [config] `TOKEN_TTL` defaults to sixty seconds [auth.py:2]\n",
+            "s-main",
+            branch="main",
+        )
+        scope_stats: dict = {}
+        on_fb = fact_store.load_relevant(
+            root, "`CACHE_ENABLED` `TOKEN_TTL`", branch="feature-b", stats=scope_stats
+        )
+        assert_true(
+            len(on_fb) == 1
+            and "TOKEN_TTL" in on_fb[0]["claim"]
+            and scope_stats.get("rejected_scope") == 1,
+            f"feature-b excludes feature-a fact while keeping main fact: {on_fb} {scope_stats}",
+        )
+
+        # 2. Conflict detection against promoted knowledge (opposite polarity on same file).
+        promoted = [
+            {
+                "id": "auth",
+                "claims": [
+                    {
+                        "id": "c1",
+                        "statement": "CACHE_ENABLED is not enabled in auth",
+                        "sources": ["auth.py:1"],
+                    }
+                ],
+            }
+        ]
+        conflict_stats: dict = {}
+        conflict_trace: list[dict] = []
+        non_conflicting = fact_store.load_relevant(
+            root,
+            "`CACHE_ENABLED` `TOKEN_TTL`",
+            branch="feature-a",
+            promoted_knowledge=promoted,
+            stats=conflict_stats,
+            trace=conflict_trace,
+        )
+        assert_true(
+            len(non_conflicting) == 1
+            and conflict_stats.get("rejected_conflict") == 1
+            and any(t.get("decision") == "rejected_conflict" for t in conflict_trace),
+            f"fact contradicting promoted knowledge must be rejected: {conflict_stats} {conflict_trace}",
+        )
+
+        # 3. Conservative soft-demotion: 1 failure does not demote; 3 repeated failures do, without deleting.
+        key_cache = fact_store.fact_key(
+            next(f for f in fact_store._load_facts(root) if "CACHE_ENABLED" in f["claim"])
+        )
+        one_fail = fact_store.apply_outcome_feedback(
+            root, {key_cache: {"helpful_candidate": 0, "harmful_candidate": 1, "last_outcome": "harmful_candidate"}}
+        )
+        assert_true(
+            one_fail["demoted"] == 0,
+            f"single harmful outcome must not demote a fact: {one_fail}",
+        )
+        three_fails = fact_store.apply_outcome_feedback(
+            root, {key_cache: {"helpful_candidate": 0, "harmful_candidate": 3, "last_outcome": "harmful_candidate"}}
+        )
+        statuses = {row["key"]: row for row in fact_store.list_fact_statuses(root)}
+        assert_true(
+            three_fails["demoted"] == 1
+            and statuses[key_cache]["status"] == fact_store.STATUS_DEMOTION_CANDIDATE
+            and statuses[key_cache]["history_count"] == 1,
+            f"repeated harmful outcomes transition fact to demotion_candidate with history: {three_fails} {statuses}",
+        )
+        # Weak query (score=2.0 -> penalized 1.0 < 2.0) drops demoted fact; strong exact query still finds or trace shows rejected_demoted.
+        demoted_trace: list[dict] = []
+        served_weak = fact_store.load_relevant(root, "CACHE_ENABLED", trace=demoted_trace)
+        assert_true(
+            served_weak == []
+            and any(t.get("decision") == "rejected_demoted" for t in demoted_trace),
+            f"penalized demotion_candidate drops below relevance floor on weak query: {demoted_trace}",
+        )
+
+        # 4. prune() archives before rewrite, retains unplaceable facts if archival fails, and keeps demoted placeable facts.
+        fact_store.ingest(
+            root,
+            "durable_facts:\n- [config] `LEGACY_MODE` disabled [auth.py:3]\n",
+            "s-leg",
+            branch="main",
+        )
+        (root / "auth.py").write_text("CACHE_ENABLED = True\nTOKEN_TTL = 60\n", encoding="utf-8")
+        from exoma.core.evidence import runtime_io
+
+        saved_archive_fn = runtime_io.append_fact_history
+        runtime_io.append_fact_history = lambda *_args, **_kwargs: False
+        try:
+            failed_prune = fact_store.prune(root)
+        finally:
+            runtime_io.append_fact_history = saved_archive_fn
+        assert_true(
+            failed_prune["kept"] == 3
+            and failed_prune["removed"] == 0
+            and failed_prune.get("archive_failed") == 1
+            and any("LEGACY_MODE" in f["claim"] for f in fact_store._load_facts(root)),
+            f"prune must preserve unplaceable fact when history archival fails: {failed_prune}",
+        )
+
+        pruned = fact_store.prune(root)
+        history_path = paths["data_dir"] / "fact_history.jsonl"
+        assert_true(
+            pruned["kept"] == 2
+            and pruned["removed"] == 1
+            and pruned.get("archived") == 1
+            and pruned.get("archive_failed") == 0
+            and history_path.is_file()
+            and "LEGACY_MODE" in history_path.read_text(encoding="utf-8"),
+            f"prune keeps demoted placeable fact and archives unplaceable fact: {pruned}",
+        )
+
+        # 4b. Over-cap store + partial archive failure: failed-archive fact and active facts must not be evicted.
+        (root / "cap.py").write_text(
+            "CAP_ONE = 1\nCAP_TWO = 2\nCAP_GONE_A = 3\nCAP_GONE_B = 4\n", encoding="utf-8"
+        )
+        paths["config"].write_text(_json.dumps({"policies": {"fact_max_facts": 2}}), encoding="utf-8")
+        cap_store = [
+            {
+                "claim": "`CAP_ONE` active",
+                "category": "config",
+                "file": "cap.py",
+                "line": 1,
+                "anchor_hash": fact_store._anchor_hash(root, "cap.py", 1),
+                "origin": fact_store.ORIGIN_DISCOVERED,
+                "captured_at": "2026-01-01T00:00:00+00:00",
+                "session": "s-cap",
+            },
+            {
+                "claim": "`CAP_TWO` active",
+                "category": "config",
+                "file": "cap.py",
+                "line": 2,
+                "anchor_hash": fact_store._anchor_hash(root, "cap.py", 2),
+                "origin": fact_store.ORIGIN_DISCOVERED,
+                "captured_at": "2026-01-01T00:00:01+00:00",
+                "session": "s-cap",
+            },
+            {
+                "claim": "`CAP_GONE_A` stale",
+                "category": "config",
+                "file": "cap.py",
+                "line": 3,
+                "anchor_hash": fact_store._anchor_hash(root, "cap.py", 3),
+                "origin": fact_store.ORIGIN_DISCOVERED,
+                "captured_at": "2026-01-01T00:00:02+00:00",
+                "session": "s-cap",
+            },
+            {
+                "claim": "`CAP_GONE_B` stale",
+                "category": "config",
+                "file": "cap.py",
+                "line": 4,
+                "anchor_hash": fact_store._anchor_hash(root, "cap.py", 4),
+                "origin": fact_store.ORIGIN_DISCOVERED,
+                "captured_at": "2026-01-01T00:00:03+00:00",
+                "session": "s-cap",
+            },
+        ]
+        paths["facts_store"].write_text(
+            "\n".join(_json.dumps(row) for row in cap_store) + "\n", encoding="utf-8"
+        )
+        (root / "cap.py").write_text("CAP_ONE = 1\nCAP_TWO = 2\n", encoding="utf-8")
+        archive_calls = 0
+
+        def _partial_archive(project_root, record):
+            nonlocal archive_calls
+            archive_calls += 1
+            if archive_calls == 1:
+                return saved_archive_fn(project_root, record)
+            return False
+
+        runtime_io.append_fact_history = _partial_archive
+        try:
+            cap_fail = fact_store.prune(root)
+        finally:
+            runtime_io.append_fact_history = saved_archive_fn
+        cap_claims = [f["claim"] for f in fact_store._load_facts(root)]
+        assert_true(
+            cap_fail["kept"] == 3
+            and cap_fail["removed"] == 1
+            and cap_fail.get("archive_failed") == 1
+            and any("CAP_GONE_B" in c for c in cap_claims)
+            and any("CAP_ONE" in c for c in cap_claims)
+            and any("CAP_TWO" in c for c in cap_claims),
+            f"failed-archive fact and active facts must survive over-cap rewrite: {cap_fail} {cap_claims}",
+        )
+        # Restore normal prune once archival succeeds; verify final store shrinks to active facts <= cap.
+        cap_ok = fact_store.prune(root)
+        assert_true(
+            cap_ok["kept"] == 2 and cap_ok["removed"] == 1 and cap_ok.get("archive_failed") == 0,
+            f"subsequent prune archives remaining stale fact cleanly: {cap_ok}",
+        )
+        paths["config"].write_text("{}", encoding="utf-8")
+        # Restore original two facts for recovery check below.
+        paths["facts_store"].write_text(
+            "\n".join(
+                _json.dumps(row)
+                for row in fact_store._load_facts(root)
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+        fact_store.ingest(
+            root,
+            "durable_facts:\n- [config] `CACHE_ENABLED` is enabled in auth [auth.py:1]\n",
+            "s-restore",
+            branch="feature-a",
+        )
+        key_cache = fact_store.fact_key(
+            next(f for f in fact_store._load_facts(root) if "CACHE_ENABLED" in f["claim"])
+        )
+        fact_store.apply_outcome_feedback(
+            root, {key_cache: {"helpful_candidate": 0, "harmful_candidate": 3, "last_outcome": "harmful_candidate"}}
+        )
+
+        # 5. Recovery restores active status and resets baseline so old harmful count does not re-demote.
+        rec = fact_store.recover_fact(root, key_cache[:8], reason="verified_useful")
+        assert_true(
+            rec.get("ok") is True and rec.get("status") == fact_store.STATUS_ACTIVE,
+            f"recover_fact restores active status by prefix: {rec}",
+        )
+        re_sync = fact_store.apply_outcome_feedback(
+            root, {key_cache: {"helpful_candidate": 0, "harmful_candidate": 3, "last_outcome": "harmful_candidate"}}
+        )
+        assert_true(
+            re_sync["demoted"] == 0,
+            f"recovered baseline prevents immediate re-demotion from prior failures: {re_sync}",
+        )
+        assert_true(
+            len(fact_store.load_relevant(root, "CACHE_ENABLED")) == 1,
+            "recovered fact is served normally again",
+        )
     finally:
         _shutil.rmtree(root, ignore_errors=True)
 

@@ -588,6 +588,7 @@ def _knowledge_attribution_end_to_end() -> None:
 
         rep = telemetry.report(root)
         ka = rep["knowledge_attribution"]
+        fact_outcomes = telemetry.fact_outcome_summary(root)
         assert_true(
             ka["calls_recorded"] == 3
             and ka["by_origin"].get("fact", {}).get("used", 0) >= 2
@@ -595,7 +596,9 @@ def _knowledge_attribution_end_to_end() -> None:
             and ka["by_outcome"].get("helpful_candidate", 0) >= 3
             and ka.get("by_reuse_classification", {}).get("exact_context_reuse", 0) >= 1
             and rep["evidence_reuse"].get("by_classification", {}).get("no_prior_evidence", 0) == 2
-            and rep["accepted_tasks"]["accepted"] == 1,
+            and rep["accepted_tasks"]["accepted"] == 1
+            and rep.get("fact_store_lifecycle", {}).get("stored") == 1
+            and any(v.get("helpful_candidate", 0) >= 2 for v in fact_outcomes.values()),
             f"report links explore->plan->verify attribution without inflating accepted_tasks: {rep}",
         )
     finally:

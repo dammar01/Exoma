@@ -37,6 +37,13 @@ LOCK_TTL_SECONDS = 30
 # here (it was 3 while the documented default said 5) silently promoted claims early.
 RECURRENCE_THRESHOLD = default_policies()["fact_recurrence_threshold"]
 MAX_FACTS = default_policies()["fact_max_facts"]
+STATUS_ACTIVE = "active"
+STATUS_DEMOTION_CANDIDATE = "demotion_candidate"
+STATUS_QUARANTINED = "quarantined"
+DEMOTION_MIN_HARMFUL = default_policies()["fact_demotion_min_harmful"]
+DEMOTION_SCORE_PENALTY = default_policies()["fact_demotion_score_penalty"]
+DEMOTION_RECOVERY_HELPFUL = default_policies()["fact_demotion_recovery_helpful"]
+MAX_LIFECYCLE_HISTORY = 20
 
 # Provenance of a stored fact. Only `discovered` (a run read code and grounded the claim)
 # may raise cross-session recurrence; a fact that merely got injected and echoed back must
@@ -264,6 +271,11 @@ def _policy_float(project_root: Path, key: str, fallback: float) -> float:
     except (TypeError, ValueError):
         return fallback
     return value if value > 0 else fallback
+
+
+def _policy_bool(project_root: Path, key: str, fallback: bool) -> bool:
+    value = _policies(project_root).get(key, fallback)
+    return value if isinstance(value, bool) else fallback
 
 
 def _normalize(claim: str) -> str:
@@ -663,21 +675,26 @@ def _evict(project_root: Path, facts: list[dict], cap: int) -> list[dict]:
         entry = usage.get(_fact_key(fact))
         entry = entry if isinstance(entry, dict) else {}
         last = entry.get("last_used") or fact.get("captured_at") or ""
-        return (int(entry.get("hits") or 0), str(last), index)
+        status = _fact_status(fact)
+        tier = 2 if status == STATUS_ACTIVE else (1 if status == STATUS_DEMOTION_CANDIDATE else 0)
+        return (tier, int(entry.get("hits") or 0), str(last), index)
 
     keep = sorted(enumerate(facts), key=value, reverse=True)[:cap]
     return [fact for _, fact in sorted(keep, key=lambda item: item[0])]
 
 
-def _save_facts(project_root: Path, facts: list[dict]) -> None:
+def _save_facts(project_root: Path, facts: list[dict], *, evict: bool = True) -> int:
     path = _facts_path(project_root)
-    facts = _evict(
-        project_root, _dedupe(facts), _policy_int(project_root, "fact_max_facts", MAX_FACTS)
-    )
+    facts = _dedupe(facts)
+    if evict:
+        facts = _evict(
+            project_root, facts, _policy_int(project_root, "fact_max_facts", MAX_FACTS)
+        )
     atomic_write_text(
         path,
         "\n".join(json.dumps(f, ensure_ascii=False) for f in facts) + ("\n" if facts else ""),
     )
+    return len(facts)
 
 
 def _recurrence_counts(
@@ -780,7 +797,13 @@ def _save_claim_cache(path: Path, cache: dict, live: set[str]) -> None:
 
 
 def ingest(
-    project_root: Path, content: str, session_id: str, stats: dict | None = None
+    project_root: Path,
+    content: str,
+    session_id: str,
+    stats: dict | None = None,
+    *,
+    branch: str | None = None,
+    commit: str | None = None,
 ) -> int:
     """Promote qualifying claims from one run's output into the fact store. Returns count added.
 
@@ -845,6 +868,12 @@ def ingest(
                 "origin": origin,
                 "captured_at": now_iso(),
                 "session": session_id,
+                "provenance": {
+                    "branch": branch,
+                    "commit": commit,
+                    "module_scope": _module_scope(file),
+                },
+                "lifecycle": _default_lifecycle(),
             }
             if len(refs) > 1:
                 # The primary anchor stays in file/line/anchor_hash, where every reader
@@ -975,6 +1004,138 @@ def _newest_first(stamp) -> str:
     return "".join(chr(0x10FFFF - ord(ch)) for ch in text) if text else chr(0x10FFFF)
 
 
+def _module_scope(file: str | None) -> str:
+    """Normalized parent module directory stored as provenance-only metadata (retrieval permits cross-module facts)."""
+    norm = _norm_citation_path(file)
+    if not norm or "/" not in norm:
+        return "."
+    return norm.rsplit("/", 1)[0]
+
+
+def _default_lifecycle() -> dict:
+    return {
+        "status": STATUS_ACTIVE,
+        "outcome_stats": {
+            "helpful": 0,
+            "harmful": 0,
+            "neutral": 0,
+            "unattributable": 0,
+        },
+        "baseline_helpful": 0,
+        "baseline_harmful": 0,
+        "conflict_reason": None,
+        "history": [],
+    }
+
+
+def _ensure_lifecycle(fact: dict) -> dict:
+    raw = fact.get("lifecycle")
+    if not isinstance(raw, dict):
+        return _default_lifecycle()
+    base = _default_lifecycle()
+    status = raw.get("status")
+    if status in (STATUS_ACTIVE, STATUS_DEMOTION_CANDIDATE, STATUS_QUARANTINED):
+        base["status"] = status
+    raw_stats = raw.get("outcome_stats")
+    if isinstance(raw_stats, dict):
+        for k in ("helpful", "harmful", "neutral", "unattributable"):
+            val = raw_stats.get(k, 0)
+            if isinstance(val, int) and not isinstance(val, bool) and val >= 0:
+                base["outcome_stats"][k] = val
+    for k in ("baseline_helpful", "baseline_harmful"):
+        val = raw.get(k, 0)
+        if isinstance(val, int) and not isinstance(val, bool) and val >= 0:
+            base[k] = val
+    if isinstance(raw.get("conflict_reason"), str) and raw.get("conflict_reason"):
+        base["conflict_reason"] = raw["conflict_reason"]
+    if isinstance(raw.get("history"), list):
+        base["history"] = [dict(h) for h in raw["history"][-MAX_LIFECYCLE_HISTORY:] if isinstance(h, dict)]
+    return base
+
+
+def _fact_status(fact: dict) -> str:
+    return _ensure_lifecycle(fact)["status"]
+
+
+def _fact_branch(fact: dict) -> str | None:
+    prov = fact.get("provenance")
+    if isinstance(prov, dict) and isinstance(prov.get("branch"), str) and prov["branch"].strip():
+        return prov["branch"].strip()
+    if isinstance(fact.get("branch"), str) and fact["branch"].strip():
+        return fact["branch"].strip()
+    return None
+
+
+def _branch_applicable(fact: dict, branch: str | None) -> tuple[bool, str | None]:
+    if not branch:
+        return True, None
+    scope = fact.get("scope")
+    if isinstance(scope, dict):
+        excluded = scope.get("excluded_branches")
+        if isinstance(excluded, list) and branch in excluded:
+            return False, f"excluded_branch:{branch}"
+    recorded = _fact_branch(fact)
+    if (
+        recorded
+        and recorded != branch
+        and recorded not in ("main", "master")
+        and fact.get("origin") != ORIGIN_USER_PROVIDED
+    ):
+        return False, f"branch_mismatch:{recorded}!={branch}"
+    return True, None
+
+
+def _detect_fact_conflict(fact: dict, promoted_knowledge: list[dict] | None) -> str | None:
+    existing_reason = _ensure_lifecycle(fact).get("conflict_reason")
+    if existing_reason:
+        return existing_reason
+    if not promoted_knowledge:
+        return None
+    fact_file = _norm_citation_path(fact.get("file"))
+    if not fact_file:
+        return None
+    fact_norm = _normalize(fact.get("claim", ""))
+    fact_words = _words(fact_norm)
+    if not fact_words:
+        return None
+    fact_neg = bool(_NEGATION.search(fact_norm))
+    fact_ids = _identifier_tokens(fact.get("claim", ""))
+
+    for doc in promoted_knowledge:
+        if not isinstance(doc, dict):
+            continue
+        doc_id = doc.get("id") or "unknown"
+        for claim in doc.get("claims") or []:
+            if not isinstance(claim, dict):
+                continue
+            sources = claim.get("sources") or []
+            same_file = False
+            for src in sources:
+                if isinstance(src, str) and ":" in src:
+                    spath = _norm_citation_path(src.rpartition(":")[0])
+                    if spath == fact_file or spath.endswith("/" + fact_file) or fact_file.endswith("/" + spath):
+                        same_file = True
+                        break
+            if not same_file:
+                continue
+            stmt = str(claim.get("statement") or "")
+            stmt_norm = _normalize(stmt)
+            stmt_words = _words(stmt_norm)
+            if not stmt_words:
+                continue
+            stmt_neg = bool(_NEGATION.search(stmt_norm))
+            if fact_neg == stmt_neg:
+                continue
+            overlap = _similar(fact_words, stmt_words)
+            shared_ids = fact_ids & _identifier_tokens(stmt)
+            if (len(fact_words) >= 4 and len(stmt_words) >= 4 and overlap >= 0.45) or (
+                shared_ids and overlap >= 0.3
+            ):
+                cid = claim.get("id") or "claim"
+                return f"contradicts_promoted:{doc_id}#{cid}"
+    return None
+
+
 def load_relevant(
     project_root: Path,
     task: str,
@@ -983,14 +1144,17 @@ def load_relevant(
     role: str | None = None,
     stats: dict | None = None,
     trace: list[dict] | None = None,
+    branch: str | None = None,
+    promoted_knowledge: list[dict] | None = None,
 ) -> list[dict]:
     """FRESH facts relevant to `task` (stale ones dropped — never served as fresh).
 
     Scored by `relevance` and kept only at or above `fact_min_relevance` (default 2.0).
+    Applies conservative scope, conflict, and soft-demotion penalties before ranking.
     Ties break on identifier hits, then recency, then the claim text, so the same store
     and task always serve the same facts. `stats`, when given, receives `candidates`,
-    `rejected_stale`, `rejected_irrelevant` and `injected`. `trace`, when given, receives
-    per-candidate attribution records without altering the returned facts list.
+    `rejected_stale`, `rejected_irrelevant`, `rejected_scope`, `rejected_conflict`,
+    `demoted_served`, and `injected`.
     """
     counts = stats if stats is not None else {}
     for key in ("candidates", "rejected_stale", "rejected_irrelevant", "injected"):
@@ -998,6 +1162,11 @@ def load_relevant(
     if limit is None:
         limit = _policy_limit(project_root, role)
     floor = _policy_float(project_root, "fact_min_relevance", MIN_RELEVANCE_SCORE)
+    scope_strict = _policy_bool(project_root, "fact_scope_strict", True)
+    demotion_enabled = _policy_bool(project_root, "fact_demotion_enabled", True)
+    demotion_penalty = min(
+        0.95, max(0.0, _policy_float(project_root, "fact_demotion_score_penalty", DEMOTION_SCORE_PENALTY))
+    )
     # read-time trimming: nothing is deleted here, so the weaker proximity signal is safe
     facts = _dedupe(_load_facts(project_root), allow_line_proximity=True)
     counts["candidates"] += len(facts)
@@ -1006,6 +1175,7 @@ def load_relevant(
     scored: list[tuple[tuple, dict, dict]] = []
     index_cache: dict = {}
     for f in facts:
+        status = _fact_status(f)
         # A moved line comes back as a copy: the dicts come from _load_facts and writing
         # through them here would edit the store from a read path. Persisting the move is
         # `prune`'s job, which holds the lock.
@@ -1022,31 +1192,109 @@ def load_relevant(
                     "applicability": f.get("origin"),
                     "freshness": "stale",
                     "source_version": f.get("anchor_hash"),
+                    "branch": _fact_branch(f),
                     "injected": False,
                     "token_cost": len(rendered) // 4,
                     "file": f.get("file"),
                     "line": f.get("line"),
+                    "lifecycle_status": status,
                 })
             continue  # stale/invalid/unplaceable → drop, do not inject
-        score, id_hits = relevance(task, placed.get("claim", ""), placed.get("file"))
-        freshness = "relocated" if placed is not f else "fresh"
-        if score < floor:
-            counts["rejected_irrelevant"] += 1
+        if status == STATUS_QUARANTINED:
+            counts["rejected_scope"] = counts.get("rejected_scope", 0) + 1
             if trace is not None:
                 rendered = f"{placed.get('claim', '')} [{placed.get('file')}:{placed.get('line')}]"
                 trace.append({
                     "knowledge_id": f"fact:{_fact_key(placed)}",
                     "source_origin": "fact",
-                    "decision": "rejected_irrelevant",
-                    "retrieval_reason": f"score<{floor}",
+                    "decision": "rejected_quarantined",
+                    "retrieval_reason": "lifecycle_quarantined",
+                    "applicability": placed.get("origin"),
+                    "freshness": "relocated" if placed is not f else "fresh",
+                    "source_version": placed.get("anchor_hash"),
+                    "branch": _fact_branch(placed),
+                    "injected": False,
+                    "token_cost": len(rendered) // 4,
+                    "file": placed.get("file"),
+                    "line": placed.get("line"),
+                    "lifecycle_status": status,
+                })
+            continue
+        if scope_strict:
+            applicable, scope_reason = _branch_applicable(placed, branch)
+            if not applicable:
+                counts["rejected_scope"] = counts.get("rejected_scope", 0) + 1
+                if trace is not None:
+                    rendered = f"{placed.get('claim', '')} [{placed.get('file')}:{placed.get('line')}]"
+                    trace.append({
+                        "knowledge_id": f"fact:{_fact_key(placed)}",
+                        "source_origin": "fact",
+                        "decision": "rejected_scope",
+                        "retrieval_reason": scope_reason or "scope_mismatch",
+                        "applicability": "excluded",
+                        "freshness": "relocated" if placed is not f else "fresh",
+                        "source_version": placed.get("anchor_hash"),
+                        "branch": _fact_branch(placed),
+                        "injected": False,
+                        "token_cost": len(rendered) // 4,
+                        "file": placed.get("file"),
+                        "line": placed.get("line"),
+                        "lifecycle_status": status,
+                    })
+                continue
+        conflict_reason = _detect_fact_conflict(placed, promoted_knowledge)
+        if conflict_reason:
+            counts["rejected_conflict"] = counts.get("rejected_conflict", 0) + 1
+            if trace is not None:
+                rendered = f"{placed.get('claim', '')} [{placed.get('file')}:{placed.get('line')}]"
+                trace.append({
+                    "knowledge_id": f"fact:{_fact_key(placed)}",
+                    "source_origin": "fact",
+                    "decision": "rejected_conflict",
+                    "retrieval_reason": conflict_reason,
+                    "applicability": placed.get("origin"),
+                    "freshness": "relocated" if placed is not f else "fresh",
+                    "source_version": placed.get("anchor_hash"),
+                    "branch": _fact_branch(placed),
+                    "injected": False,
+                    "token_cost": len(rendered) // 4,
+                    "file": placed.get("file"),
+                    "line": placed.get("line"),
+                    "lifecycle_status": status,
+                    "conflict_reason": conflict_reason,
+                })
+            continue
+        raw_score, id_hits = relevance(task, placed.get("claim", ""), placed.get("file"))
+        score = (
+            raw_score * (1.0 - demotion_penalty)
+            if demotion_enabled and status == STATUS_DEMOTION_CANDIDATE
+            else raw_score
+        )
+        freshness = "relocated" if placed is not f else "fresh"
+        if score < floor:
+            counts["rejected_irrelevant"] += 1
+            if trace is not None:
+                rendered = f"{placed.get('claim', '')} [{placed.get('file')}:{placed.get('line')}]"
+                demoted_drop = demotion_enabled and status == STATUS_DEMOTION_CANDIDATE and raw_score >= floor
+                trace.append({
+                    "knowledge_id": f"fact:{_fact_key(placed)}",
+                    "source_origin": "fact",
+                    "decision": "rejected_demoted" if demoted_drop else "rejected_irrelevant",
+                    "retrieval_reason": (
+                        f"demoted_score={round(score, 3)}<{floor}"
+                        if demoted_drop
+                        else f"score<{floor}"
+                    ),
                     "applicability": placed.get("origin"),
                     "freshness": freshness,
                     "source_version": placed.get("anchor_hash"),
+                    "branch": _fact_branch(placed),
                     "injected": False,
                     "token_cost": len(rendered) // 4,
                     "file": placed.get("file"),
                     "line": placed.get("line"),
                     "score": round(score, 3),
+                    "lifecycle_status": status,
                 })
             continue  # below the floor == irrelevant; do not pad the top-N with noise
         rank = (-score, -id_hits, _newest_first(placed.get("captured_at")), placed.get("claim", ""))
@@ -1054,12 +1302,18 @@ def load_relevant(
             "score": round(score, 3),
             "id_hits": id_hits,
             "freshness": freshness,
+            "lifecycle_status": status,
         }
         scored.append((rank, placed, meta))
     scored.sort(key=lambda pair: pair[0])
     served_items = scored[:limit]
     served = [f for _, f, _ in served_items]
     counts["injected"] += len(served)
+    demoted_count = sum(
+        1 for _, _, meta in served_items if meta["lifecycle_status"] == STATUS_DEMOTION_CANDIDATE
+    )
+    if demoted_count:
+        counts["demoted_served"] = counts.get("demoted_served", 0) + demoted_count
     _record_usage(project_root, served)
     if trace is not None:
         for _, placed, meta in served_items:
@@ -1072,11 +1326,13 @@ def load_relevant(
                 "applicability": placed.get("origin"),
                 "freshness": meta["freshness"],
                 "source_version": placed.get("anchor_hash"),
+                "branch": _fact_branch(placed),
                 "injected": True,
                 "token_cost": len(rendered) // 4,
                 "file": placed.get("file"),
                 "line": placed.get("line"),
                 "score": meta["score"],
+                "lifecycle_status": meta["lifecycle_status"],
             })
         for _, placed, meta in scored[limit:]:
             rendered = f"{placed.get('claim', '')} [{placed.get('file')}:{placed.get('line')}]"
@@ -1088,43 +1344,240 @@ def load_relevant(
                 "applicability": placed.get("origin"),
                 "freshness": meta["freshness"],
                 "source_version": placed.get("anchor_hash"),
+                "branch": _fact_branch(placed),
                 "injected": False,
                 "token_cost": len(rendered) // 4,
                 "file": placed.get("file"),
                 "line": placed.get("line"),
                 "score": meta["score"],
+                "lifecycle_status": meta["lifecycle_status"],
             })
     return served
 
 
 def prune(project_root: Path) -> dict:
-    """Drop unplaceable facts, RELOCATE the ones that only moved, and collapse duplicates.
+    """Drop unplaceable facts (archiving snapshots), RELOCATE moved ones, and keep demoted placeable facts.
 
     This is the only path that deletes, so it is also the only sensible place to write a
     relocation back. `load_relevant` recomputes the move on every read and throws it away —
     correct for a read path, but it means a shifted fact pays the file scan forever. Here the
     lock is already held and the file is already being rewritten, so the new line number
     persists and later reads hit the fast path again. Every anchor a fact carries is placed,
-    not only the first.
+    not only the first. Archived unplaceable snapshots preserve provenance and lifecycle
+    history in `fact_history.jsonl`.
     """
+    from exoma.core.evidence.runtime_io import append_fact_history
+
     with _FactLock(project_root):
         facts = _load_facts(project_root)
         index_cache: dict = {}
         fresh: list[dict] = []
+        archived: list[dict] = []
         relocated = 0
         for f in facts:
             placed = _anchors_placeable(project_root, f, index_cache)
             if placed is None:
+                archived.append(f)
                 continue
             if placed is not f:
                 relocated += 1
             fresh.append(placed)
         deduped = _dedupe(fresh)
-        if len(deduped) != len(facts) or relocated:
-            _save_facts(project_root, deduped)
+        archived_ok = 0
+        archive_failed = 0
+        retained_unarchived: list[dict] = []
+        stamp = now_iso()
+        for stale_fact in archived:
+            ok = append_fact_history(
+                project_root,
+                {
+                    "fact_key": _fact_key(stale_fact),
+                    "archived_at": stamp,
+                    "archive_reason": "anchor_unplaceable",
+                    "fact": stale_fact,
+                },
+            )
+            if ok:
+                archived_ok += 1
+            else:
+                archive_failed += 1
+                retained_unarchived.append(stale_fact)
+        final_facts = deduped + retained_unarchived
+        duplicates_collapsed = len(fresh) - len(deduped)
+        kept = len(final_facts)
+        if archived_ok or duplicates_collapsed or relocated:
+            kept = _save_facts(project_root, final_facts, evict=not retained_unarchived)
         return {
-            "kept": len(deduped),
-            "removed": len(facts) - len(fresh),
+            "kept": kept,
+            "removed": archived_ok,
             "relocated": relocated,
-            "duplicates_collapsed": len(fresh) - len(deduped),
+            "duplicates_collapsed": duplicates_collapsed,
+            "archived": archived_ok,
+            "archive_failed": archive_failed,
         }
+
+
+def apply_outcome_feedback(project_root: Path, outcomes_by_key: dict[str, dict]) -> dict:
+    """Conservatively update fact outcome counters and soft-demotion candidates without deleting facts."""
+    if not outcomes_by_key:
+        return {"updated": 0, "demoted": 0, "recovered": 0}
+    min_harmful = _policy_int(project_root, "fact_demotion_min_harmful", DEMOTION_MIN_HARMFUL)
+    recovery_helpful = _policy_int(
+        project_root, "fact_demotion_recovery_helpful", DEMOTION_RECOVERY_HELPFUL
+    )
+    demotion_enabled = _policy_bool(project_root, "fact_demotion_enabled", True)
+    stamp = now_iso()
+
+    with _FactLock(project_root):
+        facts = _load_facts(project_root)
+        changed = False
+        updated = demoted = recovered = 0
+        new_facts: list[dict] = []
+        for f in facts:
+            key = _fact_key(f)
+            summary = outcomes_by_key.get(key)
+            if not isinstance(summary, dict):
+                new_facts.append(f)
+                continue
+            lc = _ensure_lifecycle(f)
+            prev_stats = dict(lc["outcome_stats"])
+            next_stats = {
+                "helpful": int(summary.get("helpful_candidate") or 0),
+                "harmful": int(summary.get("harmful_candidate") or 0),
+                "neutral": int(summary.get("neutral") or 0),
+                "unattributable": int(summary.get("unattributable") or 0),
+            }
+            lc["outcome_stats"] = next_stats
+            last_outcome = summary.get("last_outcome")
+            eff_harmful = max(0, next_stats["harmful"] - lc["baseline_harmful"])
+            eff_helpful = max(0, next_stats["helpful"] - lc["baseline_helpful"])
+            prev_status = lc["status"]
+            next_status = prev_status
+
+            if demotion_enabled:
+                if (
+                    prev_status == STATUS_ACTIVE
+                    and eff_harmful >= min_harmful
+                    and (eff_helpful == 0 or (last_outcome == "harmful_candidate" and eff_harmful >= min_harmful + eff_helpful))
+                ):
+                    next_status = STATUS_DEMOTION_CANDIDATE
+                    lc["status"] = next_status
+                    lc["history"].append(
+                        {
+                            "at": stamp,
+                            "from": prev_status,
+                            "to": next_status,
+                            "reason": f"repeated_harmful_candidate:{eff_harmful}",
+                            "actor": "outcome_feedback",
+                        }
+                    )
+                    demoted += 1
+                elif (
+                    prev_status == STATUS_DEMOTION_CANDIDATE
+                    and eff_helpful >= recovery_helpful
+                    and last_outcome == "helpful_candidate"
+                ):
+                    next_status = STATUS_ACTIVE
+                    lc["status"] = next_status
+                    lc["baseline_harmful"] = next_stats["harmful"]
+                    lc["baseline_helpful"] = next_stats["helpful"]
+                    lc["history"].append(
+                        {
+                            "at": stamp,
+                            "from": prev_status,
+                            "to": next_status,
+                            "reason": f"helpful_recovery:{eff_helpful}",
+                            "actor": "outcome_feedback",
+                        }
+                    )
+                    recovered += 1
+
+            lc["history"] = lc["history"][-MAX_LIFECYCLE_HISTORY:]
+            if next_stats != prev_stats or next_status != prev_status or "lifecycle" not in f:
+                updated += 1
+                changed = True
+                new_facts.append({**f, "lifecycle": lc})
+            else:
+                new_facts.append(f)
+
+        if changed:
+            _save_facts(project_root, new_facts)
+        return {"updated": updated, "demoted": demoted, "recovered": recovered}
+
+
+def recover_fact(
+    project_root: Path,
+    fact_key_or_prefix: str,
+    *,
+    reason: str = "manual_recovery",
+    actor: str = "user",
+) -> dict:
+    """Restore a demoted/quarantined fact back to `active` and reset effective outcome baselines."""
+    target = (fact_key_or_prefix or "").strip().lower()
+    if not target:
+        return {"ok": False, "error": "fact key or prefix required"}
+    stamp = now_iso()
+    with _FactLock(project_root):
+        facts = _load_facts(project_root)
+        matches = [
+            (idx, f)
+            for idx, f in enumerate(facts)
+            if _fact_key(f) == target or _fact_key(f).startswith(target)
+        ]
+        if not matches:
+            return {"ok": False, "error": f"no fact matching {fact_key_or_prefix!r}"}
+        if len(matches) > 1 and not any(_fact_key(f) == target for _, f in matches):
+            return {
+                "ok": False,
+                "error": f"ambiguous prefix {fact_key_or_prefix!r} matched {len(matches)} facts",
+            }
+        if len(matches) > 1:
+            matches = [(idx, f) for idx, f in matches if _fact_key(f) == target]
+        idx, f = matches[0]
+        lc = _ensure_lifecycle(f)
+        prev_status = lc["status"]
+        lc["status"] = STATUS_ACTIVE
+        lc["conflict_reason"] = None
+        lc["baseline_harmful"] = lc["outcome_stats"]["harmful"]
+        lc["baseline_helpful"] = lc["outcome_stats"]["helpful"]
+        lc["history"].append(
+            {
+                "at": stamp,
+                "from": prev_status,
+                "to": STATUS_ACTIVE,
+                "reason": reason,
+                "actor": actor,
+            }
+        )
+        lc["history"] = lc["history"][-MAX_LIFECYCLE_HISTORY:]
+        facts[idx] = {**f, "lifecycle": lc}
+        _save_facts(project_root, facts)
+        return {
+            "ok": True,
+            "key": _fact_key(facts[idx]),
+            "previous_status": prev_status,
+            "status": STATUS_ACTIVE,
+            "claim": facts[idx].get("claim"),
+        }
+
+
+def list_fact_statuses(project_root: Path) -> list[dict]:
+    """Return non-mutating lifecycle & provenance summary for all stored facts."""
+    out: list[dict] = []
+    for f in _load_facts(project_root):
+        lc = _ensure_lifecycle(f)
+        out.append(
+            {
+                "key": _fact_key(f),
+                "claim": f.get("claim"),
+                "file": f.get("file"),
+                "line": f.get("line"),
+                "origin": f.get("origin"),
+                "branch": _fact_branch(f),
+                "status": lc["status"],
+                "conflict_reason": lc["conflict_reason"],
+                "outcome_stats": lc["outcome_stats"],
+                "history_count": len(lc["history"]),
+            }
+        )
+    return out

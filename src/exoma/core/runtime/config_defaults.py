@@ -63,6 +63,12 @@ def default_policies() -> dict:
         "fact_max_claim_chars": 400,
         # store ceiling; past it the least-used, least-recent facts go first
         "fact_max_facts": 500,
+        # Area 3/4 conservative fact applicability & outcome lifecycle policies
+        "fact_scope_strict": True,
+        "fact_demotion_enabled": True,
+        "fact_demotion_min_harmful": 3,
+        "fact_demotion_score_penalty": 0.5,
+        "fact_demotion_recovery_helpful": 1,
         # --- runtime-consumed (core/graph/graph_index.py, graph_refresh.py) ---
         # inject a ranked file shortlist from graphify-out/graph.json into evidence prompts
         "graph_leads_enabled": True,

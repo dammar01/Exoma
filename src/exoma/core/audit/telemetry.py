@@ -700,9 +700,8 @@ def provider_less_browser_run(row: UsageRecord) -> bool:
     )
 
 
-def knowledge_attribution(project_root, rows: list[dict] | None = None) -> dict:
-    """Per-item knowledge attribution breakdown joined with verify outcomes by correlation_id."""
-    events = load_knowledge_attribution(project_root) if rows is None else rows
+def _split_attribution_events(events: list[dict]) -> tuple[dict[str, str], list[dict]]:
+    """Separate outcome_link verdicts (indexed by correlation_id) from call_attribution rows."""
     verify_verdicts: dict[str, str] = {}
     calls: list[dict] = []
     for event in events:
@@ -719,6 +718,82 @@ def knowledge_attribution(project_root, rows: list[dict] | None = None) -> dict:
                         verify_verdicts.setdefault(linked_cid, verdict)
         elif etype == "call_attribution":
             calls.append(event)
+    return verify_verdicts, calls
+
+
+def _resolve_item_outcome(item: dict, linked_verdict: str | None) -> str:
+    """Resolve one injected item's outcome against its linked verify verdict."""
+    if item.get("outcome") == "call_failed":
+        return "call_failed"
+    referenced = bool(item.get("referenced"))
+    used = bool(item.get("used"))
+    if linked_verdict == "pass":
+        return "helpful_candidate" if (used or referenced) else "neutral"
+    if linked_verdict == "fail":
+        return "harmful_candidate" if (used or referenced) else "neutral"
+    return item.get("outcome") or "unattributable"
+
+
+def fact_outcome_summary(project_root, rows: list[dict] | None = None) -> dict[str, dict]:
+    """Per-fact outcome counts keyed by `_fact_key`, joined from knowledge_attribution.jsonl."""
+    events = load_knowledge_attribution(project_root) if rows is None else rows
+    verify_verdicts, calls = _split_attribution_events(events)
+    summary: dict[str, dict] = {}
+    for call in calls:
+        cid = call.get("correlation_id") or ""
+        linked_verdict = verify_verdicts.get(cid)
+        recorded_at = call.get("recorded_at") or ""
+        for item in call.get("items") or []:
+            if not isinstance(item, dict) or not item.get("injected"):
+                continue
+            if item.get("source_origin") != "fact":
+                continue
+            kid = item.get("knowledge_id") or ""
+            if not kid.startswith("fact:"):
+                continue
+            key = kid[len("fact:"):]
+            if not key:
+                continue
+            bucket = summary.setdefault(
+                key,
+                {
+                    "helpful_candidate": 0,
+                    "harmful_candidate": 0,
+                    "neutral": 0,
+                    "unattributable": 0,
+                    "call_failed": 0,
+                    "last_outcome": None,
+                    "last_recorded_at": None,
+                },
+            )
+            outcome = _resolve_item_outcome(item, linked_verdict)
+            bucket[outcome] = bucket.get(outcome, 0) + 1
+            if outcome in ("helpful_candidate", "harmful_candidate", "neutral", "unattributable"):
+                bucket["last_outcome"] = outcome
+                bucket["last_recorded_at"] = recorded_at
+    return summary
+
+
+def fact_store_lifecycle(project_root) -> dict:
+    """Current stored fact counts grouped by lifecycle status."""
+    from exoma.core.evidence import fact_store
+
+    statuses = fact_store.list_fact_statuses(Path(project_root))
+    by_status: dict[str, int] = {}
+    for entry in statuses:
+        st = entry.get("status") or "active"
+        by_status[st] = by_status.get(st, 0) + 1
+    return {
+        "stored": len(statuses),
+        "by_status": dict(sorted(by_status.items())),
+        "demotion_candidates": by_status.get(fact_store.STATUS_DEMOTION_CANDIDATE, 0),
+    }
+
+
+def knowledge_attribution(project_root, rows: list[dict] | None = None) -> dict:
+    """Per-item knowledge attribution breakdown joined with verify outcomes by correlation_id."""
+    events = load_knowledge_attribution(project_root) if rows is None else rows
+    verify_verdicts, calls = _split_attribution_events(events)
 
     totals = {
         "considered": 0,
@@ -782,14 +857,7 @@ def knowledge_attribution(project_root, rows: list[dict] | None = None) -> dict:
                     totals["used"] += 1
                     bucket["used"] += 1
 
-                if item.get("outcome") == "call_failed":
-                    outcome = "call_failed"
-                elif linked_verdict == "pass":
-                    outcome = "helpful_candidate" if (used or referenced) else "neutral"
-                elif linked_verdict == "fail":
-                    outcome = "harmful_candidate" if (used or referenced) else "neutral"
-                else:
-                    outcome = item.get("outcome") or "unattributable"
+                outcome = _resolve_item_outcome(item, linked_verdict)
                 by_outcome[outcome] = by_outcome.get(outcome, 0) + 1
             else:
                 totals["rejected"] += 1
@@ -871,6 +939,7 @@ def report(project_root) -> dict:
         },
         "evidence_reuse": evidence_reuse(rows),
         "facts": fact_lifecycle(rows),
+        "fact_store_lifecycle": fact_store_lifecycle(project_root),
         "knowledge_attribution": knowledge_attribution(project_root),
         "provider_cache": provider_cache(rows),
         "provider_threads": provider_threads(rows),

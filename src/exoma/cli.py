@@ -971,10 +971,50 @@ def _run_jobs(argv: list[str]) -> int:
     return jobs_main(argv)
 
 
+def _run_facts(argv: list[str]) -> int:
+    """Inspect, sync, or recover conservative fact lifecycle records (`exoma facts ...`)."""
+    import argparse
+    import json
+
+    from exoma.core.audit import telemetry
+    from exoma.core.evidence import fact_store
+
+    parser = argparse.ArgumentParser(prog="exoma facts", description="Inspect or recover stored fact lifecycle state.")
+    sub = parser.add_subparsers(dest="action", required=True)
+    for name in ("status", "sync"):
+        p = sub.add_parser(name)
+        p.add_argument("--work-dir", "-w", default=None)
+        p.add_argument("--pretty", action="store_true")
+    rec = sub.add_parser("recover")
+    rec.add_argument("key", help="fact key or unique prefix")
+    rec.add_argument("--reason", default="manual_recovery")
+    rec.add_argument("--work-dir", "-w", default=None)
+    rec.add_argument("--pretty", action="store_true")
+
+    args = parser.parse_args(argv)
+    root = detect_project_root(args.work_dir)
+    if args.action == "status":
+        items = fact_store.list_fact_statuses(root)
+        payload = {
+            "ok": True,
+            "stored": len(items),
+            "demotion_candidates": sum(1 for i in items if i["status"] == fact_store.STATUS_DEMOTION_CANDIDATE),
+            "facts": items,
+        }
+    elif args.action == "sync":
+        outcomes = telemetry.fact_outcome_summary(root)
+        synced = fact_store.apply_outcome_feedback(root, outcomes)
+        payload = {"ok": True, **synced}
+    else:
+        payload = fact_store.recover_fact(root, args.key, reason=args.reason)
+    print(json.dumps(payload, indent=2 if args.pretty else None, ensure_ascii=False))
+    return 0 if payload.get("ok", True) else 1
+
+
 # Entry points that keep their own argument parser: `exoma check ...` is the old
 # `python check.py ...`, `exoma install ...` the old `python install.py ...`.
 _DELEGATED_ENTRY_POINTS = {"check": _run_check, "install": _run_install, "update": _run_update,
-                           "session": _run_session, "jobs": _run_jobs}
+                           "session": _run_session, "jobs": _run_jobs, "facts": _run_facts}
 
 
 def _normalize_argv(argv: list[str]) -> list[str]:

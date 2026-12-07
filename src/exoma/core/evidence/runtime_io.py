@@ -10,6 +10,7 @@ from pathlib import Path
 from exoma._bundle.config.hosts.claude.hooks.task_stream import append_task_rows
 from exoma.core.evidence.contracts import (
     AUDIT_STREAM_NAME,
+    FACT_HISTORY_STREAM_NAME,
     KNOWLEDGE_ATTRIBUTION_STREAM_NAME,
     QUALITY_STREAM_NAME,
     TASK_STREAM_NAME,
@@ -261,8 +262,8 @@ def write_redaction_audit(
         handle.write(line + "\n")
 
 
-def _append_stream(project_root: Path, name: str, record: dict, *, guard_newline: bool = False) -> None:
-    """Append one JSON row to a project-local stream. Never raises.
+def _append_stream(project_root: Path, name: str, record: dict, *, guard_newline: bool = False) -> bool:
+    """Append one JSON row to a project-local stream. Never raises; returns write success.
 
     Fail-open for the same reason everywhere it is used: these streams observe the call,
     they must not be able to fail it. A dropped row costs one point on a chart; an
@@ -275,12 +276,13 @@ def _append_stream(project_root: Path, name: str, record: dict, *, guard_newline
         line = json.dumps(record, ensure_ascii=False) + "\n"
         if guard_newline:
             append_task_rows(path, line.encode("utf-8"))
-            return
+            return True
         with path.open("a", encoding="utf-8") as handle:
             handle.write(line)
             handle.flush()
+        return True
     except (OSError, TypeError, ValueError):
-        pass
+        return False
 
 
 def write_audit_record(project_root: Path, record: dict) -> None:
@@ -345,6 +347,22 @@ def write_knowledge_attribution(project_root: Path, record: dict) -> None:
             )
     except Exception:
         pass
+
+
+def append_fact_history(project_root: Path, record: dict) -> bool:
+    """Append one archived/lifecycle fact snapshot to fact_history.jsonl. Fail-open; returns success."""
+    try:
+        cleaned, _ = redact_value(record)
+        if isinstance(cleaned, dict):
+            return _append_stream(
+                project_root,
+                FACT_HISTORY_STREAM_NAME,
+                cleaned,
+                guard_newline=True,
+            )
+    except Exception:
+        pass
+    return False
 
 
 def write_call_meta(

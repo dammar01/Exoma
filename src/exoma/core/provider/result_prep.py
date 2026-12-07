@@ -282,14 +282,16 @@ def _evidence_context(
     known_facts: list[str] | None,
     known_knowledge: list[dict] | None = None,
     branch: str | None = None,
+    fact_statuses: list[str] | None = None,
 ) -> dict:
     """Inputs that can materially change an otherwise identical delegated answer.
 
     Schema 3 added promoted knowledge. Schema 4 adds the current branch so switching
-    branches never silently reuses evidence collected under another branch.
+    branches never silently reuses evidence collected under another branch. Schema 5
+    adds served fact lifecycle statuses so soft-demotion/recovery invalidates reuse.
     """
     return {
-        "schema": 4,
+        "schema": 5,
         "runtime_config_version": CONFIG_VERSION,
         "route": dict(route),
         "fanout": bool(fanout),
@@ -297,4 +299,5 @@ def _evidence_context(
         "graph_leads": graph_leads,
         "known_facts": known_facts or [],
         "known_knowledge": knowledge_fingerprint(known_knowledge),
+        "fact_statuses": fact_statuses or [],
     }

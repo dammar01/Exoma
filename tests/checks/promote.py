@@ -123,9 +123,11 @@ def _knowledge_is_part_of_evidence_identity() -> None:
     without = _evidence_context(route, False, None, ["fact"])
     with_one = _evidence_context(route, False, None, ["fact"], [entry])
     with_changed = _evidence_context(route, False, None, ["fact"], [changed])
+    with_active = _evidence_context(route, False, None, ["fact"], [entry], fact_statuses=["k1:active"])
+    with_demoted = _evidence_context(route, False, None, ["fact"], [entry], fact_statuses=["k1:demotion_candidate"])
     assert_true(
-        without != with_one and with_one != with_changed,
-        "promoting or correcting knowledge changes the reuse identity of the same task",
+        without != with_one and with_one != with_changed and with_active != with_demoted,
+        "promoting/correcting knowledge or changing fact lifecycle status changes reuse identity",
     )
     assert_true(
         knowledge_fingerprint(None) is None and knowledge_fingerprint([]) is None,

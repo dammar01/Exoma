@@ -1081,6 +1081,14 @@ class Executor:
                     accepted=payload.get("accepted"),
                 )
                 write_knowledge_attribution(project_root, outcome_event.to_dict())
+                try:
+                    from exoma.core.audit import telemetry as audit_telemetry
+
+                    outcomes_by_key = audit_telemetry.fact_outcome_summary(project_root)
+                    if outcomes_by_key:
+                        fact_store.apply_outcome_feedback(project_root, outcomes_by_key)
+                except Exception:
+                    pass
                 if payload.get("accepted") is True:
                     clear_task_chain(project_root, session_id)
                     graph_refresh.maybe_spawn_refresh(project_root, trigger="verify_pass")
@@ -2151,6 +2159,7 @@ class Executor:
                 p = entry.get("file") or entry.get("path") if isinstance(entry, dict) else entry
                 if isinstance(p, str) and p:
                     seed_paths.append(p)
+        fact_statuses: list[str] | None = None
         if route["role"] in ("exploration", "reasoning"):
             self._attribution_items = _build_lead_trace(graph_leads, self._graph_status)
             try:
@@ -2159,29 +2168,15 @@ class Executor:
             except Exception:
                 self._current_branch = None
                 self._current_head = None
-            fact_trace: list[dict] = []
-            facts = fact_store.load_relevant(
-                project_root, task, role=route["role"], stats=fact_stats, trace=fact_trace
-            )
-            self._attribution_items.extend(fact_trace)
-            self._served_facts = fact_store.served_fact_refs(facts)
-            for f in facts:
-                if f.get("file"):
-                    seed_paths.append(str(f["file"]))
-            known_facts = [
-                f"{f['claim']} [{f['file']}:{f['line']}]"
-                for f in facts
-                if f.get("file")
-            ] or None
             fanout = (
                 fanout_requested
                 and subagent_fanout_enabled(project_root)
                 and fanout_capability(project_root) is not False
             )
-            # Promoted knowledge rides the same roles as facts. Wrapped broadly because
-            # it reaches out to git: a repository that cannot answer must degrade this
-            # call to "no knowledge this time", never fail a delegated call that would
-            # otherwise have succeeded without it.
+            # Load promoted knowledge first so runtime facts can check conflicts against it.
+            # Wrapped broadly because it reaches out to git: a repository that cannot answer
+            # must degrade this call to "no knowledge this time", never fail a delegated call
+            # that would otherwise have succeeded without it.
             limit = knowledge_relevant_limit(project_root)
             if limit:
                 try:
@@ -2201,6 +2196,30 @@ class Executor:
                                     seed_paths.append(ksrc.rpartition(":")[0])
                 except Exception:
                     known_knowledge = None
+            fact_trace: list[dict] = []
+            facts = fact_store.load_relevant(
+                project_root,
+                task,
+                role=route["role"],
+                stats=fact_stats,
+                trace=fact_trace,
+                branch=self._current_branch,
+                promoted_knowledge=known_knowledge,
+            )
+            self._attribution_items.extend(fact_trace)
+            self._served_facts = fact_store.served_fact_refs(facts)
+            fact_statuses = [
+                f"{fact_store.fact_key(f)}:{fact_store._fact_status(f)}"
+                for f in facts
+            ] or None
+            for f in facts:
+                if f.get("file"):
+                    seed_paths.append(str(f["file"]))
+            known_facts = [
+                f"{f['claim']} [{f['file']}:{f['line']}]"
+                for f in facts
+                if f.get("file")
+            ] or None
         self._watched_seed_paths = sorted(dict.fromkeys(seed_paths))
         evidence_context = _evidence_context(
             route,
@@ -2209,6 +2228,7 @@ class Executor:
             known_facts,
             known_knowledge,
             branch=self._current_branch or git.current_branch(project_root),
+            fact_statuses=fact_statuses,
         )
 
         # Sidecars keep dynamic evidence off the Windows-limited command line; the
@@ -2513,7 +2533,12 @@ class Executor:
             try:
                 ingest_stats: dict = {}
                 added = fact_store.ingest(
-                    project_root, result.get("content") or "", session_id, stats=ingest_stats
+                    project_root,
+                    result.get("content") or "",
+                    session_id,
+                    stats=ingest_stats,
+                    branch=getattr(self, "_current_branch", None),
+                    commit=getattr(self, "_current_head", None),
                 )
                 result.setdefault("meta", {})["facts_ingested"] = added
                 fact_stats.update(
