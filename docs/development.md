@@ -80,6 +80,68 @@ uv run python tools/e2e/e2e.py               # local end-to-end, no provider quo
 uv run python tools/e2e/e2e.py --full --provider codex --model <id>   # plus real delegated calls (quota)
 ```
 
+### Reading test output
+
+`tests/run.py` prints one result line per suite it runs: `PASS <suite> (<seconds>s)` or
+`FAIL <suite> (<seconds>s)`. The default run is the single `scenario` suite, which runs
+every check in order and stops at the first one that fails.
+
+While a suite runs, lines starting with `..` say what the runner is doing; they are
+progress, not results:
+
+```text
+  ..  start  scenario: stateful sequence + every standalone check (the full run)
+  ..  _test_every_check_is_registered  (0.9s)
+  ..  still running: scenario steps after _test_audit_is_not_telemetry  (60s)
+```
+
+- `start` opens each suite.
+- A check name with a time is a scenario check that finished.
+- `still running` appears after 30 seconds without output and names the check in
+  progress, or `scenario steps after <check>` for the sequence's own inline steps.
+- `--quiet` turns off the start, check and heartbeat lines. A failing check's output is
+  still replayed, and the run log is still named before the failure summary.
+
+What the checks print themselves does not reach the terminal. Many checks drive error paths
+on purpose, and the code under test reports them with lines such as `FAIL  delegated
+commands`, `PROBLEM missing cell` or `[workflow] WARN`; in a passing run those are expected.
+The runner files that output, check by check, in one log per run, named on the first line:
+
+```text
+  ..  check output (if any) goes to /tmp/exoma-tests/20261208-134502-4242.log
+  ..  _test_native_update_gate  (1.2s, output in log)
+```
+
+- `output in log` marks a check that printed something; the log holds it under
+  `=== <check> (ok, <seconds>s)`. Skip notices, such as `e2e-smoke: skipped`, are there too.
+- A check that fails has its output printed under `output of <check>:`, right above the
+  FAIL block, and is logged as `failed`.
+- `--show-output` prints the checks' output live instead, as the runner did before.
+- Output that a child process writes straight to the terminal is not captured.
+
+Under a `FAIL` line the runner names what to look at:
+
+```text
+  FAIL  scenario  (412.3s)
+        check:  _test_fact_selection > _fact_eviction_archive_and_dedupe
+        where:  tests/checks/facts.py:362
+        error:  AssertionError: an evicted fact is archived to fact_history.jsonl, not dropped: [...]
+        rerun:  python tests/run.py --only fact-selection --traceback
+```
+
+- `check` is the chain of test functions, outermost first; the last one failed.
+- `where` is the test line that failed: the assertion, or the call that raised.
+- `raised` appears when the exception came from outside `tests/`, and names that line.
+- `rerun` runs only the suite that holds the check, with the full traceback. Run it, fix,
+  and run it again before the full suite.
+- An assertion written directly in the scenario sequence shows `check: run_tests` and its
+  `tests/scenario.py` line. It has no smaller suite, so its `rerun` is all of `scenario`.
+
+The same entry, with the error shortened, ends the output under `N of M suite(s) failed`.
+`--keep-going` continues with the next suite after a failure; it cannot continue inside
+`scenario`, whose later checks depend on the earlier ones. `python tests/run.py --list`
+shows every suite name.
+
 To try the installer or a workspace from the checkout, point every home at a temporary
 directory so nothing reaches the real `~/.claude`, `~/.gemini` or user data directory:
 

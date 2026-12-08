@@ -160,7 +160,7 @@ def _check_self_update_helpers() -> None:
     source = CHECKS_DIR / "self_update.py"
     orphaned = _unreachable_check_helpers(ast.parse(source.read_text(encoding="utf-8")), "_test_self_update")
     assert_true(not orphaned, "self-update helpers unreachable from their entrypoint: " + ", ".join(sorted(orphaned)))
-    for filename in ("jobs.py", "workspace_migration.py", "native_update_gate.py"):
+    for filename in ("jobs.py", "workspace_migration.py", "native_update_gate.py", "facts.py", "verify_tests.py"):
         tree = ast.parse((CHECKS_DIR / filename).read_text(encoding="utf-8"))
         roots = [node.name for node in tree.body if isinstance(node, ast.FunctionDef) and node.name.startswith("_test_")]
         orphaned = _unreachable_check_helpers(tree, roots)

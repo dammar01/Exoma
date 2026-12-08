@@ -7,6 +7,7 @@ import shutil
 import sys
 import tempfile
 import time
+from contextlib import contextmanager
 from pathlib import Path
 
 from exoma.core.evidence import verify_tests
@@ -74,83 +75,13 @@ def _test_verify_runtime_tests() -> None:
     _check_first_run_diagnostics()
     _check_diagnostic_limits_and_errors()
     _check_diagnostic_session_isolation()
-    python = f'"{sys.executable}"'
-    root = _workspace([f"{python} -c"])
-    try:
-        for snapshots, reason in (((None, "after"), "identity_before_unavailable"),
-                                  (("before", None), "identity_after_unavailable"),
-                                  (("before", "after"), "inputs_changed_during_test")):
-            values = iter(snapshots)
-            out = verify_tests.run_tests(root, {"commands": [f"{python} -c pass"]}, identity=lambda: next(values))
-            assert_true(out[0]["fingerprint"] is None and out[0]["fingerprint_reason"] == reason,
-                        "unbound test outcomes must explain unavailable versus changed inputs")
-        # --- green tests and a clean review: pass ------------------------------------------
-        _request(root, {"commands": [f"{python} -c pass"], "reason": "covers the change"})
-        result, verdict = _verify(root)
-        assert_true(
-            verdict["verdict"] == "pass" and "runtime:" in result["content"],
-            f"green tests and a clean review derive pass: {verdict['verdict']}\n{result['content']}",
-        )
-        assert_true(
-            not verify_tests.request_path(root, "s1").exists(),
-            "the request is consumed, so a later verify never reruns an old choice",
-        )
-        runtime = result["meta"]["runtime_tests"]
-        assert_true(
-            runtime["requested"] and [o["status"] for o in runtime["outcomes"]] == ["passed"],
-            f"the outcome rides on the result meta: {runtime}",
-        )
-
-        # --- a failing test is a blocking finding, whatever the review said ---------------
-        _request(root, {"commands": [f"{python} -c exit(3)"], "reason": "covers the change"})
-        result, verdict = _verify(root)
-        assert_true(
-            verdict["verdict"] == "fail" and verdict["declared_verdict"] == "NEEDS FIX",
-            f"a red test fails the verify: {verdict}",
-        )
-        assert_true("exited 3" in result["content"], "the finding names the exit code")
-
-        # --- no request: a gap, never a silent pass ----------------------------------------
-        result, verdict = _verify(root)
-        assert_true(
-            verdict["verdict"] == "incomplete" and "no test request" in result["content"],
-            f"a verify without a test request is incomplete: {verdict['verdict']}",
-        )
-
-        # --- nothing to test, said with a reason: pass --------------------------------------
-        _request(root, {"commands": [], "reason": "documentation only"})
-        result, verdict = _verify(root)
-        assert_true(
-            verdict["verdict"] == "pass" and "documentation only" in result["content"],
-            f"an explicit 'no test covers this' keeps the review's verdict: {verdict['verdict']}",
-        )
-
-        # --- refused: outside the allowlist, or shell syntax ---------------------------------
-        _request(root, {"commands": ["git status", f"{python} -c pass && whoami"], "reason": "r"})
-        result, verdict = _verify(root)
-        statuses = [(o["status"], o["detail"]) for o in result["meta"]["runtime_tests"]["outcomes"]]
-        assert_true(
-            [s for s, _ in statuses] == ["refused", "refused"]
-            and "verify_test_commands" in statuses[0][1]
-            and "shell" in statuses[1][1]
-            and verdict["verdict"] == "incomplete",
-            f"a command outside the allowlist or with shell syntax never runs, and is a gap: {statuses}",
-        )
-    finally:
-        shutil.rmtree(root, ignore_errors=True)
-
-    # --- an empty allowlist (the default) runs nothing ---------------------------------------
-    root = _workspace([])
-    try:
-        _request(root, {"commands": [f"{python} -c pass"], "reason": "r"})
-        result, verdict = _verify(root)
-        assert_true(
-            result["meta"]["runtime_tests"]["outcomes"][0]["status"] == "refused"
-            and verdict["verdict"] == "incomplete",
-            "with no allowlist configured, no requested command runs",
-        )
-    finally:
-        shutil.rmtree(root, ignore_errors=True)
+    _check_unbound_outcomes_name_their_reason()
+    _check_green_run_passes_and_consumes_request()
+    _check_failing_test_fails_the_verify()
+    _check_missing_request_is_incomplete()
+    _check_empty_commands_with_reason_pass()
+    _check_refused_commands_never_run()
+    _check_empty_allowlist_runs_nothing()
 
     _check_request_text_cannot_forge_sections()
     _check_quoted_marker_does_not_split_review()
@@ -168,6 +99,114 @@ def _test_verify_runtime_tests() -> None:
         _check_linux_zombie_state()
     _check_inherited_output_deadlines()
     _check_attached_windows_console()
+
+
+@contextmanager
+def _scratch_workspace(prefixes: list[str]):
+    """A `_workspace` with these allowlist prefixes, removed afterwards."""
+    root = _workspace(prefixes)
+    try:
+        yield root
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+
+
+def _check_unbound_outcomes_name_their_reason() -> None:
+    """A test outcome that cannot be bound to the tree says whether inputs were unreadable or changed."""
+    python = f'"{sys.executable}"'
+    with _scratch_workspace([f"{python} -c"]) as root:
+        for snapshots, reason in (((None, "after"), "identity_before_unavailable"),
+                                  (("before", None), "identity_after_unavailable"),
+                                  (("before", "after"), "inputs_changed_during_test")):
+            values = iter(snapshots)
+            out = verify_tests.run_tests(root, {"commands": [f"{python} -c pass"]}, identity=lambda: next(values))
+            assert_true(out[0]["fingerprint"] is None and out[0]["fingerprint_reason"] == reason,
+                        "unbound test outcomes must explain unavailable versus changed inputs")
+
+
+def _check_green_run_passes_and_consumes_request() -> None:
+    """Green tests and a clean review derive pass, and the request is consumed."""
+    python = f'"{sys.executable}"'
+    with _scratch_workspace([f"{python} -c"]) as root:
+        _request(root, {"commands": [f"{python} -c pass"], "reason": "covers the change"})
+        result, verdict = _verify(root)
+        assert_true(
+            verdict["verdict"] == "pass" and "runtime:" in result["content"],
+            f"green tests and a clean review derive pass: {verdict['verdict']}\n{result['content']}",
+        )
+        assert_true(
+            not verify_tests.request_path(root, "s1").exists(),
+            "the request is consumed, so a later verify never reruns an old choice",
+        )
+        runtime = result["meta"]["runtime_tests"]
+        assert_true(
+            runtime["requested"] and [o["status"] for o in runtime["outcomes"]] == ["passed"],
+            f"the outcome rides on the result meta: {runtime}",
+        )
+
+
+def _check_failing_test_fails_the_verify() -> None:
+    """A failing test is a blocking finding, whatever the review said."""
+    python = f'"{sys.executable}"'
+    with _scratch_workspace([f"{python} -c"]) as root:
+        _request(root, {"commands": [f"{python} -c exit(3)"], "reason": "covers the change"})
+        result, verdict = _verify(root)
+        assert_true(
+            verdict["verdict"] == "fail" and verdict["declared_verdict"] == "NEEDS FIX",
+            f"a red test fails the verify: {verdict}",
+        )
+        assert_true("exited 3" in result["content"], "the finding names the exit code")
+
+
+def _check_missing_request_is_incomplete() -> None:
+    """No test request is a gap, never a silent pass."""
+    with _scratch_workspace([f'"{sys.executable}" -c']) as root:
+        result, verdict = _verify(root)
+        assert_true(
+            verdict["verdict"] == "incomplete" and "no test request" in result["content"],
+            f"a verify without a test request is incomplete: {verdict['verdict']}",
+        )
+
+
+def _check_empty_commands_with_reason_pass() -> None:
+    """Nothing to test, said with a reason, keeps the review's verdict."""
+    python = f'"{sys.executable}"'
+    with _scratch_workspace([f"{python} -c"]) as root:
+        _request(root, {"commands": [], "reason": "documentation only"})
+        result, verdict = _verify(root)
+        assert_true(
+            verdict["verdict"] == "pass" and "documentation only" in result["content"],
+            f"an explicit 'no test covers this' keeps the review's verdict: {verdict['verdict']}",
+        )
+
+
+def _check_refused_commands_never_run() -> None:
+    """A command outside the allowlist, or with shell syntax, never runs and is a gap."""
+    python = f'"{sys.executable}"'
+    with _scratch_workspace([f"{python} -c"]) as root:
+        _request(root, {"commands": ["git status", f"{python} -c pass && whoami"], "reason": "r"})
+        result, verdict = _verify(root)
+        statuses = [(o["status"], o["detail"]) for o in result["meta"]["runtime_tests"]["outcomes"]]
+        assert_true(
+            [s for s, _ in statuses] == ["refused", "refused"]
+            and "verify_test_commands" in statuses[0][1]
+            and "shell" in statuses[1][1]
+            and verdict["verdict"] == "incomplete",
+            f"a command outside the allowlist or with shell syntax never runs, and is a gap: {statuses}",
+        )
+
+
+def _check_empty_allowlist_runs_nothing() -> None:
+    """With an empty allowlist (the default), no requested command runs."""
+    python = f'"{sys.executable}"'
+    with _scratch_workspace([]) as root:
+        _request(root, {"commands": [f"{python} -c pass"], "reason": "r"})
+        result, verdict = _verify(root)
+        assert_true(
+            result["meta"]["runtime_tests"]["outcomes"][0]["status"] == "refused"
+            and verdict["verdict"] == "incomplete",
+            "with no allowlist configured, no requested command runs",
+        )
 
 
 def _check_first_run_diagnostics() -> None:

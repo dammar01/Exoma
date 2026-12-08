@@ -5,6 +5,14 @@
     python tests/run.py --only continuation --only jobs
     python tests/run.py --keep-going       # report every failure, not just the first
 
+While a suite runs, `..` lines say what started, which scenario check finished and how
+long it took, and what is still running after a silence (`--quiet` turns them off).
+What the checks print themselves, often the error paths they exercise on purpose, goes to a
+run log named at the start; a failing check's output is replayed above its FAIL block
+(`--show-output` prints it live instead).
+A failed suite prints the failing check chain, its test file:line and a rerun command
+under its FAIL line, and again, shortened, in the summary at the end.
+
 Why a registry rather than a bare script: the scenario suite is one stateful sequence —
 later assertions read workspaces earlier ones built — so a failure partway through used to
 hide everything behind it, and there was no way to re-run just the part being debugged.
@@ -197,6 +205,12 @@ from tests.checks.replay import _test_fact_replay  # noqa: E402
 from tests.checks.usage_tokens import _test_usage_token_accounting  # noqa: E402
 from tests.checks.redaction import _test_key_pattern_needs_a_left_boundary, _test_redaction_boundary  # noqa: E402
 from tests.checks.registry import _test_every_check_is_registered  # noqa: E402
+from tests.checks.runner_output import (  # noqa: E402
+    _test_runner_failure_report,
+    failure_lines,
+    failure_report,
+    summary_lines,
+)
 from tests.checks.stamp_version import _test_stamp_version_reads_versions_not_addresses  # noqa: E402
 from tests.checks.manifest import (  # noqa: E402
     _run_package_artifacts,
@@ -237,6 +251,7 @@ from tests.checks.workspace import (  # noqa: E402
 )
 from tests.checks.claude_hook_timeouts import check_timeout_observation
 from tests.checks.session_retention import check_retention_preview
+from tests.progress import Progress  # noqa: E402
 from tests.scenario import run_tests  # noqa: E402
 
 # name -> (callable, one-line description). `scenario` runs the standalone checks itself
@@ -246,6 +261,7 @@ SUITES: dict[str, tuple] = {
     "claude-hook-timeouts": (check_timeout_observation, "bounded, project-bound host timeout observations"),
     "session-retention": (check_retention_preview, "session preview remains read-only at the CLI"),
     "registry": (_test_every_check_is_registered, "every check here is reachable from both entry points"),
+    "runner-output": (_test_runner_failure_report, "a failed suite names the failing check, its test line and a rerun command"),
     "research-parser-regressions": (_test_research_parser_regressions, "P01-P12: preserve findings while accepting supported empty-section forms"),
     "research-gate-regressions": (_test_research_gate_regressions, "G01-G04: session authorization, literal command data, and directory scope"),
     "test-isolation": (_test_suite_ignores_the_machine_seed, "test workspaces are seeded from the shipped example, never the machine's provider pick"),
@@ -428,6 +444,10 @@ def main() -> int:
     parser.add_argument("--list", action="store_true", help="print suite names and exit")
     parser.add_argument("--wsl-distro", help="run these same selected suites using python3 in a Windows WSL distribution")
     parser.add_argument("--traceback", action="store_true", help="include a traceback for failed checks")
+    parser.add_argument("--quiet", action="store_true",
+                        help="no progress lines or heartbeat: only PASS/FAIL per suite and the summary")
+    parser.add_argument("--show-output", action="store_true",
+                        help="print each check's own output live instead of filing it in the run log")
     parser.add_argument("--update-artifacts", choices=("handoff", "contained"),
                         help="self-update wheel gate; contained tests stages inside a supervisor, not independence")
     parser.add_argument("--update-report", help="persist update gate report and bounded operation logs")
@@ -513,34 +533,59 @@ def main() -> int:
         print("run with --list to see the names", file=sys.stderr)
         return 2
 
-    failures: list[tuple[str, BaseException]] = []
+    failures: list[tuple[str, dict]] = []  # (suite, failure_report)
+    log_path = None
+    if not args.show_output:
+        stamp = time.strftime("%Y%m%d-%H%M%S")
+        log_path = Path(tempfile.gettempdir()) / "exoma-tests" / f"{stamp}-{os.getpid()}.log"
+        if not args.quiet:
+            print(f"  ..  check output (if any) goes to {log_path}", flush=True)
     for name in selected:
-        run, _ = SUITES[name]
+        run, description = SUITES[name]
         started = time.monotonic()
+        progress = Progress(quiet=args.quiet, log_path=log_path)
         try:
-            run()
+            try:
+                progress.start(name, description)
+                if run is run_tests:
+                    # The sequence is captured check by check, never whole: its own inline
+                    # steps stay live and each check's output is filed under its name.
+                    progress.wrap(sys.modules[run_tests.__module__])
+                    run()
+                else:
+                    progress.call(name, run)
+            finally:
+                progress.stop()
         except BaseException as exc:  # noqa: BLE001 — a failed check is any exception
-            failures.append((name, exc))
+            report = failure_report(name, exc, SUITES)
+            failures.append((name, report))
             if args.traceback:
                 import traceback
                 traceback.print_exc()
-            print(f"  FAIL  {name}  ({type(exc).__name__}: {exc})")
+            print(f"  FAIL  {name}  ({time.monotonic() - started:.1f}s)")
+            for line in failure_lines(report):
+                print(line)
+            sys.stdout.flush()
             if not args.keep_going:
                 break
         else:
-            print(f"  PASS  {name}  ({time.monotonic() - started:.1f}s)")
+            print(f"  PASS  {name}  ({time.monotonic() - started:.1f}s)", flush=True)
 
     if args.record:
         _record_outcome(args.record, selected, failures)
 
     if failures:
+        if log_path is not None and log_path.exists():
+            # Named on failure even under --quiet, where the start line is not printed.
+            print(f"\ncheck output log: {log_path}")
         print(f"\n{len(failures)} of {len(selected)} suite(s) failed:")
         # Preserve stdout for callers, and keep failures at the end of runtime stderr
         # tails even when expected error-path tests emitted their own diagnostics.
         print(f"\n{len(failures)} of {len(selected)} suite(s) failed:", file=sys.stderr)
-        for name, exc in failures:
-            print(f"  - {name}: {type(exc).__name__}: {exc}")
-            print(f"  - {name}: {type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
+        for _, report in failures:
+            for line in summary_lines(report):
+                print(line)
+                print(line, file=sys.stderr, flush=True)
         return 1
     print(f"\ntests: success ({len(selected)} suite(s))")
     return 0

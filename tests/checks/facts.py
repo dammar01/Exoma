@@ -6,6 +6,7 @@ import shutil
 import tempfile
 import threading
 import time
+from contextlib import contextmanager
 from pathlib import Path
 
 from exoma import check
@@ -168,18 +169,42 @@ def _test_anchor_relocation() -> None:
         _shutil.rmtree(root, ignore_errors=True)
 
 
-def _test_fact_selection() -> None:
-    """Every cited anchor must hold, relevance ignores grammar, and eviction keeps value."""
-    import json as _json
-    import shutil as _shutil
-
-    from exoma.core.evidence import fact_store
+@contextmanager
+def _fact_workspace(prefix: str):
+    """A temporary project with an empty .workflow/ directory, removed afterwards."""
     from exoma.core.workspace.workspace_paths import workflow_paths
 
-    root = Path(tempfile.mkdtemp(prefix="facts-select-"))
+    root = Path(tempfile.mkdtemp(prefix=prefix))
     try:
         paths = workflow_paths(root)
         paths["workflow_dir"].mkdir(parents=True, exist_ok=True)
+        yield root, paths
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+
+
+def _test_fact_selection() -> None:
+    """Every cited anchor must hold, relevance ignores grammar, and eviction keeps value.
+
+    One helper per behavior, each in its own workspace, in the order a fact lives:
+    ingest and retrieval, scoring, per-role limits, eviction, then lifecycle and ranking.
+    """
+    _fact_ingest_relevance_and_prune()
+    _fact_relevance_prefers_identifiers()
+    _fact_role_limits()
+    _fact_eviction_archive_and_dedupe()
+    _fact_scope_conflict_and_lifecycle()
+    _fact_rank_decay_and_quarantine()
+
+
+def _fact_ingest_relevance_and_prune() -> None:
+    """A claim is stored only when every citation holds, is found by the identifier it
+    names, and is dropped once one of its anchors goes stale."""
+    import json as _json
+
+    from exoma.core.evidence import fact_store
+
+    with _fact_workspace("facts-select-") as (root, paths):
         (root / "core").mkdir()
         (root / "core" / "store.py").write_text(
             "def fact_store_ingest():\n    pass\nLIMIT = 3\nTHRESHOLD = 5\n", encoding="utf-8"
@@ -252,13 +277,26 @@ def _test_fact_selection() -> None:
             "and prune drops it for the same reason",
         )
 
-        score_id, ids = fact_store.relevance("why `fact_store_ingest` fails", "fact_store_ingest runs", "x.py")
-        score_word, none = fact_store.relevance("why ingest fails", "ingest runs here", "x.py")
-        assert_true(
-            ids == 1 and score_id > score_word and none == 0,
-            f"a shared identifier outweighs a shared word: {score_id} {score_word}",
-        )
 
+def _fact_relevance_prefers_identifiers() -> None:
+    """Relevance scoring: a shared identifier outweighs a shared plain word."""
+    from exoma.core.evidence import fact_store
+
+    score_id, ids = fact_store.relevance("why `fact_store_ingest` fails", "fact_store_ingest runs", "x.py")
+    score_word, none = fact_store.relevance("why ingest fails", "ingest runs here", "x.py")
+    assert_true(
+        ids == 1 and score_id > score_word and none == 0,
+        f"a shared identifier outweighs a shared word: {score_id} {score_word}",
+    )
+
+
+def _fact_role_limits() -> None:
+    """Per-role fact limits: role default, the user's scalar, then a per-role override."""
+    import json as _json
+
+    from exoma.core.evidence import fact_store
+
+    with _fact_workspace("facts-limits-") as (root, paths):
         # Per-role limits, and the scalar override still winning when set.
         assert_true(
             fact_store._policy_limit(root, "reasoning") == 4
@@ -276,6 +314,17 @@ def _test_fact_selection() -> None:
             "a per-role value wins, else the user's scalar, else the default",
         )
 
+
+def _fact_eviction_archive_and_dedupe() -> None:
+    """Over the cap the least valuable fact leaves, archived first and never twice; a
+    quarantined copy wins its duplicate group; load_relevant traces what it served."""
+    import json as _json
+
+    from exoma.core.evidence import fact_store
+
+    with _fact_workspace("facts-evict-") as (root, paths):
+        # The store is truncated below; its data/ directory is otherwise made by a first ingest.
+        paths["facts_store"].parent.mkdir(parents=True, exist_ok=True)
         # Eviction by value: the used fact outlives two newer, never-served ones.
         (root / "a.py").write_text("one_value = 1\ntwo_value = 2\nthree_value = 3\n", encoding="utf-8")
         paths["config"].write_text(_json.dumps({"policies": {"fact_max_facts": 2}}), encoding="utf-8")
@@ -386,11 +435,6 @@ def _test_fact_selection() -> None:
             and all(isinstance(row.get("token_cost"), int) for row in fact_trace),
             f"load_relevant trace records injected and rejected_over_limit items with token_cost: {fact_trace}",
         )
-
-        _fact_scope_conflict_and_lifecycle()
-        _fact_rank_decay_and_quarantine()
-    finally:
-        _shutil.rmtree(root, ignore_errors=True)
 
 
 def _fact_rank_decay_and_quarantine() -> None:

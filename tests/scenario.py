@@ -146,6 +146,7 @@ from tests.checks.provider import (
     _test_provider_selection,
 )
 from tests.checks.registry import _test_every_check_is_registered
+from tests.checks.runner_output import _test_runner_failure_report
 from tests.checks.bundle_sync import (
     _test_bundle_registry_bijection,
     _test_every_shipped_hook_is_a_launcher_and_its_module,
@@ -257,6 +258,7 @@ from tests.checks.support import no_console
 
 def run_tests() -> None:
     _test_every_check_is_registered()
+    _test_runner_failure_report()
     _test_bundle_registry_bijection()
     _test_every_shipped_hook_is_a_launcher_and_its_module()
     _test_stamp_version_reads_versions_not_addresses()
