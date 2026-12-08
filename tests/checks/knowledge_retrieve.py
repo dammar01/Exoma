@@ -77,6 +77,39 @@ def _test_knowledge_retrieval() -> None:
             f"knowledge trace emits claim-level branch/commit/tokens without mutating fingerprint: {k_trace}",
         )
 
+        # A character budget keeps whole claims in order and traces the rest as over limit.
+        import json as _json
+
+        entry = first[0]
+        frame = len(_json.dumps({**entry, "claims": []}, ensure_ascii=False))
+        first_claim = len(_json.dumps(entry["claims"][0], ensure_ascii=False)) + 2
+
+        def budgeted(max_chars: int):
+            trace: list[dict] = []
+            loaded = retrieve.load_relevant(
+                root, "authentication payments", production_ref="main", trace=trace, max_chars=max_chars
+            )
+            return loaded, {item["knowledge_id"]: item["decision"] for item in trace}
+
+        unlimited, _ = budgeted(0)
+        roomy, _ = budgeted(100_000)
+        assert_true(
+            knowledge_fingerprint(unlimited) == first_identity == knowledge_fingerprint(roomy),
+            "no budget, or one the entries fit, changes nothing",
+        )
+        one, one_trace = budgeted(frame + first_claim)
+        assert_true(
+            [c["id"] for c in one[0]["claims"]] == ["c1"]
+            and one_trace == {"knowledge:auth#c1": "injected", "knowledge:auth#c2": "rejected_over_limit"}
+            and knowledge_fingerprint(one) != first_identity,
+            f"the claim past the budget is dropped whole and traced: {one} {one_trace}",
+        )
+        none, none_trace = budgeted(frame - 1)
+        assert_true(
+            none == [] and set(none_trace.values()) == {"rejected_over_limit"},
+            f"a document whose frame does not fit is dropped: {none} {none_trace}",
+        )
+
         (root / "auth.py").write_text("def authenticate():\n    return 'b'\n", encoding="utf-8")
         dirty = load()
         assert_true(git.head_commit(root) == baseline, "HEAD did not change")

@@ -148,6 +148,7 @@ def load_relevant(
     production_ref: str,
     limit: int = DEFAULT_LIMIT,
     trace: list[dict] | None = None,
+    max_chars: int = 0,
 ) -> list[dict]:
     """The knowledge entries worth putting in front of a delegated call.
 
@@ -156,6 +157,11 @@ def load_relevant(
     being used. `trace`, when given, captures considered/rejected/injected items with
     branch, head, freshness, applicability, and estimated token cost without altering the
     returned entry structure or `knowledge_fingerprint`.
+
+    `max_chars` > 0 budgets the serialized entries in rank order. Claims are kept in
+    order until the next one would not fit; the rest of that document and every later
+    one are dropped whole and traced `rejected_over_limit`. Trimming happens here, before
+    the caller fingerprints the entries, so the reuse hash matches what the agent read.
     """
     branch = git.current_branch(project_root)
     head = git.head_commit(project_root)
@@ -332,6 +338,9 @@ def load_relevant(
 
     scored.sort(key=lambda pair: pair[0])
     selected = scored[:limit]
+    over_budget: list[tuple[tuple, dict, dict]] = []
+    if max_chars > 0:
+        selected, over_budget = _apply_char_budget(selected, max_chars)
     if trace is not None:
         def _emit_claim_traces(entry: dict, meta: dict, *, decision: str, injected: bool) -> None:
             retained_claims = meta.get("retained") or []
@@ -375,9 +384,53 @@ def load_relevant(
 
         for _, entry, meta in selected:
             _emit_claim_traces(entry, meta, decision="injected", injected=True)
-        for _, entry, meta in scored[limit:]:
+        for _, entry, meta in over_budget + scored[limit:]:
             _emit_claim_traces(entry, meta, decision="rejected_over_limit", injected=False)
     return [entry for _score_value, entry, _meta in selected]
+
+
+def _apply_char_budget(
+    selected: list[tuple[tuple, dict, dict]], max_chars: int
+) -> tuple[list[tuple[tuple, dict, dict]], list[tuple[tuple, dict, dict]]]:
+    """Split ranked entries into what fits `max_chars` (serialized) and what does not.
+
+    A document's frame (everything but its claims) must fit before any of its claims do;
+    claims then go in order while they fit. The first claim that does not fit closes the
+    budget: it, the rest of its document, and every later document are returned as
+    dropped, with `retained` kept parallel to `claims` for the trace.
+    """
+    kept: list[tuple[tuple, dict, dict]] = []
+    dropped: list[tuple[tuple, dict, dict]] = []
+    remaining = max_chars
+    closed = False
+    for rank, entry, meta in selected:
+        claims = list(entry.get("claims") or [])
+        retained = list(meta.get("retained") or [])
+        if closed:
+            dropped.append((rank, entry, meta))
+            continue
+        frame = len(json.dumps({**entry, "claims": []}, ensure_ascii=False))
+        if frame > remaining:
+            closed = True
+            dropped.append((rank, entry, meta))
+            continue
+        used = frame
+        fit = 0
+        for claim in claims:
+            size = len(json.dumps(claim, ensure_ascii=False)) + 2  # separator
+            if used + size > remaining:
+                closed = True
+                break
+            used += size
+            fit += 1
+        if fit == 0 and claims:
+            dropped.append((rank, entry, meta))
+            continue
+        remaining -= used
+        kept.append((rank, {**entry, "claims": claims[:fit]}, {**meta, "retained": retained[:fit]}))
+        if fit < len(claims):
+            dropped.append((rank, {**entry, "claims": claims[fit:]}, {**meta, "retained": retained[fit:]}))
+    return kept, dropped
 
 
 def prune_dead_exclusions(project_root: Path, doc: dict) -> dict:

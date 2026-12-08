@@ -701,23 +701,35 @@ def provider_less_browser_run(row: UsageRecord) -> bool:
 
 
 def _split_attribution_events(events: list[dict]) -> tuple[dict[str, str], list[dict]]:
-    """Separate outcome_link verdicts (indexed by correlation_id) from call_attribution rows."""
+    """Separate outcome_link verdicts (indexed by correlation_id) from call_attribution rows.
+
+    The latest verdict wins for every id it names, the verify's own and each linked
+    investigation alike: a chain that failed, was fixed, and then passed ends as `pass`.
+    Links are applied in `recorded_at` order when every link carries one, so two writers
+    interleaving lines cannot reorder a chain; otherwise the stream's own order stands.
+    """
     verify_verdicts: dict[str, str] = {}
     calls: list[dict] = []
+    links: list[dict] = []
     for event in events:
         if not isinstance(event, dict):
             continue
         etype = event.get("event_type") or "call_attribution"
-        cid = event.get("correlation_id") or ""
         if etype == "outcome_link":
-            verdict = event.get("verdict")
-            if cid and isinstance(verdict, str) and verdict:
-                verify_verdicts[cid] = verdict
-                for linked_cid in event.get("linked_correlation_ids") or []:
-                    if isinstance(linked_cid, str) and linked_cid:
-                        verify_verdicts.setdefault(linked_cid, verdict)
+            links.append(event)
         elif etype == "call_attribution":
             calls.append(event)
+    if links and all(isinstance(link.get("recorded_at"), str) and link.get("recorded_at") for link in links):
+        links = sorted(links, key=lambda link: link["recorded_at"])
+    for link in links:
+        cid = link.get("correlation_id") or ""
+        verdict = link.get("verdict")
+        if not (cid and isinstance(verdict, str) and verdict):
+            continue
+        verify_verdicts[cid] = verdict
+        for linked_cid in link.get("linked_correlation_ids") or []:
+            if isinstance(linked_cid, str) and linked_cid:
+                verify_verdicts[linked_cid] = verdict
     return verify_verdicts, calls
 
 
@@ -801,6 +813,7 @@ def knowledge_attribution(project_root, rows: list[dict] | None = None) -> dict:
         "rejected": 0,
         "referenced": 0,
         "used": 0,
+        "shortcut": 0,
         "tokens": 0,
     }
     by_origin: dict[str, dict] = {}
@@ -831,6 +844,7 @@ def knowledge_attribution(project_root, rows: list[dict] | None = None) -> dict:
                     "rejected": 0,
                     "referenced": 0,
                     "used": 0,
+                    "shortcut": 0,
                     "tokens": 0,
                     "decisions": {},
                 },
@@ -856,6 +870,12 @@ def knowledge_attribution(project_root, rows: list[dict] | None = None) -> dict:
                 if used:
                     totals["used"] += 1
                     bucket["used"] += 1
+                    # Used without citing its own source: the answer leaned on the item
+                    # instead of the repository. Only items that name a source carry the
+                    # flag; its absence (facts, older rows) is not a shortcut.
+                    if item.get("source_cited") is False:
+                        totals["shortcut"] += 1
+                        bucket["shortcut"] += 1
 
                 outcome = _resolve_item_outcome(item, linked_verdict)
                 by_outcome[outcome] = by_outcome.get(outcome, 0) + 1
@@ -868,9 +888,38 @@ def knowledge_attribution(project_root, rows: list[dict] | None = None) -> dict:
         **totals,
         "reference_rate": _rate(totals["referenced"], totals["injected"]),
         "use_rate": _rate(totals["used"], totals["injected"]),
+        "shortcut_rate": _rate(totals["shortcut"], totals["used"]),
         "by_origin": dict(sorted(by_origin.items())),
         "by_outcome": dict(sorted(by_outcome.items())),
         "by_reuse_classification": dict(sorted(by_reuse_classification.items())),
+    }
+
+
+def knowledge_attribution_health(project_root) -> dict:
+    """Size of the attribution stream and the feedback failures recorded beside it.
+
+    Every verify and `exoma facts sync` re-reads the whole stream and recomputes fact
+    outcome totals from it, so the stream is never truncated or rotated: its size is the
+    cost that grows. The feedback path is fail-open; a failure there leaves a quality row
+    of kind `attribution_error` instead of passing silently.
+    """
+    path = _stream_path(project_root, KNOWLEDGE_ATTRIBUTION_STREAM_NAME)
+    try:
+        stream_bytes = path.stat().st_size
+    except OSError:
+        stream_bytes = 0
+    from exoma.core.evidence.runtime_io import ATTRIBUTION_ERROR_KIND
+
+    errors = [row for row in load_quality(project_root) if row.get("kind") == ATTRIBUTION_ERROR_KIND]
+    by_stage: dict[str, int] = {}
+    for row in errors:
+        stage = row.get("stage") if isinstance(row.get("stage"), str) else "unknown"
+        by_stage[stage] = by_stage.get(stage, 0) + 1
+    return {
+        "stream_bytes": stream_bytes,
+        "errors": len(errors),
+        "errors_by_stage": dict(sorted(by_stage.items())),
+        "last_error_at": errors[-1].get("recorded_at") if errors else None,
     }
 
 
@@ -941,6 +990,7 @@ def report(project_root) -> dict:
         "facts": fact_lifecycle(rows),
         "fact_store_lifecycle": fact_store_lifecycle(project_root),
         "knowledge_attribution": knowledge_attribution(project_root),
+        "knowledge_attribution_health": knowledge_attribution_health(project_root),
         "provider_cache": provider_cache(rows),
         "provider_threads": provider_threads(rows),
         "by_effort": by_effort(rows),

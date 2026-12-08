@@ -85,6 +85,10 @@ def default_policies() -> dict:
         "knowledge_dir": "docs/project-knowledge",
         # how many promoted knowledge documents may ride along in one delegated prompt.
         "knowledge_relevant_limit": 3,
+        # character budget for the knowledge.json sidecar (summaries plus claims, as
+        # serialized). Whole claims past the budget are dropped, never cut mid-claim.
+        # 0 = no budget: off until measured sidecar sizes justify a number.
+        "knowledge_max_chars": 0,
         # --- hook-consumed (execution-gate.py, status-guard.py; DEC-067) ---
         # hybrid: deterministic gates block (write outside root, write outside an active
         # execution's scope, git commit the user did not ask for) and the done-claim
@@ -389,6 +393,15 @@ def knowledge_relevant_limit(project_root: Path) -> int:
         project_root, "knowledge_relevant_limit", default_policies()["knowledge_relevant_limit"]
     )
     return max(0, int(value))
+
+
+def knowledge_max_chars(project_root: Path) -> int:
+    """policies.knowledge_max_chars, floored at zero (0 = no budget). Bad values read as 0."""
+    value = _policy(project_root, "knowledge_max_chars", default_policies()["knowledge_max_chars"])
+    try:
+        return max(0, int(value))
+    except (TypeError, ValueError):
+        return 0
 
 
 def subagent_fanout_enabled(project_root: Path) -> bool:

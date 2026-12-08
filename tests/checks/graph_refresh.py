@@ -695,6 +695,12 @@ def _check_runtime_lifecycle_refresh() -> None:
             f"non-source edits must not trigger graphify update: {non_src}",
         )
         (root / "app.py").write_text("x = 1\n", encoding="utf-8")
+        # Two writes in a row can share one mtime on a coarse clock, and staleness is a
+        # strict `newer than the graph`. Backdate the graph so the source is newer by
+        # construction rather than by timing.
+        now = time.time()
+        os.utime(root / "graphify-out" / "graph.json", (now - 100, now - 100))
+        os.utime(root / "app.py", (now - 50, now - 50))
         with (
             patch.object(graph_refresh.shutil, "which", return_value="graphify"),
             patch.object(graph_refresh.git, "head_commit", return_value=None),

@@ -1,4 +1,5 @@
 import json
+import re
 import time
 from pathlib import Path
 
@@ -46,6 +47,7 @@ from exoma.utils.redact import redact_value
 from exoma.core.evidence import quick_verify
 from exoma.core.audit.diagnostics import run_sweep
 from exoma.core.evidence.runtime_io import (
+    write_attribution_error,
     write_audit_record,
     write_call_meta,
     write_evidence_sidecars,
@@ -70,7 +72,7 @@ from exoma.core.workspace.runtime_lock import (
 )
 from exoma.core.runtime.agent_output import parse_questions
 from exoma.core.knowledge import retrieve as knowledge_retrieve
-from exoma.core.runtime.config_defaults import auto_verify_after_execute, graph_leads_enabled, knowledge_relevant_limit, production_branch, subagent_fanout_enabled, verify_mode
+from exoma.core.runtime.config_defaults import auto_verify_after_execute, graph_leads_enabled, knowledge_max_chars, knowledge_relevant_limit, production_branch, subagent_fanout_enabled, verify_mode
 from exoma.core.runtime.state import (
     active_chain_correlation,
     active_chain_links,
@@ -78,6 +80,7 @@ from exoma.core.runtime.state import (
     clear_task_chain,
     consume_investigation_correlations,
     fanout_capability,
+    peek_investigation_correlations,
     record_investigation_correlation,
     set_fanout_capability,
     stamp_task_chain,
@@ -238,6 +241,55 @@ def _grounded_block_text(content: str) -> str:
     return "\n".join(captured) if captured else (content or "")
 
 
+# Words too common to show that an answer drew on a knowledge claim. Without them two
+# filler words ("that", "with") were enough to mark a claim referenced.
+_ECHO_STOPWORDS = frozenset(
+    {
+        "about", "after", "also", "been", "before", "being", "both", "does", "each",
+        "every", "from", "have", "here", "into", "just", "more", "most", "must", "only",
+        "other", "same", "should", "some", "such", "than", "that", "their", "them",
+        "then", "there", "these", "they", "this", "those", "through", "used", "uses",
+        "using", "very", "were", "what", "when", "where", "which", "while", "will",
+        "with", "within", "without", "would", "your",
+        "agar", "akan", "atau", "bisa", "dalam", "dari", "dengan", "harus", "jika",
+        "juga", "karena", "oleh", "pada", "saat", "sudah", "tidak", "untuk", "yang",
+    }
+)
+
+
+def _statement_terms(statement: str) -> list[str]:
+    """Distinct content words (length >= 4 after punctuation trim) of a knowledge claim."""
+    terms: list[str] = []
+    for tok in (statement or "").split():
+        term = tok.strip(".,:;()[]{}`'\"").lower()
+        if len(term) >= 4 and term not in _ECHO_STOPWORDS and term not in terms:
+            terms.append(term)
+    return terms
+
+
+def _statement_echo(statement: str, content_lower: str, grounded_lower: str) -> tuple[bool, bool]:
+    """(referenced, used) by whole-word overlap between a claim and the answer.
+
+    A substring test let "test" match "latest"; whole words only. Two distinct terms
+    are needed, or the single one a one-word claim has.
+    """
+    terms = _statement_terms(statement)
+    if not terms:
+        return False, False
+    needed = min(2, len(terms))
+    patterns = [re.compile(r"(?<![\w])" + re.escape(term) + r"(?![\w])") for term in terms]
+    referenced = sum(1 for pat in patterns if pat.search(content_lower)) >= needed
+    used = sum(1 for pat in patterns if pat.search(grounded_lower)) >= needed
+    return referenced, used
+
+
+def _path_cited(path: str, cited_paths: set[str]) -> bool:
+    norm = fact_store._norm_citation_path(path)
+    if not norm:
+        return False
+    return any(p == norm or p.endswith("/" + norm) or norm.endswith("/" + p) for p in cited_paths)
+
+
 def _finalize_attribution(
     items: list[dict],
     content: str,
@@ -285,26 +337,33 @@ def _finalize_attribution(
                 is_ref = fact_store.is_anchor_cited(item.get("file"), item.get("line"), cited)
                 is_used = fact_store.is_anchor_cited(item.get("file"), item.get("line"), grounded_cited)
             elif origin == "promoted_knowledge":
+                source_path_cited = False
                 for src in sources:
-                    if ":" in str(src):
-                        spath, _, sline = str(src).rpartition(":")
-                        if sline.isdigit():
-                            if fact_store.is_anchor_cited(spath, int(sline), cited):
-                                is_ref = True
-                            if fact_store.is_anchor_cited(spath, int(sline), grounded_cited):
-                                is_used = True
-                if not sources and statement:
-                    terms = [
-                        tok.lower()
-                        for tok in statement.split()
-                        if len(tok.strip(".,:;()[]`'\"")) >= 4
-                    ]
-                    if terms:
-                        needed = min(2, len(terms))
-                        if sum(1 for t in terms if t in content_lower) >= needed:
+                    spath, _, sline = str(src).rpartition(":")
+                    if not (spath and sline.isdigit()):
+                        # `path:None` is how retrieval writes a code source with no line;
+                        # the part before the colon is still the path to match.
+                        spath = spath if spath and sline in ("None", "") else str(src)
+                    if _path_cited(spath, cited_paths):
+                        source_path_cited = True
+                    if sline.isdigit() and spath != str(src):
+                        if fact_store.is_anchor_cited(spath, int(sline), cited):
                             is_ref = True
-                        if sum(1 for t in terms if t in grounded_lower) >= needed:
+                        if fact_store.is_anchor_cited(spath, int(sline), grounded_cited):
                             is_used = True
+                echo_ref, echo_used = _statement_echo(statement, content_lower, grounded_lower)
+                if sources:
+                    # Knowledge points at its sources; the evidence must come from them.
+                    # A claim echoed in the grounded block while none of its sources is
+                    # cited anywhere was relied on without being checked: used, and a
+                    # shortcut. Items without sources carry no flag (nothing to check).
+                    item["source_cited"] = bool(is_ref or source_path_cited)
+                    if not item["source_cited"]:
+                        is_ref = is_ref or echo_ref
+                        is_used = is_used or echo_used
+                else:
+                    is_ref = echo_ref
+                    is_used = echo_used
             elif origin == "graph_lead":
                 norm = fact_store._norm_citation_path(item.get("file"))
                 if norm:
@@ -925,6 +984,7 @@ class Executor:
             # purpose — chain state is instrumentation, never a reason a call fails.
             correlation = None
             linked_correlations: list[str] = []
+            session_fallback_links = False
             if command == "plan":
                 correlation = correlation_id_for(project_root, session_id, task)
                 linked_correlations = consume_investigation_correlations(project_root, session_id)
@@ -937,6 +997,13 @@ class Executor:
             elif command in ("execute", "verify"):
                 correlation = active_chain_correlation(project_root, session_id)
                 linked_correlations = active_chain_links(project_root, session_id)
+                if command == "verify" and correlation is None:
+                    # No plan opened a chain. Judge what this session investigated since
+                    # its last verify instead of nothing: the pending explore/analyze ids
+                    # are exactly the calls whose facts the work just verified rested on.
+                    # Read without clearing; they are consumed only once a verdict links.
+                    linked_correlations = peek_investigation_correlations(project_root, session_id)
+                    session_fallback_links = bool(linked_correlations)
             spec = TaskSpec.build(
                 command,
                 task,
@@ -1080,23 +1147,25 @@ class Executor:
                     verdict=payload.get("verdict"),
                     accepted=payload.get("accepted"),
                 )
-                write_knowledge_attribution(project_root, outcome_event.to_dict())
+                linked_written = write_knowledge_attribution(project_root, outcome_event.to_dict())
+                if session_fallback_links and linked_written:
+                    consume_investigation_correlations(project_root, session_id)
                 try:
                     from exoma.core.audit import telemetry as audit_telemetry
 
                     outcomes_by_key = audit_telemetry.fact_outcome_summary(project_root)
                     if outcomes_by_key:
                         fact_store.apply_outcome_feedback(project_root, outcomes_by_key)
-                except Exception:
-                    pass
+                except Exception as exc:
+                    write_attribution_error(project_root, "outcome_feedback", exc)
                 if payload.get("accepted") is True:
                     clear_task_chain(project_root, session_id)
                     graph_refresh.maybe_spawn_refresh(project_root, trigger="verify_pass")
-        except Exception:
+        except Exception as exc:
             # Instrumentation, not the call. Broad on purpose: this runs on the return
             # path of every delegated command, and there is no failure here worth
-            # converting a delivered answer into an error.
-            pass
+            # converting a delivered answer into an error. Recorded, not raised.
+            write_attribution_error(project_root, "record_call", exc)
 
     def _record_failed_call(
         self,
@@ -2187,6 +2256,7 @@ class Executor:
                         production_ref=production_branch(project_root),
                         limit=limit,
                         trace=knowledge_trace,
+                        max_chars=knowledge_max_chars(project_root),
                     ) or None
                     self._attribution_items.extend(knowledge_trace)
                     for kdoc in known_knowledge or []:

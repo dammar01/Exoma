@@ -315,6 +315,23 @@ def record_investigation_correlation(
     except (OSError, ValueError):
         pass
 
+def peek_investigation_correlations(project_root: Path, session_id: str) -> list[str]:
+    """Return pending explore/analyze correlation ids without clearing them.
+
+    A verify with no plan chain links these; it clears them only after its verdict is
+    written, so a verify that ends without a verdict leaves them for the next one.
+    """
+    try:
+        loaded = load_workspace_state(project_root, session_id)
+        pending = [
+            str(x) for x in (loaded["state"].get("investigation_correlations") or [])
+            if isinstance(x, str) and x
+        ]
+        return list(dict.fromkeys(pending))
+    except (OSError, ValueError):
+        return []
+
+
 def consume_investigation_correlations(project_root: Path, session_id: str) -> list[str]:
     """Return and clear pending explore/analyze correlation ids when a plan opens."""
     try:

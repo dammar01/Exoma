@@ -107,9 +107,9 @@ REGISTRY: dict[str, dict] = {
         "denominator": "commands whose final row carries fact counts", "missing": "Commands recorded before the fact fields are counted as unrecorded_commands, never as zeros.",
     },
     "runtime.knowledge_attribution": {
-        "version": 1, "producer": _RUNTIME, "unit": "knowledge item", "statistic": "sum",
-        "definition": "Per-item knowledge/evidence candidates considered, injected or rejected with reasons, referenced/used in output, estimated injected tokens (`chars // 4`), and downstream verify outcome linkage (`helpful_candidate`, `harmful_candidate`, `neutral`, `unattributable`) from `knowledge_attribution.jsonl`. Report key `knowledge_attribution`.",
-        "denominator": "injected items for reference_rate and use_rate", "missing": "Calls before attribution logging leave no rows; non-injected placeholders are excluded from counts.",
+        "version": 2, "producer": _RUNTIME, "unit": "knowledge item", "statistic": "sum",
+        "definition": "Per-item knowledge/evidence candidates considered, injected or rejected with reasons, referenced/used in output (promoted knowledge without sources: two distinct non-stopword terms matched as whole words), shortcuts (sourced knowledge used while none of its sources is cited), estimated injected tokens (`chars // 4`), and downstream verify outcome linkage (`helpful_candidate`, `harmful_candidate`, `neutral`, `unattributable`, `call_failed`) from `knowledge_attribution.jsonl`. The latest verify verdict wins for the verify and every call it links. Report key `knowledge_attribution`.",
+        "denominator": "injected items for reference_rate and use_rate; used items for shortcut_rate", "missing": "Calls before attribution logging leave no rows; non-injected placeholders are excluded from counts; items recorded before `source_cited` existed are never counted as shortcuts.",
     },
     "runtime.context_avoided": {
         "version": 1, "producer": _RUNTIME, "unit": "tokens", "statistic": "sum",

@@ -582,6 +582,10 @@ class KnowledgeAttributionItem:
     score: float | None = None
     lifecycle_status: str | None = None
     conflict_reason: str | None = None
+    # Knowledge that names sources only: whether any source was cited. `False` with
+    # `used` is a shortcut (answered from the claim, not the repository); `None` = no
+    # sources to check, never a shortcut.
+    source_cited: bool | None = None
 
     def to_dict(self) -> dict:
         return asdict(self)

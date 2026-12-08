@@ -1370,7 +1370,7 @@ table differ, fix one of them in the same change.
 | `clean` | local | — | prune jobs, stale/duplicate facts, runtime-lock guards of sessions with no live lock (`sessions/<id>/runtime/lock.guard`; a guard currently held by another process stays). All session directories and provider session records are retained |
 | `inspect` | local | — | list jobs for the current session |
 | `provider` | local | — | read/change the second_agent provider and reasoning effort; picker with no arguments, direct with `<provider> <model> [effort] [routes]` |
-| `report` | local | — | summary of the workspace quality stream (`quality.jsonl`), including `e2e` (runs), `e2e.drafts` (drafts), and `graph_refresh` (lifecycle and Stop hook graph cost per outcome), and from `usage.jsonl`: `evidence_reuse` (explore/analyze/plan commands served by a stored artifact divided by commands eligible for reuse, continuations counted once; `by_outcome` breaks it down per `reuse_outcome`: `hit`, `no_prior`, `context_changed`, `stale`, `low_quality`, `unreadable`, `error`, `not_offered`, `disabled`, and `unrecorded` for rows before contract v3; `by_classification` maps lookups to `exact_context_reuse`, `stale_context`, `context_changed`, `no_prior_evidence`, `cache_miss`), `facts` (fact lifecycle summed per exploration/reasoning command: `candidates`, `injected`, `rejected_stale`, `rejected_irrelevant`, `ingested`, `ingest_rejected`, `injection_rate`, `stale_rate`; commands recorded before agent-workflow 3.9.0 count as `unrecorded_commands`), `knowledge_attribution` (claim-level promoted knowledge, facts, graph leads, and evidence reuse attribution with `explore`/`analyze` chain linkage), `provider_cache` (cached-input share of the provider's measured input: `all`, `first_call`, `continuation`, `fresh_thread`, `resumed_thread`; rows whose adapter does not report `resumed` are not included in the two thread buckets), `provider_threads` (per provider: `resumed`, `fresh`, `unknown`, and `thread_changed` = a resume call answered in a different thread, a sign the session lost state; rows before contract v3 are not counted), `by_effort` (per `<command>/<effort>`: command count, median duration, median input/output tokens — each median only from commands whose value was measured, unmeasured output is not counted as zero; `default` = no effort flag; rows before contract v3 are not counted), and `graph_leads` (`graph_status` per command, `refreshing_by_command`, median/max `graph_ms`); and from `tasks.jsonl`: `tasks` (see [Task telemetry](#task-telemetry)); and `provenance` (metric registry version, version of each `runtime.*` metric, tool commit, stream content hash — definitions in [`docs/evaluation/metrics.md`](evaluation/metrics.md)) |
+| `report` | local | — | summary of the workspace quality stream (`quality.jsonl`), including `e2e` (runs), `e2e.drafts` (drafts), and `graph_refresh` (lifecycle and Stop hook graph cost per outcome), and from `usage.jsonl`: `evidence_reuse` (explore/analyze/plan commands served by a stored artifact divided by commands eligible for reuse, continuations counted once; `by_outcome` breaks it down per `reuse_outcome`: `hit`, `no_prior`, `context_changed`, `stale`, `low_quality`, `unreadable`, `error`, `not_offered`, `disabled`, and `unrecorded` for rows before contract v3; `by_classification` maps lookups to `exact_context_reuse`, `stale_context`, `context_changed`, `no_prior_evidence`, `cache_miss`), `facts` (fact lifecycle summed per exploration/reasoning command: `candidates`, `injected`, `rejected_stale`, `rejected_irrelevant`, `ingested`, `ingest_rejected`, `injection_rate`, `stale_rate`; commands recorded before agent-workflow 3.9.0 count as `unrecorded_commands`), `knowledge_attribution` (claim-level promoted knowledge, facts, graph leads, and evidence reuse attribution with `explore`/`analyze` linkage; `by_outcome` adds `call_failed`; `shortcut`/`shortcut_rate` count used promoted knowledge whose sources are named but none is cited — see [Fact lifecycle](#fact-lifecycle)), `knowledge_attribution_health` (`stream_bytes` of `knowledge_attribution.jsonl`, `errors`, `errors_by_stage`, `last_error_at` from `attribution_error` quality rows), `provider_cache` (cached-input share of the provider's measured input: `all`, `first_call`, `continuation`, `fresh_thread`, `resumed_thread`; rows whose adapter does not report `resumed` are not included in the two thread buckets), `provider_threads` (per provider: `resumed`, `fresh`, `unknown`, and `thread_changed` = a resume call answered in a different thread, a sign the session lost state; rows before contract v3 are not counted), `by_effort` (per `<command>/<effort>`: command count, median duration, median input/output tokens — each median only from commands whose value was measured, unmeasured output is not counted as zero; `default` = no effort flag; rows before contract v3 are not counted), and `graph_leads` (`graph_status` per command, `refreshing_by_command`, median/max `graph_ms`); and from `tasks.jsonl`: `tasks` (see [Task telemetry](#task-telemetry)); and `provenance` (metric registry version, version of each `runtime.*` metric, tool commit, stream content hash — definitions in [`docs/evaluation/metrics.md`](evaluation/metrics.md)) |
 | `audit` | local | — | read the session's `audit.jsonl` |
 | `graph-meta` | local | — | graphify snapshot status: fresh, stale, or absent |
 | `explore` | delegated | yes | codebase map, entry points, owners |
@@ -1444,6 +1444,17 @@ use `await` as in the example above. `sweep` and other local commands finish dir
 
 `--prompt-file` avoids shell escaping problems with long or multi-line tasks — a problem that takes a different shape in PowerShell and in POSIX shells.
 
+### `exoma facts`
+
+Inspects and repairs the [fact lifecycle](#fact-lifecycle). Every subcommand takes
+`--work-dir`/`-w` (default: cwd) and `--pretty`, and prints one JSON object.
+
+| Subcommand | Effect |
+|---|---|
+| `exoma facts status` | read-only: `stored`, `demotion_candidates`, and per fact `key`, `claim`, `file`, `line`, `origin`, `branch`, `status`, `conflict_reason`, `outcome_stats`, `history_count` |
+| `exoma facts sync` | recomputes outcome totals from `knowledge_attribution.jsonl` and applies demotion/recovery, as a verify with a verdict does; prints `updated`, `demoted`, `recovered` |
+| `exoma facts recover <key> [--reason <text>]` | sets the fact to `active`, clears its `conflict_reason`, and restarts its effective counts from the current totals, so past outcomes do not demote it again. `<key>` is the full key or a unique prefix; an unknown or ambiguous one exits `1` with `ok: false`. `--reason` defaults to `manual_recovery` and is kept in the fact's history |
+
 ---
 
 ## Configuration
@@ -1479,6 +1490,11 @@ The following keys actually change the Python runtime's (or a shipped hook's) be
 | `policies.fact_recurrence_threshold` | `5` | number of **other** sessions that must report a claim before it is promoted |
 | `policies.fact_max_claim_chars` | `400` | longer claims are refused at ingest, never truncated |
 | `policies.fact_max_facts` | `500` | fact store ceiling; past it the least-used, least-recently-used facts are evicted first |
+| `policies.fact_scope_strict` | `true` | serve a fact only on a branch it applies to: not on a branch its `scope.excluded_branches` names, and not on another branch than the one it was recorded on unless that was `main`/`master` or the fact is user-provided. Refused facts are traced `rejected_scope` |
+| `policies.fact_demotion_enabled` | `true` | let verify outcomes move a fact between `active` and `demotion_candidate` (see [Fact lifecycle](#fact-lifecycle)) |
+| `policies.fact_demotion_min_harmful` | `3` | `harmful_candidate` outcomes, since the fact last became active, that demote it |
+| `policies.fact_demotion_score_penalty` | `0.5` | share taken off a demoted fact's relevance score before the `fact_min_relevance` floor applies |
+| `policies.fact_demotion_recovery_helpful` | `1` | effective `helpful_candidate` outcomes that restore a demoted fact when the latest outcome is helpful. Counted from the fact's baseline, which only a recovery resets, so helpful outcomes from before the demotion count too |
 | `policies.enforcement` | `"hybrid"` | the `execution-gate` / `status-guard` hooks: `hybrid` blocks the deterministic gates and warns on an `[EXECUTION RESULT]` that claims more than not_run, `warn` only reports, `off` disables both |
 | `policies.write_allowed_outside_root` | `[]` | paths outside the project root a Write/Edit may land in, beyond the temp dir and `~/.claude` |
 | `policies.graph_leads_enabled` | `true` | inject a shortlist from `graphify-out/graph.json` |
@@ -1486,6 +1502,7 @@ The following keys actually change the Python runtime's (or a shipped hook's) be
 | `policies.production_branch` | `"main"` | the only branch where `promote-write` will write. Promoted knowledge describes what is live; a hypothesis from a feature branch must not enter the shared repo carrying that authority |
 | `policies.knowledge_dir` | `"docs/project-knowledge"` | location of knowledge documents, relative to the project root; an absolute path, `..`, or a symlink resolving outside the root is refused (`knowledge_path_escape`). The only workflow artifact that is **tracked in Git** — its whole value lies in being shareable |
 | `policies.knowledge_relevant_limit` | `3` | maximum knowledge documents included in one delegated prompt. `0` turns off the knowledge sidecar |
+| `policies.knowledge_max_chars` | `0` | character budget for the knowledge sidecar, measured on the serialized documents in rank order. A document's frame must fit, then its claims go in order while they fit; the first claim that does not fit, the rest of its document and every later document are dropped whole (never cut mid-claim) and traced `rejected_over_limit`. Applied before the reuse fingerprint. `0` = no budget |
 
 `commands.auto_verify_after_execute` is read and returned in `meta.policy`; main_agent acts on it. The execute path itself is runtime state since agent-workflow 3.9.0 — see [Plan and execution state](#plan-and-execution-state).
 
@@ -2209,6 +2226,40 @@ The current session is excluded from the recurrence count. Without that, a fact 
 Each fact is anchored to the content hash of its `file:line` line. When that line changes, the fact is considered stale when read and is never served as fresh.
 
 Two claims are merged only when **all** guards agree: same `file`, same `category`, identical `anchor_hash`, same negation polarity, Jaccard similarity ≥ 0.5, and both claims ≥ 6 words. One guard refuses → both are kept. Duplicates are cheap; a lost fact cannot be recovered.
+
+### Fact lifecycle
+
+Each stored fact carries a `lifecycle`: `status`, `outcome_stats` (`helpful`, `harmful`,
+`neutral`, `unattributable`), the baselines its effective counts start from, and a bounded
+history of status changes with time, reason and actor. Nothing is deleted by it; every change can
+be undone with `exoma facts recover`.
+
+- **Outcomes.** Every delegated call records which items it was served and whether the answer
+  referenced them (cited anywhere) or used them (cited in the grounded block) in
+  `.workflow/data/knowledge_attribution.jsonl`. A verify with a verdict writes an `outcome_link`
+  naming the calls it judges: its plan chain's calls and the `explore`/`analyze` calls that plan
+  consumed or, with no plan chain, the session's `explore`/`analyze` calls since its last verify
+  (they are consumed once the verdict is written; a verify without a verdict links nothing). The
+  latest verdict wins for every call it names. A served fact is then `helpful_candidate` (pass and
+  referenced or used), `harmful_candidate` (fail and referenced or used), `neutral` (served but
+  neither), `unattributable` (no linked verdict), or `call_failed` (the call itself failed; never
+  counted toward demotion). Calls served from evidence reuse do not inject facts and record no
+  fact outcome.
+- **Demotion.** After each verify with a verdict, and on `exoma facts sync`, outcome totals are
+  recomputed from the whole stream. An `active` fact with at least `fact_demotion_min_harmful`
+  effective harmful outcomes, and either no helpful ones or a latest harmful outcome that
+  outnumbers the helpful ones by that margin, becomes `demotion_candidate`. Its relevance score is
+  cut by `fact_demotion_score_penalty` before the floor, so it is served only when the task matches
+  it strongly; a drop is traced `rejected_demoted`.
+- **Recovery.** A demoted fact returns to `active` once it has `fact_demotion_recovery_helpful`
+  effective helpful outcomes and the latest is helpful, or by `exoma facts recover`.
+- **`quarantined`** is reserved: a quarantined fact is never served and is evicted first, but no
+  runtime path sets the status today, and `conflict_reason` is likewise only read and cleared.
+- **The stream is never truncated or rotated.** Totals are recomputed from all of it, so a
+  shortened stream would silently lower counts. `report` shows its size and the attribution
+  failures recorded beside it under `knowledge_attribution_health`; the feedback path stays
+  fail-open, and a failure there writes a `quality.jsonl` row of kind `attribution_error`
+  (`stage`: `write_attribution`, `outcome_feedback`, `record_call`, `fact_history`).
 
 ## Plan and execution state
 

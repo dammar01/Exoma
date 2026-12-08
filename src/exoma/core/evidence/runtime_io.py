@@ -331,22 +331,57 @@ def write_usage_record(project_root: Path, record: dict) -> None:
     _append_stream(project_root, USAGE_STREAM_NAME, record)
 
 
-def write_knowledge_attribution(project_root: Path, record: dict) -> None:
+ATTRIBUTION_ERROR_KIND = "attribution_error"
+
+
+def write_attribution_error(project_root: Path, stage: str, error: object) -> None:
+    """Record a failure on the attribution/feedback path as a quality row. Never raises.
+
+    That path stays fail-open: it observes the call and must not fail it. Fail-open is not
+    the same as silent, though; a lifecycle that stops learning should leave a trace that
+    `exoma report` can count. The row goes to the quality stream, not the attribution
+    stream that may be the one failing, and existing quality readers filter by `kind`.
+    """
+    try:
+        from datetime import datetime, timezone
+
+        detail = error if isinstance(error, str) else f"{type(error).__name__}: {error}"
+        _append_stream(
+            project_root,
+            QUALITY_STREAM_NAME,
+            {
+                "kind": ATTRIBUTION_ERROR_KIND,
+                "recorded_at": datetime.now(timezone.utc).isoformat(),
+                "stage": str(stage),
+                "error": str(detail)[:300],
+            },
+        )
+    except Exception:
+        pass
+
+
+def write_knowledge_attribution(project_root: Path, record: dict) -> bool:
     """Append one per-call knowledge attribution or outcome-link record. Fail-open.
 
     Redacts before append so item reasons/claims/paths never leak credential-shaped text.
+    Returns write success; a failed write is also recorded as an `attribution_error`.
     """
     try:
         cleaned, _ = redact_value(record)
-        if isinstance(cleaned, dict):
-            _append_stream(
-                project_root,
-                KNOWLEDGE_ATTRIBUTION_STREAM_NAME,
-                cleaned,
-                guard_newline=True,
-            )
-    except Exception:
-        pass
+        if not isinstance(cleaned, dict):
+            write_attribution_error(project_root, "write_attribution", "redacted record is not an object")
+            return False
+        if _append_stream(
+            project_root,
+            KNOWLEDGE_ATTRIBUTION_STREAM_NAME,
+            cleaned,
+            guard_newline=True,
+        ):
+            return True
+        write_attribution_error(project_root, "write_attribution", "stream append failed")
+    except Exception as exc:
+        write_attribution_error(project_root, "write_attribution", exc)
+    return False
 
 
 def append_fact_history(project_root: Path, record: dict) -> bool:
@@ -360,8 +395,8 @@ def append_fact_history(project_root: Path, record: dict) -> bool:
                 cleaned,
                 guard_newline=True,
             )
-    except Exception:
-        pass
+    except Exception as exc:
+        write_attribution_error(project_root, "fact_history", exc)
     return False
 
 

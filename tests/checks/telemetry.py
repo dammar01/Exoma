@@ -624,6 +624,241 @@ def _test_telemetry_metrics() -> None:
     _torn_row_is_skipped_not_fatal()
     _torn_multibyte_row_is_skipped_not_fatal()
     _knowledge_attribution_end_to_end()
+    _latest_verdict_wins_for_linked_calls()
+    _verify_without_plan_links_session_investigations()
+    _shortcut_counts_sourced_knowledge_used_without_its_source()
+    _knowledge_echo_needs_whole_content_words()
+    _attribution_failures_leave_a_quality_row()
+
+
+def _attr_call(cid: str, items: list[dict], recorded_at: str = "2026-12-01T00:00:00+00:00") -> dict:
+    return {
+        "event_type": "call_attribution",
+        "correlation_id": cid,
+        "recorded_at": recorded_at,
+        "command": "explore",
+        "ok": True,
+        "items": items,
+    }
+
+
+def _attr_link(cid: str, linked: list[str], verdict: str, recorded_at: str) -> dict:
+    return {
+        "event_type": "outcome_link",
+        "correlation_id": cid,
+        "linked_correlation_ids": linked,
+        "recorded_at": recorded_at,
+        "command": "verify",
+        "verdict": verdict,
+    }
+
+
+def _latest_verdict_wins_for_linked_calls() -> None:
+    """Fail, fix, pass: the investigation a chain linked ends helpful, not harmful."""
+    fact_item = {
+        "knowledge_id": "fact:k1",
+        "source_origin": "fact",
+        "injected": True,
+        "used": True,
+        "referenced": True,
+        "outcome": "unattributable",
+    }
+    call = _attr_call("exp-1", [fact_item])
+    fail = _attr_link("chain-1", ["exp-1"], "fail", "2026-12-01T01:00:00+00:00")
+    passed = _attr_link("chain-1", ["exp-1"], "pass", "2026-12-01T02:00:00+00:00")
+    with tempfile.TemporaryDirectory(prefix="attr-latest-") as tmp:
+        root = Path(tmp)
+        for rows in ([call, fail, passed], [call, passed, fail]):
+            summary = telemetry.fact_outcome_summary(root, rows=rows)
+            ka = telemetry.knowledge_attribution(root, rows=rows)
+            assert_true(
+                summary.get("k1", {}).get("helpful_candidate") == 1
+                and summary.get("k1", {}).get("harmful_candidate") == 0
+                and ka["by_outcome"] == {"helpful_candidate": 1},
+                f"the latest verdict by recorded_at wins for a linked call: {summary} {ka['by_outcome']}",
+            )
+        undated = [call, dict(fail, recorded_at=""), dict(passed, recorded_at="")]
+        summary = telemetry.fact_outcome_summary(root, rows=undated)
+        assert_true(
+            summary.get("k1", {}).get("helpful_candidate") == 1,
+            f"without timestamps the stream order decides, last line winning: {summary}",
+        )
+
+
+def _verify_without_plan_links_session_investigations() -> None:
+    """explore then verify with no plan between: the explore's facts get the verdict."""
+    import os
+
+    from exoma.core.evidence import fact_store
+    from exoma.core.provider.executor import Executor
+    from exoma.core.runtime.state import ensure_workflow_workspace, peek_investigation_correlations
+    from tests.checks.continuation import _ScriptedAdapter, _VERIFICATION, _session
+
+    root = Path(tempfile.mkdtemp(prefix="aw-attr-noplan-"))
+    try:
+        ensure_workflow_workspace(root, os.getenv("AGENT_PATH"))
+        (root / "store.py").write_text("LIMIT = 3\n", encoding="utf-8")
+        fact_store.ingest(
+            root,
+            "durable_facts:\n- [config] `LIMIT` caps store queries [store.py:1]\n",
+            "seed",
+        )
+        cited = (
+            "[EVIDENCE]\nconfidence: high\n\n"
+            "grounded:\n- `LIMIT` caps store queries [store.py:1]\n\n"
+            "[DIGEST]\nsummary: checked LIMIT\nkey_findings:\n- limit=3\n"
+            "recommended_next_action: proceed\nconfidence: high\n"
+        )
+        sess = _session()
+        explored = Executor(adapter=_ScriptedAdapter([cited])).execute(
+            "explore", "inspect `LIMIT` in store", sess, str(root)
+        )
+        assert_true(explored.get("ok") is True, f"explore call succeeded: {explored}")
+        assert_true(
+            len(peek_investigation_correlations(root, sess["session_id"])) == 1,
+            "the explore is pending for the next plan or verify",
+        )
+
+        def _verify() -> None:
+            verify_exec = Executor()
+            verify_exec._last_call_meta = {"prompt_id": "p-verify", "provider": "opencode", "role": "verification"}
+            verify_exec._finalize_runtime_result(
+                {"ok": True, "content": _VERIFICATION, "meta": {}},
+                root,
+                "verify",
+                "verify the LIMIT change",
+                sess["session_id"],
+                {"session_reset": False},
+                False,
+            )
+
+        _verify()
+        outcomes = telemetry.fact_outcome_summary(root)
+        assert_true(
+            any(v.get("helpful_candidate", 0) == 1 for v in outcomes.values()),
+            f"a verify without a plan links the session's pending explore: {outcomes}",
+        )
+        assert_true(
+            peek_investigation_correlations(root, sess["session_id"]) == [],
+            "a verdict consumes the investigations it judged",
+        )
+        _verify()
+        outcomes = telemetry.fact_outcome_summary(root)
+        assert_true(
+            all(v.get("helpful_candidate", 0) == 1 for v in outcomes.values()),
+            f"a second verify judges only what came after the first: {outcomes}",
+        )
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+
+
+def _shortcut_counts_sourced_knowledge_used_without_its_source() -> None:
+    base = {"source_origin": "promoted_knowledge", "injected": True, "referenced": True, "used": True}
+    rows = [
+        _attr_call(
+            "c-1",
+            [
+                dict(base, knowledge_id="knowledge:a#1", source_cited=False),
+                dict(base, knowledge_id="knowledge:a#2", source_cited=True),
+                dict(base, knowledge_id="knowledge:b#1"),
+                {"knowledge_id": "fact:k", "source_origin": "fact", "injected": True, "used": True},
+            ],
+        )
+    ]
+    with tempfile.TemporaryDirectory(prefix="attr-shortcut-") as tmp:
+        ka = telemetry.knowledge_attribution(Path(tmp), rows=rows)
+    assert_true(
+        ka["shortcut"] == 1
+        and ka["by_origin"]["promoted_knowledge"]["shortcut"] == 1
+        and ka["by_origin"]["fact"]["shortcut"] == 0
+        and ka["shortcut_rate"] == 0.25,
+        f"only a used item that names sources and cites none is a shortcut: {ka}",
+    )
+
+
+def _knowledge_echo_needs_whole_content_words() -> None:
+    from exoma.core.provider.executor import _finalize_attribution, _statement_echo
+
+    assert_true(
+        _statement_echo("that is with the latest data", "that thing with stuff", "") == (False, False),
+        "stopwords alone never mark a claim referenced",
+    )
+    assert_true(
+        _statement_echo("Tests cover the cache", "the latest caches", "") == (False, False),
+        "a term inside a longer word is not a match",
+    )
+    assert_true(
+        _statement_echo("Tests cover the cache", "tests: the cache is warm", "") == (True, False),
+        "two whole content words in the answer mark it referenced",
+    )
+    content = (
+        "[EVIDENCE]\ngrounded:\n- billing retries charge twice on timeout [api.py:3]\n\n"
+        "[DIGEST]\nsummary: ok\nconfidence: high\n"
+    )
+    item = {
+        "knowledge_id": "knowledge:billing#c1",
+        "source_origin": "promoted_knowledge",
+        "decision": "injected",
+        "injected": True,
+        "statement": "Billing retries charge twice on timeout",
+    }
+    finalized, _ = _finalize_attribution(
+        [
+            dict(item, sources=["billing.py:10"]),
+            dict(item, sources=["api.py:3"]),
+            dict(item, sources=["api.py:None"]),
+            dict(item, sources=["billing.py:None"]),
+        ],
+        content, ok=True, reused=False, branch=None, head=None,
+    )
+    uncited, cited, lineless_cited, lineless_uncited = finalized
+    assert_true(
+        lineless_cited.get("source_cited") is True,
+        f"a source written without a line (`path:None`) still matches its cited path: {lineless_cited}",
+    )
+    assert_true(
+        lineless_uncited.get("source_cited") is False and lineless_uncited.get("used") is True,
+        f"a line-less source that is not cited stays a shortcut: {lineless_uncited}",
+    )
+    assert_true(
+        uncited.get("used") is True and uncited.get("source_cited") is False,
+        f"a sourced claim echoed while its source is not cited is used and a shortcut: {uncited}",
+    )
+    assert_true(
+        cited.get("used") is True and cited.get("source_cited") is True,
+        f"a sourced claim whose source is cited is not a shortcut: {cited}",
+    )
+
+
+def _attribution_failures_leave_a_quality_row() -> None:
+    from exoma.core.evidence.runtime_io import write_attribution_error, write_knowledge_attribution
+
+    with tempfile.TemporaryDirectory(prefix="attr-errors-") as tmp:
+        root = Path(tmp)
+        data_dir(root).mkdir(parents=True, exist_ok=True)
+        health = telemetry.knowledge_attribution_health(root)
+        assert_true(
+            health == {"stream_bytes": 0, "errors": 0, "errors_by_stage": {}, "last_error_at": None},
+            f"an empty workspace reports no stream and no errors: {health}",
+        )
+        assert_true(
+            write_knowledge_attribution(root, _attr_call("c-1", [])) is True,
+            "a written attribution row reports success",
+        )
+        write_attribution_error(root, "outcome_feedback", RuntimeError("boom"))
+        health = telemetry.report(root)["knowledge_attribution_health"]
+        assert_true(
+            health["stream_bytes"] > 0
+            and health["errors"] == 1
+            and health["errors_by_stage"] == {"outcome_feedback": 1}
+            and health["last_error_at"],
+            f"a feedback failure is counted, and the stream size is reported: {health}",
+        )
+        quality = telemetry.load_quality(root)
+        assert_true(
+            quality and quality[-1].get("error") == "RuntimeError: boom",
+            f"the quality row names the error: {quality}",
+        )
 
 
 def _provider_invocations_exclude_reuse() -> None:
