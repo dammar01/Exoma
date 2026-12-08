@@ -972,7 +972,7 @@ def _run_jobs(argv: list[str]) -> int:
 
 
 def _run_facts(argv: list[str]) -> int:
-    """Inspect, sync, or recover conservative fact lifecycle records (`exoma facts ...`)."""
+    """Inspect, sync, quarantine, or recover conservative fact lifecycle records (`exoma facts ...`)."""
     import argparse
     import json
 
@@ -990,6 +990,11 @@ def _run_facts(argv: list[str]) -> int:
     rec.add_argument("--reason", default="manual_recovery")
     rec.add_argument("--work-dir", "-w", default=None)
     rec.add_argument("--pretty", action="store_true")
+    quar = sub.add_parser("quarantine")
+    quar.add_argument("key", help="fact key or unique prefix")
+    quar.add_argument("--reason", default="manual_quarantine")
+    quar.add_argument("--work-dir", "-w", default=None)
+    quar.add_argument("--pretty", action="store_true")
 
     args = parser.parse_args(argv)
     root = detect_project_root(args.work_dir)
@@ -999,12 +1004,15 @@ def _run_facts(argv: list[str]) -> int:
             "ok": True,
             "stored": len(items),
             "demotion_candidates": sum(1 for i in items if i["status"] == fact_store.STATUS_DEMOTION_CANDIDATE),
+            "quarantined": sum(1 for i in items if i["status"] == fact_store.STATUS_QUARANTINED),
             "facts": items,
         }
     elif args.action == "sync":
         outcomes = telemetry.fact_outcome_summary(root)
         synced = fact_store.apply_outcome_feedback(root, outcomes)
         payload = {"ok": True, **synced}
+    elif args.action == "quarantine":
+        payload = fact_store.quarantine_fact(root, args.key, reason=args.reason)
     else:
         payload = fact_store.recover_fact(root, args.key, reason=args.reason)
     print(json.dumps(payload, indent=2 if args.pretty else None, ensure_ascii=False))

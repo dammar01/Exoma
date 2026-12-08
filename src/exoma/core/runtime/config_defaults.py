@@ -69,6 +69,14 @@ def default_policies() -> dict:
         "fact_demotion_min_harmful": 3,
         "fact_demotion_score_penalty": 0.5,
         "fact_demotion_recovery_helpful": 1,
+        # Ranking-only decay for facts served but not cited. A fact's consecutive uncited
+        # serves (reset by any citation) fall into tiers; the tier's factor scales the rank
+        # score, never the floor, so decay reorders and never drops. Tiers instead of a
+        # per-call slope keep the served order, and so the reuse fingerprint, stable.
+        # Uncalibrated: the agent-workflow replay sets these before a release relies on them.
+        "fact_uncited_decay_enabled": True,
+        "fact_uncited_decay_thresholds": [3, 6, 10],
+        "fact_uncited_decay_factors": [0.85, 0.7, 0.5],
         # --- runtime-consumed (core/graph/graph_index.py, graph_refresh.py) ---
         # inject a ranked file shortlist from graphify-out/graph.json into evidence prompts
         "graph_leads_enabled": True,

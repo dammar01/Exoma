@@ -1133,6 +1133,13 @@ class Executor:
                     summary=self._attribution_summary or {},
                 )
                 write_knowledge_attribution(project_root, attr_event.to_dict())
+                if attr_event.ok and not attr_event.reused_evidence:
+                    # Feed the ranking-only uncited decay. A failed call or a reuse hit
+                    # wrote no answer of its own, so it says nothing about citation.
+                    try:
+                        fact_store.record_citations(project_root, self._attribution_items)
+                    except Exception as exc:
+                        write_attribution_error(project_root, "uncited_decay", exc)
             if payload is not None and command == "verify" and payload.get("verdict") is not None:
                 outcome_event = KnowledgeAttributionEvent(
                     event_type="outcome_link",

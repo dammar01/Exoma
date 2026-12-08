@@ -601,6 +601,29 @@ def _knowledge_attribution_end_to_end() -> None:
             and any(v.get("helpful_candidate", 0) >= 2 for v in fact_outcomes.values()),
             f"report links explore->plan->verify attribution without inflating accepted_tasks: {rep}",
         )
+
+        # Uncited decay input: the cited explore and plan calls left the streak at 0 and
+        # the reuse hit did not touch it; an answer that ignores the served fact counts one.
+        key = fact_store.fact_key(fact_store._load_facts(root)[0])
+        assert_true(
+            fact_store._load_usage(root).get(key, {}).get("uncited") == 0,
+            f"cited calls keep the uncited streak at 0: {fact_store._load_usage(root)}",
+        )
+        uncited_answer = (
+            "[EVIDENCE]\nconfidence: high\n\n"
+            "grounded:\n- the store reads its limit at startup [elsewhere.py:1]\n\n"
+            "[DIGEST]\nsummary: looked elsewhere\nkey_findings:\n- none\n"
+            "recommended_next_action: proceed\nconfidence: high\n"
+        )
+        ignored = Executor(adapter=_ScriptedAdapter([uncited_answer])).execute(
+            "explore", "where `LIMIT` is read at startup", sess, str(root)
+        )
+        assert_true(
+            ignored.get("ok") is True
+            and fact_store._load_usage(root).get(key, {}).get("uncited") == 1,
+            f"an answer that does not cite a served fact counts one uncited serve: {ignored.get('ok')} "
+            f"{fact_store._load_usage(root)}",
+        )
     finally:
         shutil.rmtree(root, ignore_errors=True)
 
@@ -838,7 +861,7 @@ def _attribution_failures_leave_a_quality_row() -> None:
         data_dir(root).mkdir(parents=True, exist_ok=True)
         health = telemetry.knowledge_attribution_health(root)
         assert_true(
-            health == {"stream_bytes": 0, "errors": 0, "errors_by_stage": {}, "last_error_at": None},
+            health == {"stream_bytes": 0, "stream_lines": 0, "errors": 0, "errors_by_stage": {}, "last_error_at": None},
             f"an empty workspace reports no stream and no errors: {health}",
         )
         assert_true(
@@ -849,6 +872,7 @@ def _attribution_failures_leave_a_quality_row() -> None:
         health = telemetry.report(root)["knowledge_attribution_health"]
         assert_true(
             health["stream_bytes"] > 0
+            and health["stream_lines"] == 1
             and health["errors"] == 1
             and health["errors_by_stage"] == {"outcome_feedback": 1}
             and health["last_error_at"],

@@ -908,6 +908,16 @@ def knowledge_attribution_health(project_root) -> dict:
         stream_bytes = path.stat().st_size
     except OSError:
         stream_bytes = 0
+    stream_lines = 0
+    if stream_bytes:
+        # Rows, not bytes, are what a re-read costs per record; counted in chunks so a
+        # large stream is never held in memory to be measured.
+        try:
+            with path.open("rb") as handle:
+                for chunk in iter(lambda: handle.read(1 << 20), b""):
+                    stream_lines += chunk.count(b"\n")
+        except OSError:
+            stream_lines = 0
     from exoma.core.evidence.runtime_io import ATTRIBUTION_ERROR_KIND
 
     errors = [row for row in load_quality(project_root) if row.get("kind") == ATTRIBUTION_ERROR_KIND]
@@ -917,6 +927,7 @@ def knowledge_attribution_health(project_root) -> dict:
         by_stage[stage] = by_stage.get(stage, 0) + 1
     return {
         "stream_bytes": stream_bytes,
+        "stream_lines": stream_lines,
         "errors": len(errors),
         "errors_by_stage": dict(sorted(by_stage.items())),
         "last_error_at": errors[-1].get("recorded_at") if errors else None,

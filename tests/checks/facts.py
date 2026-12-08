@@ -297,6 +297,182 @@ def _test_fact_selection() -> None:
         )
 
         _fact_scope_conflict_and_lifecycle()
+        _fact_rank_decay_and_quarantine()
+    finally:
+        _shutil.rmtree(root, ignore_errors=True)
+
+
+def _fact_rank_decay_and_quarantine() -> None:
+    """Demotion and uncited decay reorder past the floor; quarantine is an explicit, reversible withhold."""
+    import json as _json
+    import shutil as _shutil
+
+    from exoma.core.evidence import fact_store
+    from exoma.core.workspace.workspace_paths import workflow_paths
+
+    root = Path(tempfile.mkdtemp(prefix="facts-rank-"))
+    try:
+        paths = workflow_paths(root)
+        paths["workflow_dir"].mkdir(parents=True, exist_ok=True)
+        (root / "rank.py").write_text("ALPHA_LIMIT = 1\nBETA_LIMIT = 2\n", encoding="utf-8")
+        fact_store.ingest(root, "durable_facts:\n- [config] `ALPHA_LIMIT` is one [rank.py:1]\n", "s-a")
+        fact_store.ingest(root, "durable_facts:\n- [config] `BETA_LIMIT` is two [rank.py:2]\n", "s-b")
+        stored = fact_store._load_facts(root)
+        key_alpha = fact_store.fact_key(next(f for f in stored if "ALPHA_LIMIT" in f["claim"]))
+        key_beta = fact_store.fact_key(next(f for f in stored if "BETA_LIMIT" in f["claim"]))
+        task = "`ALPHA_LIMIT` `BETA_LIMIT`"
+        baseline = [f["claim"] for f in fact_store.load_relevant(root, task, limit=2)]
+        first, second = baseline[0], baseline[1]
+        key_first = key_alpha if "ALPHA_LIMIT" in first else key_beta
+        key_second = key_beta if key_first == key_alpha else key_alpha
+
+        # 1. A demoted fact loses rank to an equally relevant active one and is cut by the
+        #    limit (traced rejected_over_limit), never by the floor.
+        fact_store.apply_outcome_feedback(
+            root, {key_first: {"helpful_candidate": 0, "harmful_candidate": 3, "last_outcome": "harmful_candidate"}}
+        )
+        demote_trace: list[dict] = []
+        top = fact_store.load_relevant(root, task, limit=1, trace=demote_trace)
+        cut = [t for t in demote_trace if t["knowledge_id"] == f"fact:{key_first}"]
+        assert_true(
+            [f["claim"] for f in top] == [second]
+            and len(cut) == 1
+            and cut[0]["decision"] == "rejected_over_limit"
+            and cut[0]["lifecycle_status"] == fact_store.STATUS_DEMOTION_CANDIDATE,
+            f"demotion reorders: the demoted fact falls below an active peer and the limit cuts it: {demote_trace}",
+        )
+        fact_store.recover_fact(root, key_first)
+
+        # 2. Uncited streaks: only injected facts of calls the caller passes count, a citation
+        #    resets, and other origins or non-injected rows are ignored.
+        def _item(key: str, referenced: bool, *, injected: bool = True, origin: str = "fact") -> dict:
+            return {"knowledge_id": f"fact:{key}", "source_origin": origin, "injected": injected, "referenced": referenced}
+
+        counted = fact_store.record_citations(
+            root,
+            [
+                _item(key_first, False),
+                _item(key_second, True),
+                _item(key_second, False, injected=False),
+                _item(key_first, False, origin="graph_lead"),
+            ],
+        )
+        usage = fact_store._load_usage(root)
+        assert_true(
+            counted == {"cited": 1, "uncited": 1}
+            and usage[key_first]["uncited"] == 1
+            and usage[key_second]["uncited"] == 0
+            and usage[key_first].get("hits", 0) >= 1,
+            f"record_citations counts injected fact rows only and keeps hits: {counted} {usage}",
+        )
+        # Below the first tier (3) nothing changes; at the tier the rank factor applies.
+        fact_store.record_citations(root, [_item(key_first, False)])
+        assert_true(
+            [f["claim"] for f in fact_store.load_relevant(root, task, limit=1)] == [first],
+            "an uncited streak below the first tier leaves the order unchanged",
+        )
+        fact_store.record_citations(root, [_item(key_first, False)])
+        decay_trace: list[dict] = []
+        decayed = fact_store.load_relevant(root, task, limit=2, trace=decay_trace)
+        first_row = next(t for t in decay_trace if t["knowledge_id"] == f"fact:{key_first}")
+        assert_true(
+            [f["claim"] for f in decayed] == [second, first]
+            and first_row["decision"] == "injected"
+            and "uncited=3" in first_row["retrieval_reason"],
+            f"an uncited streak at a tier reorders without dropping the fact: {decay_trace}",
+        )
+        assert_true(
+            fact_store._load_usage(root)[key_first]["uncited"] == 3,
+            "serving a fact (hits) keeps its uncited streak",
+        )
+        fact_store.record_citations(root, [_item(key_first, True)])
+        assert_true(
+            [f["claim"] for f in fact_store.load_relevant(root, task, limit=1)] == [first]
+            and fact_store._load_usage(root)[key_first]["uncited"] == 0,
+            "one citation resets the streak and restores the order",
+        )
+        # Decay off, or a malformed tier table (which reads as the defaults), never drops.
+        for _ in range(3):
+            fact_store.record_citations(root, [_item(key_first, False)])
+        paths["config"].write_text(
+            _json.dumps({"policies": {"fact_uncited_decay_enabled": False}}), encoding="utf-8"
+        )
+        assert_true(
+            [f["claim"] for f in fact_store.load_relevant(root, task, limit=1)] == [first],
+            "fact_uncited_decay_enabled=false ignores the streak",
+        )
+        paths["config"].write_text(
+            _json.dumps({"policies": {"fact_uncited_decay_thresholds": [3, 2], "fact_uncited_decay_factors": [0.9, 0]}}),
+            encoding="utf-8",
+        )
+        assert_true(
+            fact_store._uncited_decay_tiers(root)
+            == list(zip(fact_store.UNCITED_DECAY_THRESHOLDS, fact_store.UNCITED_DECAY_FACTORS))
+            and len(fact_store.load_relevant(root, task, limit=2)) == 2,
+            "a malformed tier table reads as the defaults and still serves both facts",
+        )
+        paths["config"].write_text("{}", encoding="utf-8")
+
+        # 3. Quarantine withholds, survives outcome sync, is idempotent, and recovers.
+        quarantined = fact_store.quarantine_fact(root, key_second[:8], reason="wrong after refactor")
+        quarantine_trace: list[dict] = []
+        served = fact_store.load_relevant(root, task, limit=2, trace=quarantine_trace)
+        assert_true(
+            quarantined.get("ok") is True
+            and quarantined.get("changed") is True
+            and quarantined.get("previous_status") == fact_store.STATUS_ACTIVE
+            and [f["claim"] for f in served] == [first]
+            and any(t.get("decision") == "rejected_quarantined" for t in quarantine_trace),
+            f"a quarantined fact is withheld from every prompt: {quarantined} {quarantine_trace}",
+        )
+        fact_store.apply_outcome_feedback(
+            root, {key_second: {"helpful_candidate": 2, "harmful_candidate": 0, "last_outcome": "helpful_candidate"}}
+        )
+        statuses = {row["key"]: row for row in fact_store.list_fact_statuses(root)}
+        again = fact_store.quarantine_fact(root, key_second, reason="other")
+        assert_true(
+            statuses[key_second]["status"] == fact_store.STATUS_QUARANTINED
+            and statuses[key_second]["conflict_reason"] == "wrong after refactor"
+            and statuses[key_second]["history_count"] == 1
+            and again.get("changed") is False
+            and again.get("conflict_reason") == "wrong after refactor",
+            f"outcome sync never lifts a quarantine and a repeat leaves it as it is: {statuses[key_second]} {again}",
+        )
+        assert_true(
+            fact_store.quarantine_fact(root, "zzzz").get("ok") is False
+            and fact_store.quarantine_fact(root, "").get("ok") is False,
+            "an unknown or empty key is refused",
+        )
+        recovered = fact_store.recover_fact(root, key_second)
+        statuses = {row["key"]: row for row in fact_store.list_fact_statuses(root)}
+        assert_true(
+            recovered.get("previous_status") == fact_store.STATUS_QUARANTINED
+            and statuses[key_second]["status"] == fact_store.STATUS_ACTIVE
+            and statuses[key_second]["conflict_reason"] is None
+            and len(fact_store.load_relevant(root, task, limit=2)) == 2,
+            f"recover lifts the quarantine and clears its reason: {recovered} {statuses[key_second]}",
+        )
+
+        # 4. CLI: `exoma facts quarantine` and the status counter.
+        from contextlib import redirect_stdout
+        import io
+
+        out = io.StringIO()
+        with redirect_stdout(out):
+            code = main._run_facts(["quarantine", key_first, "--reason", "cli check", "--work-dir", str(root)])
+        payload = _json.loads(out.getvalue())
+        out = io.StringIO()
+        with redirect_stdout(out):
+            status_code = main._run_facts(["status", "--work-dir", str(root)])
+        status = _json.loads(out.getvalue())
+        assert_true(
+            code == 0
+            and payload.get("status") == fact_store.STATUS_QUARANTINED
+            and status_code == 0
+            and status.get("quarantined") == 1
+            and all("uncited" in row and "hits" in row for row in status["facts"]),
+            f"exoma facts quarantine writes the status and facts status counts it: {payload} {status}",
+        )
     finally:
         _shutil.rmtree(root, ignore_errors=True)
 
@@ -391,13 +567,21 @@ def _fact_scope_conflict_and_lifecycle() -> None:
             and statuses[key_cache]["history_count"] == 1,
             f"repeated harmful outcomes transition fact to demotion_candidate with history: {three_fails} {statuses}",
         )
-        # Weak query (score=2.0 -> penalized 1.0 < 2.0) drops demoted fact; strong exact query still finds or trace shows rejected_demoted.
+        # Weak query: raw score 2.0 meets the floor, so the demoted fact is still served. The
+        # penalty halves only its rank score (2.0 -> 1.0); the floor never sees it, so a
+        # demoted fact can be cited again and recover instead of dead-ending.
         demoted_trace: list[dict] = []
         served_weak = fact_store.load_relevant(root, "CACHE_ENABLED", trace=demoted_trace)
+        weak_rows = [t for t in demoted_trace if t.get("decision") == "injected"]
         assert_true(
-            served_weak == []
-            and any(t.get("decision") == "rejected_demoted" for t in demoted_trace),
-            f"penalized demotion_candidate drops below relevance floor on weak query: {demoted_trace}",
+            len(served_weak) == 1
+            and "CACHE_ENABLED" in served_weak[0]["claim"]
+            and len(weak_rows) == 1
+            and weak_rows[0]["lifecycle_status"] == fact_store.STATUS_DEMOTION_CANDIDATE
+            and weak_rows[0]["score"] == 1.0
+            and "raw=2.0" in weak_rows[0]["retrieval_reason"]
+            and not any(t.get("decision") == "rejected_demoted" for t in demoted_trace),
+            f"a demoted fact at the floor is served with a penalized rank score, not dropped: {demoted_trace}",
         )
 
         # 4. prune() archives before rewrite, retains unplaceable facts if archival fails, and keeps demoted placeable facts.

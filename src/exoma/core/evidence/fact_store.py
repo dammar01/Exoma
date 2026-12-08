@@ -43,6 +43,8 @@ STATUS_QUARANTINED = "quarantined"
 DEMOTION_MIN_HARMFUL = default_policies()["fact_demotion_min_harmful"]
 DEMOTION_SCORE_PENALTY = default_policies()["fact_demotion_score_penalty"]
 DEMOTION_RECOVERY_HELPFUL = default_policies()["fact_demotion_recovery_helpful"]
+UNCITED_DECAY_THRESHOLDS = tuple(default_policies()["fact_uncited_decay_thresholds"])
+UNCITED_DECAY_FACTORS = tuple(default_policies()["fact_uncited_decay_factors"])
 MAX_LIFECYCLE_HISTORY = 20
 
 # Provenance of a stored fact. Only `discovered` (a run read code and grounded the claim)
@@ -276,6 +278,42 @@ def _policy_float(project_root: Path, key: str, fallback: float) -> float:
 def _policy_bool(project_root: Path, key: str, fallback: bool) -> bool:
     value = _policies(project_root).get(key, fallback)
     return value if isinstance(value, bool) else fallback
+
+
+def _uncited_decay_tiers(project_root: Path) -> list[tuple[int, float]]:
+    """`fact_uncited_decay_thresholds` paired with `fact_uncited_decay_factors`.
+
+    Thresholds must be positive integers in strictly ascending order and factors numbers
+    in (0, 1], one per threshold. Anything else reads as the defaults: a malformed tier
+    table must not quietly turn decay into an eviction.
+    """
+    policies = _policies(project_root)
+    thresholds = policies.get("fact_uncited_decay_thresholds", list(UNCITED_DECAY_THRESHOLDS))
+    factors = policies.get("fact_uncited_decay_factors", list(UNCITED_DECAY_FACTORS))
+    default = list(zip(UNCITED_DECAY_THRESHOLDS, UNCITED_DECAY_FACTORS))
+    if not (isinstance(thresholds, list) and isinstance(factors, list)):
+        return default
+    if not thresholds or len(thresholds) != len(factors):
+        return default
+    tiers: list[tuple[int, float]] = []
+    for threshold, factor in zip(thresholds, factors):
+        if isinstance(threshold, bool) or not isinstance(threshold, int) or threshold <= 0:
+            return default
+        if isinstance(factor, bool) or not isinstance(factor, (int, float)) or not 0 < factor <= 1:
+            return default
+        if tiers and threshold <= tiers[-1][0]:
+            return default
+        tiers.append((threshold, float(factor)))
+    return tiers
+
+
+def uncited_decay_factor(streak: int, tiers: list[tuple[int, float]]) -> float:
+    """The rank-score factor for `streak` consecutive uncited serves: the highest tier reached."""
+    factor = 1.0
+    for threshold, tier_factor in tiers:
+        if streak >= threshold:
+            factor = tier_factor
+    return factor
 
 
 def _normalize(claim: str) -> str:
@@ -677,7 +715,7 @@ def _evict(project_root: Path, facts: list[dict], cap: int) -> list[dict]:
         last = entry.get("last_used") or fact.get("captured_at") or ""
         status = _fact_status(fact)
         tier = 2 if status == STATUS_ACTIVE else (1 if status == STATUS_DEMOTION_CANDIDATE else 0)
-        return (tier, int(entry.get("hits") or 0), str(last), index)
+        return (tier, _usage_int(entry, "hits"), str(last), index)
 
     keep = sorted(enumerate(facts), key=value, reverse=True)[:cap]
     return [fact for _, fact in sorted(keep, key=lambda item: item[0])]
@@ -951,7 +989,8 @@ def _record_usage(project_root: Path, served: list[dict]) -> None:
     Not in facts.jsonl. Rewriting the store on every read would put every delegated call
     behind `_FactLock`, which ingest and prune hold for a whole read-modify-write. The
     sidecar is written without the lock and best-effort: two calls racing lose one hit,
-    which eviction can afford and a fact cannot.
+    which eviction can afford and a fact cannot. Other fields of an entry (`uncited`)
+    are kept.
     """
     if not served:
         return
@@ -961,11 +1000,55 @@ def _record_usage(project_root: Path, served: list[dict]) -> None:
         key = _fact_key(fact)
         entry = usage.get(key)
         entry = entry if isinstance(entry, dict) else {}
-        usage[key] = {"hits": int(entry.get("hits") or 0) + 1, "last_used": stamp}
+        usage[key] = {**entry, "hits": _usage_int(entry, "hits") + 1, "last_used": stamp}
     try:
         atomic_write_text(_usage_path(project_root), json.dumps(usage, sort_keys=True))
     except OSError:
         pass
+
+
+def _usage_int(entry: object, field: str) -> int:
+    """A non-negative integer field of one usage entry; anything malformed reads as 0."""
+    if not isinstance(entry, dict):
+        return 0
+    value = entry.get(field)
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        return 0
+    return value
+
+
+def record_citations(project_root: Path, items: list[dict]) -> dict:
+    """Update each served fact's `uncited` streak from one finished call's attribution items.
+
+    A fact injected into the call and cited anywhere in its answer goes back to 0; one
+    injected and not cited counts one more. Only items of `source_origin` fact that were
+    injected count. The caller passes only calls that reached an answer of their own: a
+    failed call or a reuse hit says nothing about whether a fact was worth citing.
+
+    The streak lives in the usage sidecar beside `hits`, written without the lock for the
+    reason `_record_usage` gives. A lost update costs one step of a ranking-only signal.
+    Raises OSError when the sidecar cannot be written, so the caller can record it.
+    """
+    cited_by_key: dict[str, bool] = {}
+    for item in items or []:
+        if not isinstance(item, dict) or item.get("source_origin") != "fact" or not item.get("injected"):
+            continue
+        knowledge_id = str(item.get("knowledge_id") or "")
+        if not knowledge_id.startswith("fact:") or len(knowledge_id) <= len("fact:"):
+            continue
+        key = knowledge_id[len("fact:"):]
+        cited_by_key[key] = cited_by_key.get(key, False) or bool(item.get("referenced"))
+    if not cited_by_key:
+        return {"cited": 0, "uncited": 0}
+    usage = _load_usage(project_root)
+    for key, cited in cited_by_key.items():
+        entry = usage.get(key)
+        entry = dict(entry) if isinstance(entry, dict) else {}
+        entry["uncited"] = 0 if cited else _usage_int(entry, "uncited") + 1
+        usage[key] = entry
+    atomic_write_text(_usage_path(project_root), json.dumps(usage, sort_keys=True))
+    cited_count = sum(1 for cited in cited_by_key.values() if cited)
+    return {"cited": cited_count, "uncited": len(cited_by_key) - cited_count}
 
 
 def _anchors_placeable(project_root: Path, fact: dict, cache: dict) -> dict | None:
@@ -1149,12 +1232,14 @@ def load_relevant(
 ) -> list[dict]:
     """FRESH facts relevant to `task` (stale ones dropped — never served as fresh).
 
-    Scored by `relevance` and kept only at or above `fact_min_relevance` (default 2.0).
-    Applies conservative scope, conflict, and soft-demotion penalties before ranking.
-    Ties break on identifier hits, then recency, then the claim text, so the same store
-    and task always serve the same facts. `stats`, when given, receives `candidates`,
-    `rejected_stale`, `rejected_irrelevant`, `rejected_scope`, `rejected_conflict`,
-    `demoted_served`, and `injected`.
+    Scored by `relevance` and kept only when the raw score is at or above
+    `fact_min_relevance` (default 2.0). Scope, quarantine and conflict reject before
+    scoring. Soft-demotion and uncited decay only scale the rank score: they reorder the
+    facts that pass the floor and never drop one on their own, so a demoted fact can still
+    be served, cited, and recover. Ties break on identifier hits, then recency, then the
+    claim text, so the same store, usage, and task always serve the same facts. `stats`,
+    when given, receives `candidates`, `rejected_stale`, `rejected_irrelevant`,
+    `rejected_scope`, `rejected_conflict`, `demoted_served`, and `injected`.
     """
     counts = stats if stats is not None else {}
     for key in ("candidates", "rejected_stale", "rejected_irrelevant", "injected"):
@@ -1167,6 +1252,9 @@ def load_relevant(
     demotion_penalty = min(
         0.95, max(0.0, _policy_float(project_root, "fact_demotion_score_penalty", DEMOTION_SCORE_PENALTY))
     )
+    decay_enabled = _policy_bool(project_root, "fact_uncited_decay_enabled", True)
+    decay_tiers = _uncited_decay_tiers(project_root) if decay_enabled else []
+    usage = _load_usage(project_root) if decay_enabled else {}
     # read-time trimming: nothing is deleted here, so the weaker proximity signal is safe
     facts = _dedupe(_load_facts(project_root), allow_line_proximity=True)
     counts["candidates"] += len(facts)
@@ -1265,26 +1353,16 @@ def load_relevant(
                 })
             continue
         raw_score, id_hits = relevance(task, placed.get("claim", ""), placed.get("file"))
-        score = (
-            raw_score * (1.0 - demotion_penalty)
-            if demotion_enabled and status == STATUS_DEMOTION_CANDIDATE
-            else raw_score
-        )
         freshness = "relocated" if placed is not f else "fresh"
-        if score < floor:
+        if raw_score < floor:
             counts["rejected_irrelevant"] += 1
             if trace is not None:
                 rendered = f"{placed.get('claim', '')} [{placed.get('file')}:{placed.get('line')}]"
-                demoted_drop = demotion_enabled and status == STATUS_DEMOTION_CANDIDATE and raw_score >= floor
                 trace.append({
                     "knowledge_id": f"fact:{_fact_key(placed)}",
                     "source_origin": "fact",
-                    "decision": "rejected_demoted" if demoted_drop else "rejected_irrelevant",
-                    "retrieval_reason": (
-                        f"demoted_score={round(score, 3)}<{floor}"
-                        if demoted_drop
-                        else f"score<{floor}"
-                    ),
+                    "decision": "rejected_irrelevant",
+                    "retrieval_reason": f"score<{floor}",
                     "applicability": placed.get("origin"),
                     "freshness": freshness,
                     "source_version": placed.get("anchor_hash"),
@@ -1293,13 +1371,23 @@ def load_relevant(
                     "token_cost": len(rendered) // 4,
                     "file": placed.get("file"),
                     "line": placed.get("line"),
-                    "score": round(score, 3),
+                    "score": round(raw_score, 3),
                     "lifecycle_status": status,
                 })
             continue  # below the floor == irrelevant; do not pad the top-N with noise
+        # Past the floor, lifecycle only reorders: the rank score scales the raw score by
+        # the demotion penalty and the uncited-decay tier, and the limit does the rest.
+        score = raw_score
+        if demotion_enabled and status == STATUS_DEMOTION_CANDIDATE:
+            score *= 1.0 - demotion_penalty
+        uncited = _usage_int(usage.get(_fact_key(placed)), "uncited") if decay_enabled else 0
+        if uncited:
+            score *= uncited_decay_factor(uncited, decay_tiers)
         rank = (-score, -id_hits, _newest_first(placed.get("captured_at")), placed.get("claim", ""))
         meta = {
             "score": round(score, 3),
+            "raw_score": round(raw_score, 3),
+            "uncited": uncited,
             "id_hits": id_hits,
             "freshness": freshness,
             "lifecycle_status": status,
@@ -1322,7 +1410,7 @@ def load_relevant(
                 "knowledge_id": f"fact:{_fact_key(placed)}",
                 "source_origin": "fact",
                 "decision": "injected",
-                "retrieval_reason": f"score={meta['score']},id_hits={meta['id_hits']}",
+                "retrieval_reason": f"score={meta['score']},id_hits={meta['id_hits']}{_rank_detail(meta)}",
                 "applicability": placed.get("origin"),
                 "freshness": meta["freshness"],
                 "source_version": placed.get("anchor_hash"),
@@ -1340,7 +1428,7 @@ def load_relevant(
                 "knowledge_id": f"fact:{_fact_key(placed)}",
                 "source_origin": "fact",
                 "decision": "rejected_over_limit",
-                "retrieval_reason": f"rank>{limit},score={meta['score']}",
+                "retrieval_reason": f"rank>{limit},score={meta['score']}{_rank_detail(meta)}",
                 "applicability": placed.get("origin"),
                 "freshness": meta["freshness"],
                 "source_version": placed.get("anchor_hash"),
@@ -1353,6 +1441,16 @@ def load_relevant(
                 "lifecycle_status": meta["lifecycle_status"],
             })
     return served
+
+
+def _rank_detail(meta: dict) -> str:
+    """Why a served or over-limit fact's rank score differs from its raw relevance, if it does."""
+    detail = ""
+    if meta.get("score") != meta.get("raw_score"):
+        detail += f",raw={meta.get('raw_score')}"
+    if meta.get("uncited"):
+        detail += f",uncited={meta['uncited']}"
+    return detail
 
 
 def prune(project_root: Path) -> dict:
@@ -1519,21 +1617,10 @@ def recover_fact(
     stamp = now_iso()
     with _FactLock(project_root):
         facts = _load_facts(project_root)
-        matches = [
-            (idx, f)
-            for idx, f in enumerate(facts)
-            if _fact_key(f) == target or _fact_key(f).startswith(target)
-        ]
-        if not matches:
-            return {"ok": False, "error": f"no fact matching {fact_key_or_prefix!r}"}
-        if len(matches) > 1 and not any(_fact_key(f) == target for _, f in matches):
-            return {
-                "ok": False,
-                "error": f"ambiguous prefix {fact_key_or_prefix!r} matched {len(matches)} facts",
-            }
-        if len(matches) > 1:
-            matches = [(idx, f) for idx, f in matches if _fact_key(f) == target]
-        idx, f = matches[0]
+        idx, error = _match_fact(facts, target, fact_key_or_prefix)
+        if error:
+            return {"ok": False, "error": error}
+        f = facts[idx]
         lc = _ensure_lifecycle(f)
         prev_status = lc["status"]
         lc["status"] = STATUS_ACTIVE
@@ -1561,14 +1648,80 @@ def recover_fact(
         }
 
 
+def _match_fact(facts: list[dict], target: str, shown: str) -> tuple[int, str | None]:
+    """Index of the one fact whose key is `target` or starts with it, else an error message."""
+    matches = [
+        idx for idx, f in enumerate(facts)
+        if _fact_key(f) == target or _fact_key(f).startswith(target)
+    ]
+    if not matches:
+        return -1, f"no fact matching {shown!r}"
+    exact = [idx for idx in matches if _fact_key(facts[idx]) == target]
+    if exact:
+        return exact[0], None
+    if len(matches) > 1:
+        return -1, f"ambiguous prefix {shown!r} matched {len(matches)} facts"
+    return matches[0], None
+
+
+def quarantine_fact(
+    project_root: Path,
+    fact_key_or_prefix: str,
+    *,
+    reason: str = "manual_quarantine",
+    actor: str = "user",
+) -> dict:
+    """Withhold one fact from every prompt until `recover_fact` restores it. Nothing is deleted.
+
+    The only writer of `quarantined`: no heuristic sets it, because a wrong quarantine is
+    silent (the fact simply stops being served). `reason` is kept as `conflict_reason` and
+    in the history, and outcome sync never lifts it; only recovery does. A fact already
+    quarantined is left as it is.
+    """
+    target = (fact_key_or_prefix or "").strip().lower()
+    if not target:
+        return {"ok": False, "error": "fact key or prefix required"}
+    reason = (reason or "").strip() or "manual_quarantine"
+    with _FactLock(project_root):
+        facts = _load_facts(project_root)
+        idx, error = _match_fact(facts, target, fact_key_or_prefix)
+        if error:
+            return {"ok": False, "error": error}
+        f = facts[idx]
+        lc = _ensure_lifecycle(f)
+        prev_status = lc["status"]
+        result = {
+            "ok": True,
+            "key": _fact_key(f),
+            "previous_status": prev_status,
+            "status": STATUS_QUARANTINED,
+            "claim": f.get("claim"),
+        }
+        if prev_status == STATUS_QUARANTINED:
+            return {**result, "changed": False, "conflict_reason": lc["conflict_reason"]}
+        lc["status"] = STATUS_QUARANTINED
+        lc["conflict_reason"] = reason
+        lc["history"].append(
+            {"at": now_iso(), "from": prev_status, "to": STATUS_QUARANTINED, "reason": reason, "actor": actor}
+        )
+        lc["history"] = lc["history"][-MAX_LIFECYCLE_HISTORY:]
+        facts[idx] = {**f, "lifecycle": lc}
+        _save_facts(project_root, facts)
+        return {**result, "changed": True, "conflict_reason": reason}
+
+
 def list_fact_statuses(project_root: Path) -> list[dict]:
     """Return non-mutating lifecycle & provenance summary for all stored facts."""
     out: list[dict] = []
+    usage = _load_usage(project_root)
     for f in _load_facts(project_root):
         lc = _ensure_lifecycle(f)
+        entry = usage.get(_fact_key(f))
         out.append(
             {
                 "key": _fact_key(f),
+                "hits": _usage_int(entry, "hits"),
+                "uncited": _usage_int(entry, "uncited"),
                 "claim": f.get("claim"),
                 "file": f.get("file"),
                 "line": f.get("line"),
