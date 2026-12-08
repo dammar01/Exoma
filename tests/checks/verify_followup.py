@@ -24,6 +24,26 @@ def _test_verify_followup():
     _check_retry_and_recurrence()
     _check_first_failure_handoffs()
     _check_ambiguous_case_and_assertion_controls()
+    _check_quoted_markers()
+
+
+def _check_quoted_markers():
+    """A marker quoted inside a finding or a diagnosis is text, not a block boundary."""
+    review = (
+        "[VERIFICATION]\nverdict: NEEDS FIX\nblocking_findings:\n"
+        "- severity: high | origin: introduced | scope_relation: in_scope — `[DIGEST]` is cut "
+        "mid-body [a.py:1] — trigger — impact — fix\n"
+        "- severity: high | origin: introduced | scope_relation: in_scope — second blocker "
+        "[b.py:2] — trigger — impact — fix\n"
+        "escalations:\n- none\nnotes:\n- none\nchecks_run:\n- traced\nnot_verified:\n- none\n"
+        "confidence: high\n[DIGEST]\nsummary: two blockers\n"
+    )
+    found = follow.discoveries(review)
+    assert [item["blocker"] for item in found] == [1, 2], found
+
+    row = {"id": "f1", "status": "unchecked", "diagnosis": "the [VERIFICATION] block was cut"}
+    content = "[FOLLOWUP]\n" + json.dumps(row) + "\n\n" + review
+    assert follow.rows(content) == [row], follow.rows(content)
 
 
 def _check_first_failure_handoffs():

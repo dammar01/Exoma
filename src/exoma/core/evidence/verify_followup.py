@@ -11,6 +11,7 @@ import uuid
 
 from exoma.core.evidence.contract import (
     _expected_verification_section, _meaningful_items, _section_items, _verification_tags,
+    digest_split, verification_split,
 )
 from exoma.core.workspace.workspace_paths import atomic_write_text, now_iso, workflow_paths
 from exoma.core.policy.secret_patterns import is_secret_path
@@ -115,8 +116,13 @@ def handoff(root, session_id, current, request):
 
 
 def rows(content):
-    before, marker, _ = content.partition("[VERIFICATION]")
-    if not marker or len(before) > MAX_BLOCK + 1024 or before.count("[FOLLOWUP]") != 1:
+    # The block opens at its header line: a diagnosis that quotes `[VERIFICATION]` must not
+    # end the [FOLLOWUP] block in the middle of its own row.
+    opened = verification_split(content)
+    if opened is None:
+        return []
+    before = opened[0]
+    if len(before) > MAX_BLOCK + 1024 or before.count("[FOLLOWUP]") != 1:
         return []
     block = before.split("[FOLLOWUP]", 1)[1].strip()
     if len(block) > MAX_BLOCK:
@@ -129,7 +135,13 @@ def rows(content):
 
 
 def discoveries(content):
-    review = content.partition("[VERIFICATION]")[2].partition("[DIGEST]")[0]
+    # Header lines, not substrings: a finding that quotes `[DIGEST]` cut the review there,
+    # and every blocker after it went untracked.
+    opened = verification_split(content)
+    review = opened[1] if opened is not None else ""
+    closed = digest_split(review)
+    if closed is not None:
+        review = closed[0]
     found = []
     for section in ("blocking_findings", "escalations", "notes"):
         for index, item in enumerate(_meaningful_items(_section_items(review, section)), 1):

@@ -56,7 +56,12 @@ import time
 from contextvars import ContextVar
 from pathlib import Path
 
-from exoma.core.evidence.contract import RUNTIME_GAP_PREFIX, RUNTIME_NO_TEST_ITEM
+from exoma.core.evidence.contract import (
+    RUNTIME_GAP_PREFIX,
+    RUNTIME_NO_TEST_ITEM,
+    digest_split,
+    verification_split,
+)
 from exoma.core.runtime import execution
 from exoma.core.runtime.config_defaults import verification_settings
 from exoma.core.workspace.workspace_paths import atomic_write_text, read_json_file, workflow_paths
@@ -724,12 +729,18 @@ def merge_gap(content: str, line: str) -> str:
 
 
 def _merge_lines(content: str, add: dict[str, list[str]]) -> str:
-    marker = "[VERIFICATION]"
-    before, sep, body = (content or "").partition(marker)
-    if not sep:
-        before, body = "", content or ""
+    # Both markers are found as headers on a line of their own. A review quotes them inside
+    # its findings ("when the retry has no `[DIGEST]`"); cutting at the first substring put
+    # the real sections past the cut, and a second `checks_run:` was written mid-finding,
+    # where the contract, reading the first matching heading, took it for the real one.
+    opened = verification_split(content or "")
+    if opened is None:
+        before, sep, body = "", "", content or ""
+    else:
+        before, sep, body = opened[0], "[VERIFICATION]", opened[1]
     # Keep [DIGEST] and anything after it out of the section edits.
-    body, digest_sep, tail = body.partition("[DIGEST]")
+    closed = digest_split(body)
+    body, digest_sep, tail = (body, "", "") if closed is None else (closed[0], "[DIGEST]", closed[1])
     lines = body.split("\n")
     for section in ("blocking_findings", "checks_run", "not_verified"):
         if add[section]:

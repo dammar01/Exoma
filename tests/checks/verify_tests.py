@@ -153,6 +153,7 @@ def _test_verify_runtime_tests() -> None:
         shutil.rmtree(root, ignore_errors=True)
 
     _check_request_text_cannot_forge_sections()
+    _check_quoted_marker_does_not_split_review()
     _check_timeout_kills_the_tree()
     _check_request_survives_until_merged()
     _check_a_new_job_never_reruns_an_old_request()
@@ -1458,6 +1459,66 @@ def _orphan_alive(marker: str) -> bool:
         # The query's own powershell carries the marker in its command line.
         return int((out or "0").strip() or 0) > 1
     return any(marker in line and "ps -eo" not in line for line in out.splitlines())
+
+
+def _check_quoted_marker_does_not_split_review() -> None:
+    """A finding that quotes `[DIGEST]` must not be where runtime results are written.
+
+    The block was cut at the first substring `[DIGEST]`: the real checks_run lay past the
+    cut, so a second `checks_run:` was appended mid-note, and the contract, reading the
+    first matching heading, took the notes after it for checks.
+    """
+    from exoma.core.evidence.contract import _section_items, verification_split
+
+    quoting_note = (
+        "[VERIFICATION]\nverdict: DONE\nblocking_findings:\n- none\nescalations:\n- none\n"
+        "notes:\n"
+        "- severity: low | origin: introduced | scope_relation: in_scope — when the retry has "
+        "no `[DIGEST]`, the first digest is dropped [a.py:1]\n"
+        "- severity: low | origin: introduced | scope_relation: in_scope — second note [b.py:2]\n"
+        "checks_run:\n- traced the merge\nnot_verified:\n- none\nconfidence: high\n"
+        "[DIGEST]\nsummary: clean\n"
+    )
+    outcome = {"command": "python tests/run.py --only x", "status": "passed", "seconds": 1.0}
+    merged = verify_tests.merge(quoting_note, {"commands": [outcome["command"]], "reason": "r"}, [outcome])
+    review = verification_split(merged)[1]
+    notes = _section_items(review, "notes")
+    checks = _section_items(review, "checks_run")
+    assert_true(
+        sum(line.strip().startswith("checks_run:") for line in merged.splitlines()) == 1
+        and len(notes) == 2
+        and "no `[DIGEST]`, the first digest is dropped" in notes[0]
+        and any("traced the merge" in c for c in checks)
+        and any("runtime: `python tests/run.py --only x` passed" in c for c in checks)
+        and len(checks) == 2,
+        f"a quoted marker leaves one checks_run, with the runtime line in it: {notes} {checks}\n{merged}",
+    )
+
+    # Two blockers, the first quoting the marker: both stay blockers after the merge.
+    quoting_blocker = (
+        "[VERIFICATION]\nverdict: NEEDS FIX\nblocking_findings:\n"
+        "- severity: high | origin: introduced | scope_relation: in_scope — `[DIGEST]` is cut "
+        "mid-body [a.py:1] — trigger — impact — fix\n"
+        "- severity: high | origin: introduced | scope_relation: in_scope — second blocker "
+        "[b.py:2] — trigger — impact — fix\n"
+        "escalations:\n- none\nnotes:\n- none\nchecks_run:\n- traced\nnot_verified:\n- none\n"
+        "confidence: high\n[DIGEST]\nsummary: two blockers\n"
+    )
+    merged = verify_tests.merge(quoting_blocker, {"commands": [outcome["command"]], "reason": "r"}, [outcome])
+    verdict = validate_verification_contract(merged)
+    blockers = _section_items(verification_split(merged)[1], "blocking_findings")
+    assert_true(
+        len(blockers) == 2 and verdict["verdict"] == "fail",
+        f"a blocker quoting the marker keeps every blocker after it: {blockers} {verdict}",
+    )
+
+    # A reply that opens the block on the header's own line with text after it still parses.
+    inline = _REVIEW.replace("[VERIFICATION]\nverdict: DONE", "[VERIFICATION] verdict: DONE", 1)
+    assert_true(
+        verification_split(inline) is not None
+        and "verdict: DONE" in verification_split(inline)[1],
+        "without a standalone header the first occurrence still opens the block",
+    )
 
 
 def _check_request_text_cannot_forge_sections() -> None:

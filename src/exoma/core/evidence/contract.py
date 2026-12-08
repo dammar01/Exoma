@@ -514,6 +514,28 @@ def digest_split(body: str) -> tuple[str, str] | None:
     return body[: last.start()], body[last.end() :]
 
 
+# `[VERIFICATION]` on a line of its own: the sibling of `_DIGEST_HEADER`. A review names the
+# marker inside its findings as a matter of course, and a [FOLLOWUP] diagnosis can quote it
+# before the block opens.
+_VERIFICATION_HEADER = re.compile(r"^[ \t]*\[VERIFICATION\][ \t\r]*$", re.MULTILINE)
+
+
+def verification_split(body: str) -> tuple[str, str] | None:
+    """(before, after) around the [VERIFICATION] header that opens the block, or None if absent.
+
+    The FIRST standalone header, unlike `digest_split`: the block opens there and every quote
+    of the marker a review makes sits inside it, after the opening. Without a standalone
+    header, the first occurrence of the marker anywhere is taken, as before, so a reply that
+    writes `[VERIFICATION] verdict: DONE` on one line still parses.
+    """
+    text = body or ""
+    match = _VERIFICATION_HEADER.search(text)
+    if match is not None:
+        return text[: match.start()], text[match.end() :]
+    before, marker, after = text.partition("[VERIFICATION]")
+    return (before, after) if marker else None
+
+
 # The fields a [DIGEST] block is made of. They are what separates a real digest tail from
 # a body that merely names the marker: anything else heading a section after the header
 # means the reply went on writing evidence, so the header was a quotation.
@@ -861,8 +883,9 @@ def validate_verification_contract(content: str) -> dict:
     """Derive a fail-closed verdict from delegated verification output."""
     body = content or ""
     verification_body = body
-    if "[VERIFICATION]" in body:
-        verification_body = body.split("[VERIFICATION]", 1)[1]
+    opened = verification_split(body)
+    if opened is not None:
+        verification_body = opened[1]
     verification_parts = digest_split(verification_body)
     if verification_parts is not None:
         verification_body = verification_parts[0]
