@@ -555,8 +555,84 @@ def _test_contract_continuation() -> None:
             (resend_res.get("meta") or {}).get("continuation_merged") is False,
             f"a merge that adds nothing of the first reply must not report one: {resend_res.get('meta')}",
         )
+
+        _check_digest_followup_with_evidence_keeps_first_reply(root)
+        _check_verify_followup_quoting_evidence_is_not_unioned(root)
     finally:
         shutil.rmtree(root, ignore_errors=True)
+
+
+def _check_digest_followup_with_evidence_keeps_first_reply(root: Path) -> None:
+    """A reply with its findings but a cut digest is asked for the digest only. A follow-up
+    that answers with an [EVIDENCE] block of its own opens with the same lines nearly every
+    reply does; read as a full re-send, it replaced the first reply and its anchors."""
+    for name in ("usage_a.py", "usage_b.py", "usage_c.py"):
+        (root / name).write_text("value = 1\n", encoding="utf-8")
+    head = "[EVIDENCE]\nconfidence: high\ngrounded:\n"
+    body = (
+        "- tokens are estimated [usage_a.py:1]\n"
+        "- timestamps are persisted [usage_b.py:1]\n"
+        "assumptions: none\n"
+        "scope_covered:\n- usage_a.py\n- usage_b.py\n"
+        "uncertainties: none\n"
+    )
+    digest = (
+        "[DIGEST]\nsummary: usage mapped.\nkey_findings:\n- token counts are estimates\n"
+        "evidence_basis: grounded\nrisk_level: low\nrecommended_next_action: none\n"
+        "confidence: high\n"
+    )
+    first = head + body + "[DIGEST]\nsummary: usage mapp"
+    delta = head + "- cost fields are absent [usage_c.py:1]\nscope_covered:\n- usage_c.py\n" + digest
+
+    delta_adapter = _ScriptedAdapter([first, delta])
+    delta_res = Executor(adapter=delta_adapter).execute("analyze", "map usage", _session(), str(root))
+    content = delta_res.get("content") or ""
+    meta = delta_res.get("meta") or {}
+    assert_true(
+        delta_res.get("ok") and len(delta_adapter.calls) == 2
+        and meta.get("continuation_recovered") is True and meta.get("continuation_merged") is True,
+        f"a digest follow-up that carries evidence is merged, not swapped in: {meta}",
+    )
+    assert_true(
+        "[usage_a.py:1]" in content and "[usage_b.py:1]" in content and "[usage_c.py:1]" in content,
+        f"the first reply's anchors survive beside the follow-up's: {content!r}",
+    )
+    assert_true(
+        content.count("grounded:") == 1 and content.count("[DIGEST]") == 1
+        and "summary: usage mapp\n" not in content,
+        f"one of each heading, and the cut digest is gone: {content!r}",
+    )
+
+    resend_adapter = _ScriptedAdapter([first, head + body + digest])
+    # A task of its own: the same task would be served from the evidence the delta run stored.
+    resend_res = Executor(adapter=resend_adapter).execute("analyze", "map usage again", _session(), str(root))
+    resent = resend_res.get("content") or ""
+    assert_true(
+        resend_res.get("ok") and resent.count("[usage_a.py:1]") == 1 and resent.count("[DIGEST]") == 1
+        and (resend_res.get("meta") or {}).get("continuation_merged") is False,
+        f"an identical full re-send merges to itself and reports no merge: {resend_res.get('meta')} {resent!r}",
+    )
+
+
+def _check_verify_followup_quoting_evidence_is_not_unioned(root: Path) -> None:
+    """Only a standalone [EVIDENCE] header makes a follow-up an evidence block. A verify
+    reply that names the marker in a sentence must not pull the first reply's findings in."""
+    stalled = (
+        "[VERIFICATION]\nverdict: NEEDS FIX\nblocking_findings:\n"
+        "- stale finding from the first attempt [app/main.py:1]\n"
+    )
+    quoting = _VERIFICATION.replace(
+        "- ran python tests/run.py -> success\n",
+        "- ran python tests/run.py -> success\n- compared the plan's [EVIDENCE] block with the diff\n",
+    )
+    adapter = _ScriptedAdapter([stalled, quoting])
+    result = Executor(adapter=adapter).execute("verify", "check the fix", _session(), str(root))
+    content = result.get("content") or ""
+    assert_true(
+        result.get("ok") and "stale finding from the first attempt" not in content
+        and "compared the plan's [EVIDENCE] block" in content,
+        f"a verify follow-up quoting [EVIDENCE] is not unioned with the first block: {content!r}",
+    )
 
 
 def _test_continuation_prompt_is_bounded() -> None:

@@ -1,5 +1,7 @@
 """Deciding whether a reply stopped short, and asking for the rest of it."""
 
+import re
+
 from exoma.core.evidence.contract import (
     _SECTION_HEAD,
     STRUCTURAL_KINDS,
@@ -158,6 +160,9 @@ _MIN_BODY_RETENTION = 0.5
 # listed as unreachable, and the merge would be judged incomplete for it.
 _SUPERSEDED_SECTIONS = frozenset({"scope_not_covered", "uncertainties", "assumptions"})
 
+# An `[EVIDENCE]` block opens on a line of its own; the marker inside a sentence is a mention.
+_EVIDENCE_HEADER = re.compile(r"^[ \t]*\[EVIDENCE\][ \t]*\r?$", re.IGNORECASE | re.MULTILINE)
+
 # The sentinel a section carries when it holds nothing.
 _NONE_BULLETS = frozenset({"- none", "- (none)"})
 
@@ -255,8 +260,10 @@ def _merge_continuation(
     run had already paid for: artifacts landed holding a digest and zero anchors while the
     body that earned them was discarded, and the reader was left summarising a summary.
 
-    `complete_task` marks a follow-up asked to finish the task rather than to supply a
-    block; its reply is a contract of its own and is joined section by section.
+    A follow-up that answers with an `[EVIDENCE]` block of its own is a contract of its
+    own, whether it was asked to finish the task (`complete_task`) or only for a missing
+    block, and is joined section by section. `complete_task` is kept for callers; the
+    header decides.
     """
     first = (first or "").strip()
     retry = (retry or "").strip()
@@ -264,10 +271,13 @@ def _merge_continuation(
         return retry
     if not retry:
         return first
-    if complete_task and "[evidence]" in retry.lower():
+    if _EVIDENCE_HEADER.search(retry):
         # Sections dedupe identical lines, so a follow-up that re-sent the whole answer
-        # merges to itself; the head test below cannot be trusted here, because two
-        # replies opening with the same `[EVIDENCE]` and confidence line are common.
+        # merges to itself. The head test below cannot be trusted for such a follow-up:
+        # nearly every reply opens with the same `[EVIDENCE]` and confidence lines, and
+        # taking that for a re-send replaced a first reply's findings with a delta. Only
+        # a standalone header counts: a verify reply that names the marker in a sentence
+        # is not an evidence block.
         return _merge_task_completion(first, retry)
     # An agent that ignored "do NOT redo it" and re-sent the whole answer supersedes the
     # first reply outright; concatenating there would duplicate every section.
