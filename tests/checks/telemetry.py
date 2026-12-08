@@ -593,12 +593,14 @@ def _knowledge_attribution_end_to_end() -> None:
             ka["calls_recorded"] == 3
             and ka["by_origin"].get("fact", {}).get("used", 0) >= 2
             and ka["by_origin"].get("evidence_artifact", {}).get("used", 0) >= 1
-            and ka["by_outcome"].get("helpful_candidate", 0) >= 3
+            # One verify judged the chain: the fact served to both explore and plan is one
+            # helpful outcome, the reused artifact another (per call these were 3 and 2).
+            and ka["by_outcome"] == {"helpful_candidate": 2}
             and ka.get("by_reuse_classification", {}).get("exact_context_reuse", 0) >= 1
             and rep["evidence_reuse"].get("by_classification", {}).get("no_prior_evidence", 0) == 2
             and rep["accepted_tasks"]["accepted"] == 1
             and rep.get("fact_store_lifecycle", {}).get("stored") == 1
-            and any(v.get("helpful_candidate", 0) >= 2 for v in fact_outcomes.values()),
+            and [v.get("helpful_candidate", 0) for v in fact_outcomes.values()] == [1],
             f"report links explore->plan->verify attribution without inflating accepted_tasks: {rep}",
         )
 
@@ -648,6 +650,7 @@ def _test_telemetry_metrics() -> None:
     _torn_multibyte_row_is_skipped_not_fatal()
     _knowledge_attribution_end_to_end()
     _latest_verdict_wins_for_linked_calls()
+    _one_verdict_counts_once_per_fact()
     _verify_without_plan_links_session_investigations()
     _shortcut_counts_sourced_knowledge_used_without_its_source()
     _knowledge_echo_needs_whole_content_words()
@@ -705,6 +708,76 @@ def _latest_verdict_wins_for_linked_calls() -> None:
         assert_true(
             summary.get("k1", {}).get("helpful_candidate") == 1,
             f"without timestamps the stream order decides, last line winning: {summary}",
+        )
+
+
+def _one_verdict_counts_once_per_fact() -> None:
+    """A verify linked to N calls that served one fact judges that fact once, not N times."""
+
+    def item(used: bool) -> dict:
+        return {
+            "knowledge_id": "fact:k1",
+            "source_origin": "fact",
+            "injected": True,
+            "used": used,
+            "referenced": used,
+            "outcome": "unattributable",
+        }
+
+    calls = [
+        _attr_call("exp-1", [item(True)], "2026-12-01T00:00:01+00:00"),
+        _attr_call("exp-2", [item(False)], "2026-12-01T00:00:02+00:00"),
+        _attr_call("exp-3", [item(True)], "2026-12-01T00:00:03+00:00"),
+    ]
+    fail = _attr_link("verify-1", ["exp-1", "exp-2", "exp-3"], "fail", "2026-12-01T01:00:00+00:00")
+    with tempfile.TemporaryDirectory(prefix="attr-once-") as tmp:
+        root = Path(tmp)
+        summary = telemetry.fact_outcome_summary(root, rows=[*calls, fail])
+        ka = telemetry.knowledge_attribution(root, rows=[*calls, fail])
+        assert_true(
+            summary.get("k1", {}).get("harmful_candidate") == 1
+            and summary.get("k1", {}).get("neutral") == 0
+            and ka["by_outcome"] == {"harmful_candidate": 1}
+            and ka["injected"] == 3,
+            f"one failed verify is one harmful outcome per fact, used in any of its calls: "
+            f"{summary} {ka['by_outcome']}",
+        )
+
+        # Three separate failed verifies are three outcomes: the threshold still counts
+        # verdicts, it just stops counting the calls behind one.
+        separate = []
+        for n in range(3):
+            separate.append(_attr_call(f"x-{n}", [item(True)], f"2026-12-01T0{n}:00:00+00:00"))
+            separate.append(_attr_link(f"v-{n}", [f"x-{n}"], "fail", f"2026-12-01T0{n}:30:00+00:00"))
+        summary = telemetry.fact_outcome_summary(root, rows=separate)
+        assert_true(
+            summary.get("k1", {}).get("harmful_candidate") == 3,
+            f"each verify is its own outcome: {summary}",
+        )
+
+        # A failed call is no verdict on the fact and stays one per call.
+        failed = dict(item(False), outcome="call_failed")
+        rows = [_attr_call("f-1", [failed]), _attr_call("f-2", [failed]),
+                _attr_link("v-f", ["f-1", "f-2"], "fail", "2026-12-01T01:00:00+00:00")]
+        summary = telemetry.fact_outcome_summary(root, rows=rows)
+        assert_true(
+            summary.get("k1", {}).get("call_failed") == 2
+            and summary.get("k1", {}).get("harmful_candidate") == 0,
+            f"call_failed stays per call and is never harmful: {summary}",
+        )
+
+        # last_outcome follows recorded_at, not the line the row landed on.
+        late_pass = [
+            _attr_call("b", [item(True)], "2026-12-01T05:00:00+00:00"),
+            _attr_link("vb", ["b"], "pass", "2026-12-01T05:30:00+00:00"),
+            _attr_call("a", [item(True)], "2026-12-01T01:00:00+00:00"),
+            _attr_link("va", ["a"], "fail", "2026-12-01T01:30:00+00:00"),
+        ]
+        summary = telemetry.fact_outcome_summary(root, rows=late_pass)
+        assert_true(
+            summary.get("k1", {}).get("last_outcome") == "helpful_candidate"
+            and summary.get("k1", {}).get("last_recorded_at") == "2026-12-01T05:00:00+00:00",
+            f"the latest outcome by recorded_at is the last one: {summary}",
         )
 
 

@@ -1590,9 +1590,24 @@ class Executor:
                         merged = {
                             **retry,
                             "content": _merge_continuation(
-                                result.get("content"), retry.get("content")
+                                result.get("content"),
+                                retry.get("content"),
+                                complete_task=bool(gap.get("complete_task")),
                             ),
                         }
+                        # A merge that came back as the follow-up alone (a full re-send)
+                        # holds nothing of the first reply, and must not be reported as
+                        # carrying both halves.
+                        # Compared by line, so the merge's own re-spacing does not count.
+                        retry_lines = {
+                            line.strip()
+                            for line in (retry.get("content") or "").splitlines()
+                            if line.strip()
+                        }
+                        holds_first = any(
+                            line.strip() and line.strip() not in retry_lines
+                            for line in (merged.get("content") or "").splitlines()
+                        )
                         # Prefer the merge: it carries both halves. Fall back to the
                         # follow-up alone only if the join itself reads as damaged, so a
                         # malformed first reply can never block a recovery that worked.
@@ -1605,7 +1620,7 @@ class Executor:
                             continuation_meta["continuation_first_reply_chars"] = len(
                                 result.get("content") or ""
                             )
-                            continuation_meta["continuation_merged"] = joined
+                            continuation_meta["continuation_merged"] = joined and holds_first
                             result = candidate
                             break
                 else:

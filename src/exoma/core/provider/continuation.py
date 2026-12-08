@@ -1,6 +1,7 @@
 """Deciding whether a reply stopped short, and asking for the rest of it."""
 
 from exoma.core.evidence.contract import (
+    _SECTION_HEAD,
     STRUCTURAL_KINDS,
     contract_warnings,
     digest_split,
@@ -151,13 +152,111 @@ def _contract_gap(command: str, role: str, result, *, project_root=None) -> dict
 # trimming it costs a tail; a cut that takes half the body found something else.
 _MIN_BODY_RETENTION = 0.5
 
-def _merge_continuation(first: str | None, retry: str | None) -> str:
+# Sections that state what is still OPEN rather than what was found. A task-completing
+# follow-up re-states them for the run as a whole, so its version replaces the first
+# reply's: carrying the first's forward would keep a file the follow-up went on to read
+# listed as unreachable, and the merge would be judged incomplete for it.
+_SUPERSEDED_SECTIONS = frozenset({"scope_not_covered", "uncertainties", "assumptions"})
+
+# The sentinel a section carries when it holds nothing.
+_NONE_BULLETS = frozenset({"- none", "- (none)"})
+
+
+def _section_blocks(text: str) -> tuple[list[str], list[tuple[str, str, list[str]]]]:
+    """Lines before the first `name:` heading, then (name, heading line, lines) per heading."""
+    lead: list[str] = []
+    blocks: list[tuple[str, str, list[str]]] = []
+    for line in text.splitlines():
+        head = _SECTION_HEAD.match(line)
+        if head:
+            blocks.append((head.group(1).lower(), line, []))
+        elif blocks:
+            blocks[-1][2].append(line)
+        else:
+            lead.append(line)
+    return lead, blocks
+
+
+def _union_sections(first: str, retry: str) -> str:
+    """The follow-up's text, with the first reply's findings carried into its sections.
+
+    The follow-up is the base: its lead (`confidence:`, `summary:`) and every line it wrote
+    stay as written. Each finding section gains the first reply's bullet lines it does not
+    already hold, and a finding section only the first reply had is kept whole. Only
+    bullets are carried because only bullets are read as claims (`contract._section`);
+    the first reply's field lines (`evidence_basis:`, `risk_level:`) would contradict the
+    follow-up's own.
+    """
+    _, first_blocks = _section_blocks(first)
+    retry_lead, retry_blocks = _section_blocks(retry)
+    first_bullets: dict[str, list[str]] = {}
+    for name, _, lines in first_blocks:
+        # The first reply's "- none" said nothing was found in what it had read; carried
+        # beside what the follow-up went on to find, it would contradict the section.
+        first_bullets.setdefault(name, []).extend(
+            line
+            for line in lines
+            if line.strip().startswith("-") and line.strip().lower() not in _NONE_BULLETS
+        )
+    out = list(retry_lead)
+    retry_names = {name for name, _, _ in retry_blocks}
+    for name, heading, lines in retry_blocks:
+        carried: list[str] = []
+        if name not in _SUPERSEDED_SECTIONS:
+            present = {line.strip() for line in lines if line.strip()}
+            carried = [line for line in first_bullets.get(name, []) if line.strip() not in present]
+            if carried:
+                # "- none" from the follow-up is not true of a section that now has findings.
+                lines = [line for line in lines if line.strip().lower() not in _NONE_BULLETS]
+        out.append(heading)
+        out.extend(carried)
+        out.extend(lines)
+    for name, heading, lines in first_blocks:
+        if name in retry_names or name in _SUPERSEDED_SECTIONS:
+            continue
+        retry_names.add(name)
+        out.append(heading)
+        out.extend(first_bullets.get(name, []))
+    return "\n".join(out).strip()
+
+
+def _merge_task_completion(first: str, retry: str) -> str:
+    """Join a task-completing follow-up with the reply it completes, section by section.
+
+    The follow-up to a reply that skipped readable files (or stopped after one claim) is
+    asked to finish the task, and it answers with a whole [EVIDENCE] + [DIGEST] that holds
+    only what it went on to read: "everything in my previous reply still stands". Taking
+    it alone, as a full re-send, discarded every finding of the first reply while the run
+    still reported the two as merged. Concatenating instead leaves two of every heading,
+    and the contract reads only the first of each. So the two are unioned per section,
+    the evidence body and the digest each on their own.
+    """
+    # The first reply is cut where its own digest begins, and only where that tail is a
+    # digest: a `[DIGEST]` it merely quoted on a line of its own is followed by evidence
+    # sections, and cutting there would carry them as digest fields instead of findings.
+    cut = digest_trim_point(first)
+    first_body, first_digest = (first, "") if cut is None else (first[:cut], first[cut:])
+    retry_parts = digest_split(retry)
+    retry_body, retry_digest = retry_parts if retry_parts is not None else (retry, "")
+    body = _union_sections(first_body, retry_body)
+    if retry_parts is None:
+        return body
+    digest = _union_sections(first_digest, retry_digest)
+    return f"{body}\n\n[DIGEST]\n{digest}"
+
+
+def _merge_continuation(
+    first: str | None, retry: str | None, *, complete_task: bool = False
+) -> str:
     """Keep the work from the first reply and the contract block from the second.
 
     The continuation prompt asks for the missing block ONLY, so the follow-up comes back
     carrying a digest and little else. Swapping it in wholesale threw away the evidence the
     run had already paid for: artifacts landed holding a digest and zero anchors while the
     body that earned them was discarded, and the reader was left summarising a summary.
+
+    `complete_task` marks a follow-up asked to finish the task rather than to supply a
+    block; its reply is a contract of its own and is joined section by section.
     """
     first = (first or "").strip()
     retry = (retry or "").strip()
@@ -165,6 +264,11 @@ def _merge_continuation(first: str | None, retry: str | None) -> str:
         return retry
     if not retry:
         return first
+    if complete_task and "[evidence]" in retry.lower():
+        # Sections dedupe identical lines, so a follow-up that re-sent the whole answer
+        # merges to itself; the head test below cannot be trusted here, because two
+        # replies opening with the same `[EVIDENCE]` and confidence line are common.
+        return _merge_task_completion(first, retry)
     # An agent that ignored "do NOT redo it" and re-sent the whole answer supersedes the
     # first reply outright; concatenating there would duplicate every section.
     head = "\n".join(first.splitlines()[:3]).strip()

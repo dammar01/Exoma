@@ -468,6 +468,93 @@ def _test_contract_continuation() -> None:
             and (unreach_res.get("digest") or {}).get("confidence") == "low",
             f"readable path marked in_scope_unreachable must trigger continuation, warning, and low cap: {unreach_res.get('meta')}",
         )
+
+        # The follow-up to a skipped-file reply finishes the task and answers with a whole
+        # contract of its own that holds only what it went on to read ("my previous reply
+        # still stands"). Taking it alone threw away every finding of the first reply while
+        # meta still said the two were merged. They are unioned per section instead.
+        (root / "first_half.py").write_text("a = 1\n", encoding="utf-8")
+        (root / "second_half.py").write_text("b = 2\n", encoding="utf-8")
+        skipped_first = (
+            "[EVIDENCE]\nconfidence: medium\n\ngrounded:\n"
+            "- first finding [first_half.py:1]\n"
+            "dependencies:\n- first -> helper [proof:first_half.py:1]\n"
+            "external:\n- none\n"
+            "scope_not_covered:\n- [in_scope_unreachable] second_half.py not read\n"
+            "uncertainties:\n- second half unread\n"
+            "[DIGEST]\nsummary: first half.\nkey_findings:\n- first key finding\n"
+            "evidence_basis: grounded\nrisk_level: low\n"
+            "recommended_next_action: read the rest\nconfidence: medium\n"
+        )
+        delta_retry = (
+            "[EVIDENCE]\nconfidence: high. Everything in my previous reply still stands.\n\n"
+            "grounded:\n- second finding [second_half.py:1]\n"
+            "external:\n- second_half calls a vendored parser\n"
+            "scope_not_covered:\n- none\n"
+            "uncertainties:\n- none\n"
+            "[DIGEST]\nsummary: second half confirms the first.\nkey_findings:\n"
+            "- second key finding\nevidence_basis: grounded\nrisk_level: low\n"
+            "recommended_next_action: none\nconfidence: high\n"
+        )
+        delta_adapter = _ScriptedAdapter([skipped_first, delta_retry])
+        delta_res = Executor(adapter=delta_adapter).execute(
+            "analyze", "inspect both halves", _session(), str(root)
+        )
+        delta_content = delta_res.get("content") or ""
+        delta_meta = delta_res.get("meta") or {}
+        assert_true(
+            delta_res.get("ok")
+            and len(delta_adapter.calls) == 2
+            and delta_meta.get("continuation_recovered") is True
+            and delta_meta.get("continuation_merged") is True,
+            f"a delta follow-up must be recovered as a merge: {delta_meta}",
+        )
+        assert_true(
+            "[first_half.py:1]" in delta_content
+            and "[second_half.py:1]" in delta_content
+            and "first -> helper" in delta_content,
+            f"the first reply's findings must survive a task-completing follow-up: {delta_content!r}",
+        )
+        assert_true(
+            delta_content.count("grounded:") == 1 and delta_content.count("[DIGEST]") == 1,
+            f"the merge must keep one of each heading, or the parser reads only the first: {delta_content!r}",
+        )
+        assert_true(
+            "[in_scope_unreachable]" not in delta_content
+            and "second half unread" not in delta_content,
+            f"open-state sections come from the follow-up, which read the rest: {delta_content!r}",
+        )
+        external = delta_content.split("external:", 1)[1].split("scope_not_covered:", 1)[0]
+        assert_true(
+            "vendored parser" in external and "- none" not in external,
+            f"the first reply's '- none' is not carried beside the follow-up's finding: {external!r}",
+        )
+        assert_true(
+            "first key finding" in delta_content
+            and "second key finding" in delta_content
+            and "summary: second half confirms the first." in delta_content
+            and "summary: first half." not in delta_content,
+            f"the digest keeps both key findings and the follow-up's own summary: {delta_content!r}",
+        )
+
+        # A follow-up that re-sent the whole answer still merges to itself, and is not
+        # reported as carrying a first reply it adds nothing from.
+        resend_adapter = _ScriptedAdapter([fake_unreachable, fake_unreachable.replace(
+            "[in_scope_unreachable] readable.py could not be inspected", "none"
+        )])
+        resend_res = Executor(adapter=resend_adapter).execute(
+            "analyze", "inspect readable.py", _session(), str(root)
+        )
+        resend_content = resend_res.get("content") or ""
+        assert_true(
+            resend_content.count("entry point [readable.py:1]") == 1
+            and resend_content.count("[DIGEST]") == 1,
+            f"a full re-send must not duplicate its sections: {resend_content!r}",
+        )
+        assert_true(
+            (resend_res.get("meta") or {}).get("continuation_merged") is False,
+            f"a merge that adds nothing of the first reply must not report one: {resend_res.get('meta')}",
+        )
     finally:
         shutil.rmtree(root, ignore_errors=True)
 

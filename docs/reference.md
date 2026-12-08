@@ -68,7 +68,7 @@ Every result has the shape `{ok, content, meta}`. Other fields are conditional:
 | `meta.claims[].ref_status` | exploration/reasoning results with grounded claims | one status per ref: `certified`, `unverified` (a `file:line` this project cannot open; also raises a `claim_ref_unverified` contract warning). A citation is read from the project root; a relative one that does not resolve there is matched by path suffix against the project's files (dependency, build, cache and `.workflow/` directories excluded; no index past 20000 files) and certifies only when exactly one file ends with it on a path-component boundary, ignoring case on Windows (the stored path keeps the on-disk spelling). Absolute paths and `..` get no fallback, `not_a_file` |
 | `meta.uncertified_anchors` | a citation failed to certify | up to 10 `file:line` refs that did not hash to a line in this project |
 | `meta.scope_warnings` | `scope_not_covered` lists non-capping gaps | `[{category, detail}]` for `live_state`, `external`, `out_of_scope` bullets. Only `in_scope_unreachable` and untagged bullets cap confidence at `medium` |
-| `meta.facts` | exploration/reasoning calls | fact lifecycle counts: `candidates`, `injected`, `rejected_stale`, `rejected_irrelevant`, `ingested`, `ingest_rejected_anchor`, `ingest_rejected_length` |
+| `meta.facts` | exploration/reasoning calls | fact lifecycle counts: `candidates`, `injected`, `rejected_stale`, `rejected_irrelevant`, `ingested`, `ingest_rejected_anchor`, `ingest_rejected_length`, and, once one occurs, `rejected_scope`, `rejected_quarantined`, `rejected_conflict`, `demoted_served` |
 | `meta.policy` | every delegated call | the effective `auto_verify_after_execute`, `verify_mode`, `subagent_fanout_enabled` |
 | `meta.error_type`, `meta.next_action` | `ok: false` | both required; `error_type` from the closed set below |
 
@@ -1452,7 +1452,7 @@ Inspects and repairs the [fact lifecycle](#fact-lifecycle). Every subcommand tak
 | Subcommand | Effect |
 |---|---|
 | `exoma facts status` | read-only: `stored`, `demotion_candidates`, `quarantined`, and per fact `key`, `hits`, `uncited`, `claim`, `file`, `line`, `origin`, `branch`, `status`, `conflict_reason`, `outcome_stats`, `history_count` |
-| `exoma facts sync` | recomputes outcome totals from `knowledge_attribution.jsonl` and applies demotion/recovery, as a verify with a verdict does; prints `updated`, `demoted`, `recovered` |
+| `exoma facts sync` | recomputes outcome totals from `knowledge_attribution.jsonl` and applies demotion/recovery, as a verify with a verdict does; prints `updated`, `demoted`, `recovered`, `reevaluated` |
 | `exoma facts recover <key> [--reason <text>]` | sets the fact to `active`, clears its `conflict_reason`, and restarts its effective counts from the current totals, so past outcomes do not demote it again. `<key>` is the full key or a unique prefix; an unknown or ambiguous one exits `1` with `ok: false`. `--reason` defaults to `manual_recovery` and is kept in the fact's history |
 | `exoma facts quarantine <key> [--reason <text>]` | sets the fact to `quarantined`: it is no longer served to any prompt until `exoma facts recover` restores it. `--reason` (default `manual_quarantine`) becomes its `conflict_reason` and is kept in its history; outcome sync never lifts a quarantine, and quarantining a fact already quarantined changes nothing (`changed: false`). Keys resolve as for `recover` |
 
@@ -1487,14 +1487,14 @@ The following keys actually change the Python runtime's (or a shipped hook's) be
 | `commands.verify_reuse_files` | `[".env", ".env.*"]` | globs under the project root (inputs Git ignores) hashed into that identity |
 | `policies.fact_relevant_limit` | `3` | maximum facts injected into each prompt, for a role `fact_relevant_limits` does not name. Set explicitly, it also overrides the per-role defaults |
 | `policies.fact_relevant_limits` | `{"exploration": 3, "reasoning": 4}` | per-role fact limit |
-| `policies.fact_min_relevance` | `2.0` | weighted overlap a fact needs to be served: shared identifier 2, shared word 1, path-only token 0.5; EN/ID function words and generic path segments score 0 |
+| `policies.fact_min_relevance` | `2.0` | weighted overlap a fact needs to be served: shared identifier 2, shared word 1, path-only token 0.5; EN/ID function words and generic path segments score 0. `0` disables the floor; a negative or non-numeric value reads as the default |
 | `policies.fact_recurrence_threshold` | `5` | number of **other** sessions that must report a claim before it is promoted |
 | `policies.fact_max_claim_chars` | `400` | longer claims are refused at ingest, never truncated |
-| `policies.fact_max_facts` | `500` | fact store ceiling; past it the least-used, least-recently-used facts are evicted first |
+| `policies.fact_max_facts` | `500` | fact store ceiling; past it the least-used, least-recently-used facts are evicted first, each archived to `fact_history.jsonl` (`evicted_over_cap`) before it leaves the store |
 | `policies.fact_scope_strict` | `true` | serve a fact only on a branch it applies to: not on a branch its `scope.excluded_branches` names, and not on another branch than the one it was recorded on unless that was `main`/`master` or the fact is user-provided. Refused facts are traced `rejected_scope` |
 | `policies.fact_demotion_enabled` | `true` | let verify outcomes move a fact between `active` and `demotion_candidate` (see [Fact lifecycle](#fact-lifecycle)) |
 | `policies.fact_demotion_min_harmful` | `3` | `harmful_candidate` outcomes, since the fact last became active, that demote it |
-| `policies.fact_demotion_score_penalty` | `0.5` | share taken off a demoted fact's rank score. The `fact_min_relevance` floor compares the unpenalized score, so the penalty reorders and never drops a fact |
+| `policies.fact_demotion_score_penalty` | `0.5` | share taken off a demoted fact's rank score, clamped to [0, 0.95]; `0` applies no penalty. The `fact_min_relevance` floor compares the unpenalized score, so the penalty reorders and never drops a fact |
 | `policies.fact_demotion_recovery_helpful` | `1` | effective `helpful_candidate` outcomes that restore a demoted fact when the latest outcome is helpful. Counted from the fact's baseline, which only a recovery resets, so helpful outcomes from before the demotion count too |
 | `policies.fact_uncited_decay_enabled` | `true` | scale a fact's rank score down by its uncited streak (see [Fact lifecycle](#fact-lifecycle)). The streak is recorded either way |
 | `policies.fact_uncited_decay_thresholds` | `[3, 6, 10]` | consecutive uncited serves at which each decay tier starts; positive integers in strictly ascending order |
@@ -2218,9 +2218,14 @@ Retrieval scores each fact against the task: a shared identifier (snake_case, ca
 backticked) counts 2, a shared word 1, a token found only in the fact's path 0.5; English and
 Indonesian function words and generic path segments (`core`, `tests`, `py`, ...) count nothing.
 Facts below `fact_min_relevance` are dropped; ties break on identifier hits, then recency. Promoted
-knowledge is ranked with the same function. Each served fact's `hits` and `last_used` go to
-`.workflow/data/facts-usage.json`, and eviction past `fact_max_facts` keeps the most-used, most
-recently used facts. The call's `call.meta.json` lists what it was served under `served_facts`
+knowledge is ranked with the same function. Once a call that was served facts reaches an answer
+of its own (not a failed call, not a reuse hit), each of its facts gains one `hits` and a
+`last_used` in `.workflow/data/facts-usage.json`; selecting a fact alone counts nothing. Eviction
+past `fact_max_facts` keeps active facts before demoted ones before the rest, then the most-used,
+most recently used. Every evicted fact is first appended to `.workflow/data/fact_history.jsonl`
+as `{fact_key, archived_at, archive_reason: "evicted_over_cap", fact}`; a fact whose write fails
+is not evicted and stays, over the cap, until a later save can record it, so no fact is archived
+twice (`prune` writes the same row shape with `archive_reason: "anchor_unplaceable"`). The call's `call.meta.json` lists what it was served under `served_facts`
 (`key` = the usage-sidecar key, `file`, `line` as served; `[]` when nothing passed the floor;
 absent for roles that get no facts), so a later replay knows the exact set
 (`tools/maintain/replay_facts.py`, [metrics](evaluation/metrics.md)).
@@ -2229,7 +2234,7 @@ The current session is excluded from the recurrence count. Without that, a fact 
 
 Each fact is anchored to the content hash of its `file:line` line. When that line changes, the fact is considered stale when read and is never served as fresh.
 
-Two claims are merged only when **all** guards agree: same `file`, same `category`, identical `anchor_hash`, same negation polarity, Jaccard similarity ≥ 0.5, and both claims ≥ 6 words. One guard refuses → both are kept. Duplicates are cheap; a lost fact cannot be recovered.
+Two claims are merged only when **all** guards agree: same `file`, same `category`, identical `anchor_hash`, same negation polarity, Jaccard similarity ≥ 0.5, and both claims ≥ 6 words. One guard refuses → both are kept. Duplicates are cheap; a lost fact cannot be recovered. A merge keeps the first-stored copy, except that a `quarantined` copy always wins its group, so an active duplicate cannot be served in its place.
 
 ### Fact lifecycle
 
@@ -2247,8 +2252,11 @@ be undone with `exoma facts recover`.
   latest verdict wins for every call it names. A served fact is then `helpful_candidate` (pass and
   referenced or used), `harmful_candidate` (fail and referenced or used), `neutral` (served but
   neither), `unattributable` (no linked verdict), or `call_failed` (the call itself failed; never
-  counted toward demotion). Calls served from evidence reuse do not inject facts and record no
-  fact outcome.
+  counted toward demotion). A verdict counts once per fact per verify: a fact served to several
+  of the calls one verify judged is one outcome, helpful or harmful when any of those calls
+  referenced or used it. `unattributable` and `call_failed` stay one per call. Calls served from
+  evidence reuse do not inject facts and record no fact outcome. The latest outcome is the latest
+  by `recorded_at`, whatever line it landed on.
 - **Demotion.** After each verify with a verdict, and on `exoma facts sync`, outcome totals are
   recomputed from the whole stream. An `active` fact with at least `fact_demotion_min_harmful`
   effective harmful outcomes, and either no helpful ones or a latest harmful outcome that
@@ -2266,17 +2274,21 @@ be undone with `exoma facts recover`.
   Tiers rather than a per-call slope keep the served order, and with it the
   [evidence reuse](#evidence-reuse-and-boundary) fingerprint (which includes the served facts in order),
   stable while a streak grows inside a tier. Trace rows note `raw=` and `uncited=` in
-  `retrieval_reason` when either changed the rank. The sidecar is written without the fact-store
-  lock, like `hits`: two calls racing can lose one update, which costs one step of a ranking
-  signal.
+  `retrieval_reason` when either changed the rank. The streak is written in the same sidecar
+  update as `hits`, without the fact-store lock: two calls racing can lose one update, which
+  costs one step of a ranking signal.
 - **Recovery.** A demoted fact returns to `active` once it has `fact_demotion_recovery_helpful`
-  effective helpful outcomes and the latest is helpful, or by `exoma facts recover`.
+  effective helpful outcomes and the latest is helpful, or by `exoma facts recover`. A demoted
+  fact whose recomputed effective harmful count falls below `fact_demotion_min_harmful` also
+  returns to `active` (history reason `reevaluated:<count>`, baselines kept). Under one counting
+  rule harmful totals only grow, so this happens when the rule changes: facts demoted on the
+  per-call count of earlier versions are re-evaluated at the first verify or `exoma facts sync`.
 - **Quarantine.** `exoma facts quarantine` is the only writer of `quarantined`; no heuristic sets
   it (a conflict with promoted knowledge is rejected per call, traced `rejected_conflict`, and not
-  stored). A quarantined fact is never served (traced `rejected_quarantined`) and keeps its
-  outcome counts; `exoma facts recover` restores it and clears its `conflict_reason`. When the
-  store exceeds `fact_max_facts`, quarantined facts are the first evicted, and eviction does not
-  archive them.
+  stored). A quarantined fact is never served (traced `rejected_quarantined`, counted
+  `rejected_quarantined` in `meta.facts`) and keeps its outcome counts; `exoma facts recover`
+  restores it and clears its `conflict_reason`. When the store exceeds `fact_max_facts`,
+  quarantined facts are the first evicted, each archived to `fact_history.jsonl` first.
 - **The stream is never truncated or rotated.** Totals are recomputed from all of it, so a
   shortened stream would silently lower counts. `report` shows its size (`stream_bytes`,
   `stream_lines`) and the attribution

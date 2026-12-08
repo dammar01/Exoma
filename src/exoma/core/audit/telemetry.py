@@ -700,15 +700,20 @@ def provider_less_browser_run(row: UsageRecord) -> bool:
     )
 
 
-def _split_attribution_events(events: list[dict]) -> tuple[dict[str, str], list[dict]]:
+def _split_attribution_events(
+    events: list[dict],
+) -> tuple[dict[str, str], dict[str, str], list[dict]]:
     """Separate outcome_link verdicts (indexed by correlation_id) from call_attribution rows.
 
-    The latest verdict wins for every id it names, the verify's own and each linked
-    investigation alike: a chain that failed, was fixed, and then passed ends as `pass`.
-    Links are applied in `recorded_at` order when every link carries one, so two writers
-    interleaving lines cannot reorder a chain; otherwise the stream's own order stands.
+    Returns (verdict by correlation_id, owning verify's correlation_id by correlation_id,
+    calls). The latest verdict wins for every id it names, the verify's own and each linked
+    investigation alike: a chain that failed, was fixed, and then passed ends as `pass`, and
+    its calls belong to the verify that wrote that verdict. Links, and calls, are taken in
+    `recorded_at` order when every row of the kind carries one, so two writers interleaving
+    lines cannot reorder them; otherwise the stream's own order stands.
     """
     verify_verdicts: dict[str, str] = {}
+    verdict_owner: dict[str, str] = {}
     calls: list[dict] = []
     links: list[dict] = []
     for event in events:
@@ -719,18 +724,74 @@ def _split_attribution_events(events: list[dict]) -> tuple[dict[str, str], list[
             links.append(event)
         elif etype == "call_attribution":
             calls.append(event)
-    if links and all(isinstance(link.get("recorded_at"), str) and link.get("recorded_at") for link in links):
-        links = sorted(links, key=lambda link: link["recorded_at"])
+    links = _in_recorded_order(links)
+    calls = _in_recorded_order(calls)
     for link in links:
         cid = link.get("correlation_id") or ""
         verdict = link.get("verdict")
         if not (cid and isinstance(verdict, str) and verdict):
             continue
         verify_verdicts[cid] = verdict
+        verdict_owner[cid] = cid
         for linked_cid in link.get("linked_correlation_ids") or []:
             if isinstance(linked_cid, str) and linked_cid:
                 verify_verdicts[linked_cid] = verdict
-    return verify_verdicts, calls
+                verdict_owner[linked_cid] = cid
+    return verify_verdicts, verdict_owner, calls
+
+
+def _in_recorded_order(rows: list[dict]) -> list[dict]:
+    """`rows` sorted by `recorded_at` when every one carries it; otherwise as given."""
+    if rows and all(isinstance(row.get("recorded_at"), str) and row.get("recorded_at") for row in rows):
+        return sorted(rows, key=lambda row: row["recorded_at"])
+    return rows
+
+
+# Outcomes a verify verdict decides. One verify judges one piece of work, so a fact is
+# judged once per verify however many of that verify's linked calls served it.
+_VERDICT_OUTCOMES = ("helpful_candidate", "harmful_candidate", "neutral")
+
+
+def _attributed_outcomes(calls, verdicts, owners, key_of) -> list[list]:
+    """[key, outcome, recorded_at] for every counted outcome, in recorded order.
+
+    A verdict-decided outcome is counted once per (key, owning verify): a verify linked to
+    N explore/analyze calls that all served one fact judged that fact once, not N times,
+    and counting it per call let a single failed verify reach the demotion threshold. Of
+    the calls in one verify, the fact is helpful/harmful when any of them used or cited it,
+    and it stands at the latest of their `recorded_at`. Every other outcome (no verdict,
+    `call_failed`) stays one per call item. `key_of(item)` names the item, or None to skip.
+    """
+    entries: list[list] = []
+    judged: dict[tuple[str, str], list] = {}
+    for call in calls:
+        cid = call.get("correlation_id") or ""
+        verdict = verdicts.get(cid)
+        owner = owners.get(cid)
+        recorded_at = call.get("recorded_at") or ""
+        for item in call.get("items") or []:
+            if not isinstance(item, dict):
+                continue
+            key = key_of(item)
+            if key is None:
+                continue
+            outcome = _resolve_item_outcome(item, verdict)
+            if not (owner and outcome in _VERDICT_OUTCOMES):
+                entries.append([key, outcome, recorded_at])
+                continue
+            entry = judged.get((key, owner))
+            if entry is None:
+                entry = [key, outcome, recorded_at]
+                judged[(key, owner)] = entry
+                entries.append(entry)
+                continue
+            if entry[1] == "neutral" and outcome != "neutral":
+                entry[1] = outcome
+            if recorded_at > entry[2]:
+                entry[2] = recorded_at
+    if entries and all(entry[2] for entry in entries):
+        entries.sort(key=lambda entry: entry[2])
+    return entries
 
 
 def _resolve_item_outcome(item: dict, linked_verdict: str | None) -> str:
@@ -747,42 +808,42 @@ def _resolve_item_outcome(item: dict, linked_verdict: str | None) -> str:
 
 
 def fact_outcome_summary(project_root, rows: list[dict] | None = None) -> dict[str, dict]:
-    """Per-fact outcome counts keyed by `_fact_key`, joined from knowledge_attribution.jsonl."""
+    """Per-fact outcome counts keyed by `_fact_key`, joined from knowledge_attribution.jsonl.
+
+    A verify's verdict counts once per fact it judged (see `_attributed_outcomes`), and
+    `last_outcome` is the latest by `recorded_at`, not by line position in the stream.
+    """
     events = load_knowledge_attribution(project_root) if rows is None else rows
-    verify_verdicts, calls = _split_attribution_events(events)
+    verify_verdicts, verdict_owner, calls = _split_attribution_events(events)
+
+    def fact_key(item: dict) -> str | None:
+        if not item.get("injected") or item.get("source_origin") != "fact":
+            return None
+        kid = item.get("knowledge_id") or ""
+        if not kid.startswith("fact:"):
+            return None
+        return kid[len("fact:"):] or None
+
     summary: dict[str, dict] = {}
-    for call in calls:
-        cid = call.get("correlation_id") or ""
-        linked_verdict = verify_verdicts.get(cid)
-        recorded_at = call.get("recorded_at") or ""
-        for item in call.get("items") or []:
-            if not isinstance(item, dict) or not item.get("injected"):
-                continue
-            if item.get("source_origin") != "fact":
-                continue
-            kid = item.get("knowledge_id") or ""
-            if not kid.startswith("fact:"):
-                continue
-            key = kid[len("fact:"):]
-            if not key:
-                continue
-            bucket = summary.setdefault(
-                key,
-                {
-                    "helpful_candidate": 0,
-                    "harmful_candidate": 0,
-                    "neutral": 0,
-                    "unattributable": 0,
-                    "call_failed": 0,
-                    "last_outcome": None,
-                    "last_recorded_at": None,
-                },
-            )
-            outcome = _resolve_item_outcome(item, linked_verdict)
-            bucket[outcome] = bucket.get(outcome, 0) + 1
-            if outcome in ("helpful_candidate", "harmful_candidate", "neutral", "unattributable"):
-                bucket["last_outcome"] = outcome
-                bucket["last_recorded_at"] = recorded_at
+    for key, outcome, recorded_at in _attributed_outcomes(
+        calls, verify_verdicts, verdict_owner, fact_key
+    ):
+        bucket = summary.setdefault(
+            key,
+            {
+                "helpful_candidate": 0,
+                "harmful_candidate": 0,
+                "neutral": 0,
+                "unattributable": 0,
+                "call_failed": 0,
+                "last_outcome": None,
+                "last_recorded_at": None,
+            },
+        )
+        bucket[outcome] = bucket.get(outcome, 0) + 1
+        if outcome in ("helpful_candidate", "harmful_candidate", "neutral", "unattributable"):
+            bucket["last_outcome"] = outcome
+            bucket["last_recorded_at"] = recorded_at
     return summary
 
 
@@ -803,9 +864,13 @@ def fact_store_lifecycle(project_root) -> dict:
 
 
 def knowledge_attribution(project_root, rows: list[dict] | None = None) -> dict:
-    """Per-item knowledge attribution breakdown joined with verify outcomes by correlation_id."""
+    """Per-item knowledge attribution breakdown joined with verify outcomes by correlation_id.
+
+    Serving counts (`injected`, `referenced`, `used`, ...) are per call item. `by_outcome`
+    counts a verify's verdict once per item it judged, as `fact_outcome_summary` does.
+    """
     events = load_knowledge_attribution(project_root) if rows is None else rows
-    verify_verdicts, calls = _split_attribution_events(events)
+    verify_verdicts, verdict_owner, calls = _split_attribution_events(events)
 
     totals = {
         "considered": 0,
@@ -821,8 +886,6 @@ def knowledge_attribution(project_root, rows: list[dict] | None = None) -> dict:
     by_reuse_classification: dict[str, int] = {}
 
     for call in calls:
-        cid = call.get("correlation_id") or ""
-        linked_verdict = verify_verdicts.get(cid)
         for item in call.get("items") or []:
             if not isinstance(item, dict):
                 continue
@@ -876,12 +939,25 @@ def knowledge_attribution(project_root, rows: list[dict] | None = None) -> dict:
                     if item.get("source_cited") is False:
                         totals["shortcut"] += 1
                         bucket["shortcut"] += 1
-
-                outcome = _resolve_item_outcome(item, linked_verdict)
-                by_outcome[outcome] = by_outcome.get(outcome, 0) + 1
             else:
                 totals["rejected"] += 1
                 bucket["rejected"] += 1
+
+    def item_key(item: dict) -> str | None:
+        """The item's identity for outcome counting; None for what the loop above skips."""
+        if not item.get("injected"):
+            return None
+        origin = item.get("source_origin") or "unknown"
+        kid = item.get("knowledge_id") or ""
+        if kid == "graph_lead:none" or (
+            origin == "evidence_artifact" and (item.get("decision") or "") == "no_prior"
+        ):
+            return None
+        # An item without an id is its own item: it cannot be told apart from another.
+        return kid or f"{origin}#{id(item)}"
+
+    for _, outcome, _ in _attributed_outcomes(calls, verify_verdicts, verdict_owner, item_key):
+        by_outcome[outcome] = by_outcome.get(outcome, 0) + 1
 
     return {
         "calls_recorded": len(calls),

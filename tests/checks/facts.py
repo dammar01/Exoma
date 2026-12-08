@@ -218,6 +218,12 @@ def _test_fact_selection() -> None:
             f"an Indonesian task finds the fact through the identifier it names: {served} {read}",
         )
         refs = fact_store.served_fact_refs(served)
+        # The usage sidecar is written once the call answered (record_citations), keyed
+        # by the same key the served ref carries.
+        fact_store.record_citations(
+            root,
+            [{"knowledge_id": f"fact:{refs[0]['key']}", "source_origin": "fact", "injected": True, "referenced": True}],
+        )
         usage = _json.loads(
             paths["facts_store"].with_name(fact_store.USAGE_FILENAME).read_text(encoding="utf-8")
         )
@@ -275,14 +281,99 @@ def _test_fact_selection() -> None:
         paths["config"].write_text(_json.dumps({"policies": {"fact_max_facts": 2}}), encoding="utf-8")
         paths["facts_store"].write_text("", encoding="utf-8")
         fact_store.ingest(root, "durable_facts:\n- [config] `one_value` is one [a.py:1]\n", "s1")
+        one_key = fact_store.fact_key(fact_store._load_facts(root)[0])
+        # Selection alone is not use: a load that no answered call followed adds no hit.
         fact_store.load_relevant(root, "`one_value`")
+        assert_true(
+            "hits" not in fact_store._load_usage(root).get(one_key, {}),
+            f"load_relevant must not count a hit: {fact_store._load_usage(root)}",
+        )
+        fact_store.record_citations(
+            root,
+            [{"knowledge_id": f"fact:{one_key}", "source_origin": "fact", "injected": True, "referenced": True}],
+        )
         fact_store.ingest(root, "durable_facts:\n- [config] `two_value` is two [a.py:2]\n", "s2")
         fact_store.ingest(root, "durable_facts:\n- [config] `three_value` is three [a.py:3]\n", "s3")
         kept = [f["claim"] for f in fact_store._load_facts(root)]
+        history_file = paths["data_dir"] / "fact_history.jsonl"
+        evicted = [
+            row
+            for row in (
+                _json.loads(line)
+                for line in history_file.read_text(encoding="utf-8").splitlines()
+                if line.strip()
+            )
+            if row.get("archive_reason") == "evicted_over_cap"
+        ] if history_file.exists() else []
         assert_true(
             any("one_value" in c for c in kept) and any("three_value" in c for c in kept)
             and len(kept) == 2,
-            f"a fact that has been served is not evicted for being old: {kept}",
+            f"a fact an answered call used is not evicted for being old: {kept}",
+        )
+        assert_true(
+            len(evicted) == 1 and "two_value" in evicted[0]["fact"]["claim"],
+            f"an evicted fact is archived to fact_history.jsonl, not dropped: {evicted}",
+        )
+        # An eviction that cannot be archived does not happen: the store stays over the cap.
+        from exoma.core.evidence import runtime_io as _runtime_io
+
+        (root / "a.py").write_text(
+            "one_value = 1\ntwo_value = 2\nthree_value = 3\nfour_value = 4\n", encoding="utf-8"
+        )
+        saved_history = _runtime_io.append_fact_history
+        _runtime_io.append_fact_history = lambda *_args, **_kwargs: False
+        try:
+            fact_store.ingest(root, "durable_facts:\n- [config] `four_value` is four [a.py:4]\n", "s4")
+        finally:
+            _runtime_io.append_fact_history = saved_history
+        assert_true(
+            len(fact_store._load_facts(root)) == 3,
+            f"a failed archive keeps the fact, over the cap: {[f['claim'] for f in fact_store._load_facts(root)]}",
+        )
+        # Per fact: of two evictions, the one recorded leaves and the one not recorded
+        # stays; once archiving works again it leaves too, and no fact is recorded twice.
+        paths["config"].write_text(_json.dumps({"policies": {"fact_max_facts": 1}}), encoding="utf-8")
+        writes = 0
+
+        def _second_fails(project_root, record):
+            nonlocal writes
+            writes += 1
+            return saved_history(project_root, record) if writes == 1 else False
+
+        _runtime_io.append_fact_history = _second_fails
+        try:
+            fact_store._save_facts(root, fact_store._load_facts(root))
+        finally:
+            _runtime_io.append_fact_history = saved_history
+        partial = [f["claim"] for f in fact_store._load_facts(root)]
+        fact_store._save_facts(root, fact_store._load_facts(root))
+        final = [f["claim"] for f in fact_store._load_facts(root)]
+        evicted_keys = [
+            row["fact_key"]
+            for row in (
+                _json.loads(line)
+                for line in history_file.read_text(encoding="utf-8").splitlines()
+                if line.strip()
+            )
+            if row.get("archive_reason") == "evicted_over_cap"
+        ]
+        assert_true(
+            writes == 2
+            and len(partial) == 2
+            and len(final) == 1
+            and len(evicted_keys) == len(set(evicted_keys)) == 3,
+            f"eviction archives per fact and never twice: partial={partial} final={final} keys={evicted_keys}",
+        )
+        paths["config"].write_text(_json.dumps({"policies": {"fact_max_facts": 2}}), encoding="utf-8")
+        # Back to the two facts the trace check below expects.
+        fact_store.ingest(root, "durable_facts:\n- [config] `three_value` is three [a.py:3]\n", "s3b")
+        # A quarantined fact wins its duplicate group, wherever it sits in the store.
+        base = dict(fact_store._load_facts(root)[0])
+        withheld = {**base, "lifecycle": {"status": fact_store.STATUS_QUARANTINED}}
+        assert_true(
+            fact_store._dedupe([base, withheld]) == [withheld]
+            and fact_store._dedupe([withheld, base]) == [withheld],
+            "dedupe keeps the quarantined copy, so an active duplicate cannot be served in its place",
         )
         fact_trace: list[dict] = []
         traced = fact_store.load_relevant(root, "`one_value` `three_value`", limit=1, trace=fact_trace)
@@ -341,7 +432,26 @@ def _fact_rank_decay_and_quarantine() -> None:
             and cut[0]["lifecycle_status"] == fact_store.STATUS_DEMOTION_CANDIDATE,
             f"demotion reorders: the demoted fact falls below an active peer and the limit cuts it: {demote_trace}",
         )
-        fact_store.recover_fact(root, key_first)
+        # 1b. A recount that no longer reaches the threshold (one outcome per verify, where
+        #     the old count took one per linked call) re-evaluates the demotion away; a
+        #     count that still reaches it leaves the fact demoted.
+        held = fact_store.apply_outcome_feedback(
+            root, {key_first: {"helpful_candidate": 0, "harmful_candidate": 3, "last_outcome": "harmful_candidate"}}
+        )
+        reeval = fact_store.apply_outcome_feedback(
+            root, {key_first: {"helpful_candidate": 0, "harmful_candidate": 1, "last_outcome": "harmful_candidate"}}
+        )
+        lifecycle = next(
+            f for f in fact_store._load_facts(root) if fact_store.fact_key(f) == key_first
+        )["lifecycle"]
+        assert_true(
+            held.get("reevaluated") == 0
+            and reeval.get("reevaluated") == 1
+            and lifecycle["status"] == fact_store.STATUS_ACTIVE
+            and lifecycle["history"][-1]["reason"] == "reevaluated:1"
+            and lifecycle["baseline_harmful"] == 0,
+            f"a demotion whose count no longer stands returns to active, baselines kept: {held} {reeval} {lifecycle}",
+        )
 
         # 2. Uncited streaks: only injected facts of calls the caller passes count, a citation
         #    resets, and other origins or non-injected rows are ignored.
@@ -411,12 +521,32 @@ def _fact_rank_decay_and_quarantine() -> None:
             and len(fact_store.load_relevant(root, task, limit=2)) == 2,
             "a malformed tier table reads as the defaults and still serves both facts",
         )
+        # 0 is a value for the float policies (no floor, no penalty), not a missing key;
+        # a negative, a bool or text still reads as the default.
+        for value, expected in ((0, 0.0), (0.25, 0.25), (-1, None), (True, None), ("x", None)):
+            paths["config"].write_text(
+                _json.dumps({"policies": {"fact_demotion_score_penalty": value, "fact_min_relevance": value}}),
+                encoding="utf-8",
+            )
+            got = (
+                fact_store._policy_float(root, "fact_demotion_score_penalty", fact_store.DEMOTION_SCORE_PENALTY),
+                fact_store._policy_float(root, "fact_min_relevance", fact_store.MIN_RELEVANCE_SCORE),
+            )
+            want = (
+                (expected, expected)
+                if expected is not None
+                else (fact_store.DEMOTION_SCORE_PENALTY, fact_store.MIN_RELEVANCE_SCORE)
+            )
+            assert_true(got == want, f"_policy_float({value!r}) read {got}, expected {want}")
         paths["config"].write_text("{}", encoding="utf-8")
 
         # 3. Quarantine withholds, survives outcome sync, is idempotent, and recovers.
         quarantined = fact_store.quarantine_fact(root, key_second[:8], reason="wrong after refactor")
         quarantine_trace: list[dict] = []
-        served = fact_store.load_relevant(root, task, limit=2, trace=quarantine_trace)
+        quarantine_stats: dict = {}
+        served = fact_store.load_relevant(
+            root, task, limit=2, trace=quarantine_trace, stats=quarantine_stats
+        )
         assert_true(
             quarantined.get("ok") is True
             and quarantined.get("changed") is True
@@ -424,6 +554,11 @@ def _fact_rank_decay_and_quarantine() -> None:
             and [f["claim"] for f in served] == [first]
             and any(t.get("decision") == "rejected_quarantined" for t in quarantine_trace),
             f"a quarantined fact is withheld from every prompt: {quarantined} {quarantine_trace}",
+        )
+        assert_true(
+            quarantine_stats.get("rejected_quarantined") == 1
+            and "rejected_scope" not in quarantine_stats,
+            f"a quarantine is counted as itself, not as a scope rejection: {quarantine_stats}",
         )
         fact_store.apply_outcome_feedback(
             root, {key_second: {"helpful_candidate": 2, "harmful_candidate": 0, "last_outcome": "helpful_candidate"}}

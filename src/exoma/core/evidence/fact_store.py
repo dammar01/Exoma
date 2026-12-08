@@ -267,12 +267,16 @@ def _policy_limit(project_root: Path, role: str | None) -> int:
 
 
 def _policy_float(project_root: Path, key: str, fallback: float) -> float:
+    """A non-negative float policy. 0 is a value (no floor, no penalty), not a missing key;
+    negative, non-finite and non-numeric values read as `fallback`."""
     value = _policies(project_root).get(key, fallback)
+    if isinstance(value, bool):
+        return fallback
     try:
         value = float(value)
     except (TypeError, ValueError):
         return fallback
-    return value if value > 0 else fallback
+    return value if 0 <= value < float("inf") else fallback
 
 
 def _policy_bool(project_root: Path, key: str, fallback: bool) -> bool:
@@ -679,10 +683,19 @@ def _dedupe(facts: list[dict], *, allow_line_proximity: bool = False) -> list[di
     `allow_line_proximity` is for READ-time trimming only, where dropping a near-duplicate
     costs nothing. Persistent collapse (save/ingest/prune) leaves it off, so a stored
     record is deleted only when another record carries the very same anchor.
+
+    A quarantined fact wins its duplicate group wherever it sits in the store. Quarantine
+    is a person's explicit withhold; keeping the first of the group let an active copy of
+    the same claim outlive it, and that copy would be served in its place.
     """
-    kept: list[dict] = []
+    kept_at: list[int] = []
     per_file: dict[str | None, list[dict]] = {}
-    for fact in facts:
+    # Quarantined facts are matched first, so a duplicate of one is the copy that drops.
+    order = sorted(
+        range(len(facts)), key=lambda index: _fact_status(facts[index]) != STATUS_QUARANTINED
+    )
+    for index in order:
+        fact = facts[index]
         sig = _fact_signature(fact)
         if not sig["words"]:
             continue
@@ -692,8 +705,8 @@ def _dedupe(facts: list[dict], *, allow_line_proximity: bool = False) -> list[di
         ):
             continue
         per_file.setdefault(file, []).append(sig)
-        kept.append(fact)
-    return kept
+        kept_at.append(index)
+    return [facts[index] for index in sorted(kept_at)]
 
 
 def _evict(project_root: Path, facts: list[dict], cap: int) -> list[dict]:
@@ -703,6 +716,10 @@ def _evict(project_root: Path, facts: list[dict], cap: int) -> list[dict]:
     for a month the moment enough new ones arrived. Value here is use first (`hits`), then
     how recently it was used or, never used, captured, then position. A store whose facts
     were never served ranks by capture time and position — the old newest-tail rule.
+
+    Every evicted fact is archived to `fact_history.jsonl` first (`evicted_over_cap`). A
+    fact whose archive write fails is not evicted this time: it stays, over the cap, until
+    a later save can record it, as `prune` does for unplaceable facts.
     """
     if len(facts) <= cap:
         return facts
@@ -718,7 +735,38 @@ def _evict(project_root: Path, facts: list[dict], cap: int) -> list[dict]:
         return (tier, _usage_int(entry, "hits"), str(last), index)
 
     keep = sorted(enumerate(facts), key=value, reverse=True)[:cap]
-    return [fact for _, fact in sorted(keep, key=lambda item: item[0])]
+    kept_at = {index for index, _ in keep}
+    unarchived = _archive_evicted(
+        project_root, [(index, fact) for index, fact in enumerate(facts) if index not in kept_at]
+    )
+    return [fact for index, fact in enumerate(facts) if index in kept_at or index in unarchived]
+
+
+def _archive_evicted(project_root: Path, evicted: list[tuple[int, dict]]) -> set[int]:
+    """Append each evicted fact to `fact_history.jsonl`; the indexes whose write failed.
+
+    A fact whose row landed leaves the store; one whose row did not stays, over the cap,
+    until a later save records it. Deciding per fact, rather than keeping every fact when
+    any write failed, is what stops the facts that were recorded from being recorded again
+    on every save while the stream keeps failing.
+    """
+    from exoma.core.evidence.runtime_io import append_fact_history
+
+    stamp = now_iso()
+    failed: set[int] = set()
+    for index, fact in evicted:
+        ok = append_fact_history(
+            project_root,
+            {
+                "fact_key": _fact_key(fact),
+                "archived_at": stamp,
+                "archive_reason": "evicted_over_cap",
+                "fact": fact,
+            },
+        )
+        if not ok:
+            failed.add(index)
+    return failed
 
 
 def _save_facts(project_root: Path, facts: list[dict], *, evict: bool = True) -> int:
@@ -983,30 +1031,6 @@ def _load_usage(project_root: Path) -> dict:
         return {}
 
 
-def _record_usage(project_root: Path, served: list[dict]) -> None:
-    """Note that these facts were served: `hits` and `last_used`, in a sidecar.
-
-    Not in facts.jsonl. Rewriting the store on every read would put every delegated call
-    behind `_FactLock`, which ingest and prune hold for a whole read-modify-write. The
-    sidecar is written without the lock and best-effort: two calls racing lose one hit,
-    which eviction can afford and a fact cannot. Other fields of an entry (`uncited`)
-    are kept.
-    """
-    if not served:
-        return
-    usage = _load_usage(project_root)
-    stamp = now_iso()
-    for fact in served:
-        key = _fact_key(fact)
-        entry = usage.get(key)
-        entry = entry if isinstance(entry, dict) else {}
-        usage[key] = {**entry, "hits": _usage_int(entry, "hits") + 1, "last_used": stamp}
-    try:
-        atomic_write_text(_usage_path(project_root), json.dumps(usage, sort_keys=True))
-    except OSError:
-        pass
-
-
 def _usage_int(entry: object, field: str) -> int:
     """A non-negative integer field of one usage entry; anything malformed reads as 0."""
     if not isinstance(entry, dict):
@@ -1018,16 +1042,20 @@ def _usage_int(entry: object, field: str) -> int:
 
 
 def record_citations(project_root: Path, items: list[dict]) -> dict:
-    """Update each served fact's `uncited` streak from one finished call's attribution items.
+    """Record one finished call's use of its served facts: `hits`, `last_used`, `uncited`.
 
-    A fact injected into the call and cited anywhere in its answer goes back to 0; one
-    injected and not cited counts one more. Only items of `source_origin` fact that were
-    injected count. The caller passes only calls that reached an answer of their own: a
-    failed call or a reuse hit says nothing about whether a fact was worth citing.
+    Every fact injected into the call counts one hit. One cited anywhere in its answer
+    resets its `uncited` streak to 0; one not cited counts one more. Only items of
+    `source_origin` fact that were injected count. The caller passes only calls that
+    reached an answer of their own: a failed call or a reuse hit used no fact, and says
+    nothing about whether one was worth citing.
 
-    The streak lives in the usage sidecar beside `hits`, written without the lock for the
-    reason `_record_usage` gives. A lost update costs one step of a ranking-only signal.
-    Raises OSError when the sidecar cannot be written, so the caller can record it.
+    All three live in the usage sidecar (`facts-usage.json`), not in facts.jsonl: rewriting
+    the store per call would put every delegated call behind `_FactLock`, which ingest and
+    prune hold for a whole read-modify-write. The sidecar is written without the lock, by
+    this function alone: two calls racing lose one update of a ranking-only signal, which
+    eviction and decay can afford and a fact cannot. Raises OSError when the sidecar
+    cannot be written, so the caller can record it.
     """
     cited_by_key: dict[str, bool] = {}
     for item in items or []:
@@ -1041,9 +1069,12 @@ def record_citations(project_root: Path, items: list[dict]) -> dict:
     if not cited_by_key:
         return {"cited": 0, "uncited": 0}
     usage = _load_usage(project_root)
+    stamp = now_iso()
     for key, cited in cited_by_key.items():
         entry = usage.get(key)
         entry = dict(entry) if isinstance(entry, dict) else {}
+        entry["hits"] = _usage_int(entry, "hits") + 1
+        entry["last_used"] = stamp
         entry["uncited"] = 0 if cited else _usage_int(entry, "uncited") + 1
         usage[key] = entry
     atomic_write_text(_usage_path(project_root), json.dumps(usage, sort_keys=True))
@@ -1238,8 +1269,9 @@ def load_relevant(
     facts that pass the floor and never drop one on their own, so a demoted fact can still
     be served, cited, and recover. Ties break on identifier hits, then recency, then the
     claim text, so the same store, usage, and task always serve the same facts. `stats`,
-    when given, receives `candidates`, `rejected_stale`, `rejected_irrelevant`,
-    `rejected_scope`, `rejected_conflict`, `demoted_served`, and `injected`.
+    when given, receives `candidates`, `rejected_stale`, `rejected_irrelevant`, and
+    `injected`, plus `rejected_scope`, `rejected_quarantined`, `rejected_conflict`, and
+    `demoted_served` once one occurs.
     """
     counts = stats if stats is not None else {}
     for key in ("candidates", "rejected_stale", "rejected_irrelevant", "injected"):
@@ -1289,7 +1321,7 @@ def load_relevant(
                 })
             continue  # stale/invalid/unplaceable → drop, do not inject
         if status == STATUS_QUARANTINED:
-            counts["rejected_scope"] = counts.get("rejected_scope", 0) + 1
+            counts["rejected_quarantined"] = counts.get("rejected_quarantined", 0) + 1
             if trace is not None:
                 rendered = f"{placed.get('claim', '')} [{placed.get('file')}:{placed.get('line')}]"
                 trace.append({
@@ -1402,7 +1434,9 @@ def load_relevant(
     )
     if demoted_count:
         counts["demoted_served"] = counts.get("demoted_served", 0) + demoted_count
-    _record_usage(project_root, served)
+    # No usage is written here: selection is not use. A reuse hit returns before any
+    # provider call, and a call can still fail; `record_citations` counts a fact's `hits`
+    # once its call has produced an answer of its own.
     if trace is not None:
         for _, placed, meta in served_items:
             rendered = f"{placed.get('claim', '')} [{placed.get('file')}:{placed.get('line')}]"
@@ -1518,7 +1552,7 @@ def prune(project_root: Path) -> dict:
 def apply_outcome_feedback(project_root: Path, outcomes_by_key: dict[str, dict]) -> dict:
     """Conservatively update fact outcome counters and soft-demotion candidates without deleting facts."""
     if not outcomes_by_key:
-        return {"updated": 0, "demoted": 0, "recovered": 0}
+        return {"updated": 0, "demoted": 0, "recovered": 0, "reevaluated": 0}
     min_harmful = _policy_int(project_root, "fact_demotion_min_harmful", DEMOTION_MIN_HARMFUL)
     recovery_helpful = _policy_int(
         project_root, "fact_demotion_recovery_helpful", DEMOTION_RECOVERY_HELPFUL
@@ -1529,7 +1563,7 @@ def apply_outcome_feedback(project_root: Path, outcomes_by_key: dict[str, dict])
     with _FactLock(project_root):
         facts = _load_facts(project_root)
         changed = False
-        updated = demoted = recovered = 0
+        updated = demoted = recovered = reevaluated = 0
         new_facts: list[dict] = []
         for f in facts:
             key = _fact_key(f)
@@ -1589,6 +1623,24 @@ def apply_outcome_feedback(project_root: Path, outcomes_by_key: dict[str, dict])
                         }
                     )
                     recovered += 1
+                elif prev_status == STATUS_DEMOTION_CANDIDATE and eff_harmful < min_harmful:
+                    # The count that demoted it no longer stands. Harmful totals only grow
+                    # under a fixed counting rule, so this fires when the rule itself was
+                    # corrected (one outcome per fact per verify, not per linked call) and
+                    # the recomputed total falls short of the threshold that demoted it.
+                    # Baselines are kept: nothing was proven helpful.
+                    next_status = STATUS_ACTIVE
+                    lc["status"] = next_status
+                    lc["history"].append(
+                        {
+                            "at": stamp,
+                            "from": prev_status,
+                            "to": next_status,
+                            "reason": f"reevaluated:{eff_harmful}",
+                            "actor": "outcome_feedback",
+                        }
+                    )
+                    reevaluated += 1
 
             lc["history"] = lc["history"][-MAX_LIFECYCLE_HISTORY:]
             if next_stats != prev_stats or next_status != prev_status or "lifecycle" not in f:
@@ -1600,7 +1652,12 @@ def apply_outcome_feedback(project_root: Path, outcomes_by_key: dict[str, dict])
 
         if changed:
             _save_facts(project_root, new_facts)
-        return {"updated": updated, "demoted": demoted, "recovered": recovered}
+        return {
+            "updated": updated,
+            "demoted": demoted,
+            "recovered": recovered,
+            "reevaluated": reevaluated,
+        }
 
 
 def recover_fact(
