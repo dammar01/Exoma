@@ -135,8 +135,9 @@ jobs:
         # (pipx/venv.py require_trusted_venv_python; Windows is not checked). Hosted
         # runners install setup-python under such a directory (/opt on Ubuntu,
         # /Library/Frameworks/Python.framework/Versions on macOS). The self-update suite
-        # builds its pipx environment on sys._base_executable, so each directory on that
-        # path, as written and resolved, gets the permissions a user's own install has.
+        # builds its pipx environment on sys._base_executable, so each component of that
+        # path, the file included, as written and resolved, gets the permissions a user's
+        # own install has.
         if: matrix.manager == 'pipx' && runner.os != 'Windows'
         shell: bash
         run: |
@@ -144,25 +145,28 @@ jobs:
           import os, stat, subprocess, sys
 
           interpreter = getattr(sys, "_base_executable", "") or sys.executable
-          directories = set()
+          # pipx checks every component, the interpreter file itself included.
+          components = set()
           for path in {os.path.abspath(interpreter), os.path.realpath(interpreter)}:
-              parent = os.path.dirname(path)
               while True:
-                  directories.add(parent)
-                  if os.path.dirname(parent) == parent:
+                  components.add(path)
+                  if os.path.dirname(path) == path:
                       break
-                  parent = os.path.dirname(parent)
+                  path = os.path.dirname(path)
           trusted = {0, os.geteuid()}
-          for directory in sorted(directories, key=len):
-              status = os.lstat(directory)
-              print(f"{stat.filemode(status.st_mode)} {status.st_uid}:{status.st_gid} {directory}")
+          for component in sorted(components, key=len):
+              status = os.lstat(component)
+              print(f"{stat.filemode(status.st_mode)} {status.st_uid}:{status.st_gid} {component}")
               if status.st_uid not in trusted:
-                  subprocess.run(["sudo", "-n", "chown", "-h", "root", directory], check=True)
-                  print(f"  chown root {directory}")
+                  subprocess.run(["sudo", "-n", "chown", "-h", "root", component], check=True)
+                  print(f"  chown root {component}")
+              if stat.S_ISLNK(status.st_mode):
+                  continue  # pipx reads a link's owner, then follows it
               shared = status.st_mode & (stat.S_IWGRP | stat.S_IWOTH)
-              if shared and not status.st_mode & stat.S_ISVTX and not stat.S_ISLNK(status.st_mode):
-                  subprocess.run(["sudo", "-n", "chmod", "go-w", directory], check=True)
-                  print(f"  chmod go-w {directory}")
+              sticky_dir = stat.S_ISDIR(status.st_mode) and status.st_mode & stat.S_ISVTX
+              if shared and not sticky_dir:
+                  subprocess.run(["sudo", "-n", "chmod", "go-w", component], check=True)
+                  print(f"  chmod go-w {component}")
           EOF
 
       - name: Update A to B (${{ env.EXOMA_UPDATE_TEST_MODE }})
