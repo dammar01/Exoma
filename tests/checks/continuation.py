@@ -557,6 +557,9 @@ def _test_contract_continuation() -> None:
         )
 
         _check_digest_followup_with_evidence_keeps_first_reply(root)
+        _check_followup_omitting_open_sections_keeps_first_reply(root)
+        _check_evidence_header_variants()
+        _check_off_format_evidence_header_is_unioned(root)
         _check_verify_followup_quoting_evidence_is_not_unioned(root)
     finally:
         shutil.rmtree(root, ignore_errors=True)
@@ -612,6 +615,103 @@ def _check_digest_followup_with_evidence_keeps_first_reply(root: Path) -> None:
         and (resend_res.get("meta") or {}).get("continuation_merged") is False,
         f"an identical full re-send merges to itself and reports no merge: {resend_res.get('meta')} {resent!r}",
     )
+
+
+def _check_followup_omitting_open_sections_keeps_first_reply(root: Path) -> None:
+    """A follow-up that does not write scope_not_covered, uncertainties or assumptions has
+    not re-stated them. Dropping the first reply's items made the merge read more certain
+    than either reply was; only a follow-up that wrote the section supersedes it."""
+    for name in ("open_a.py", "open_b.py", "open_c.py"):
+        (root / name).write_text("value = 1\n", encoding="utf-8")
+    head = "[EVIDENCE]\nconfidence: medium\ngrounded:\n"
+    first = (
+        head
+        + "- retries are bounded [open_a.py:1]\n"
+        + "- backoff is linear [open_b.py:1]\n"
+        + "assumptions:\n- the queue is single-consumer\n"
+        + "scope_not_covered:\n- [out_of_scope] CI configuration\n"
+        + "uncertainties:\n- whether jitter is applied upstream\n"
+        + "[DIGEST]\nsummary: retry pol"
+    )
+    delta = (
+        head
+        + "- the cap is configurable [open_c.py:1]\n"
+        + "[DIGEST]\nsummary: retry policy mapped.\nkey_findings:\n- retries are capped\n"
+        + "evidence_basis: grounded\nrisk_level: low\nrecommended_next_action: none\n"
+        + "confidence: medium\n"
+    )
+    adapter = _ScriptedAdapter([first, delta])
+    result = Executor(adapter=adapter).execute("analyze", "map retry policy", _session(), str(root))
+    content = result.get("content") or ""
+    meta = result.get("meta") or {}
+    assert_true(
+        result.get("ok") and len(adapter.calls) == 2 and meta.get("continuation_merged") is True,
+        f"a follow-up without open-state sections is still merged: {meta}",
+    )
+    for item in (
+        "- the queue is single-consumer",
+        "- [out_of_scope] CI configuration",
+        "- whether jitter is applied upstream",
+    ):
+        assert_true(
+            content.count(item) == 1,
+            f"the first reply's open item {item!r} survives a follow-up that left its section out: {content!r}",
+        )
+    assert_true(
+        "[open_a.py:1]" in content and "[open_c.py:1]" in content
+        and content.count("uncertainties:") == 1 and content.count("[DIGEST]") == 1,
+        f"findings of both replies and one of each heading: {content!r}",
+    )
+
+
+def _check_off_format_evidence_header_is_unioned(root: Path) -> None:
+    """A follow-up whose evidence header carries a Markdown prefix or a parenthetical is
+    still an evidence block. Missing the header sent it to the re-send tests, which
+    returned the follow-up alone and dropped the first reply's anchors."""
+    for name in ("fmt_a.py", "fmt_b.py", "fmt_c.py"):
+        (root / name).write_text("value = 1\n", encoding="utf-8")
+    body = "confidence: high\ngrounded:\n"
+    first = (
+        "[EVIDENCE]\n" + body
+        + "- sessions expire [fmt_a.py:1]\n- tokens rotate [fmt_b.py:1]\n"
+        + "[DIGEST]\nsummary: session li"
+    )
+    digest = (
+        "[DIGEST]\nsummary: session lifecycle mapped.\nkey_findings:\n- sessions expire\n"
+        "evidence_basis: grounded\nrisk_level: low\nrecommended_next_action: none\n"
+        "confidence: high\n"
+    )
+    for index, header in enumerate(("## [EVIDENCE]", "[EVIDENCE] (continued)")):
+        delta = header + "\n" + body + "- refresh is lazy [fmt_c.py:1]\n" + digest
+        adapter = _ScriptedAdapter([first, delta])
+        result = Executor(adapter=adapter).execute(
+            "analyze", f"map session lifecycle {index}", _session(), str(root)
+        )
+        content = result.get("content") or ""
+        assert_true(
+            result.get("ok") and len(adapter.calls) == 2
+            and (result.get("meta") or {}).get("continuation_merged") is True,
+            f"{header!r} follow-up is merged, not swapped in: {result.get('meta')}",
+        )
+        assert_true(
+            "[fmt_a.py:1]" in content and "[fmt_b.py:1]" in content and "[fmt_c.py:1]" in content
+            and content.count("grounded:") == 1,
+            f"{header!r}: the first reply's anchors survive beside the follow-up's: {content!r}",
+        )
+
+
+def _check_evidence_header_variants() -> None:
+    """The evidence header is a line of its own, with an optional heading prefix and
+    parenthetical; the marker inside a sentence stays a mention."""
+    from exoma.core.provider.continuation import _EVIDENCE_HEADER
+
+    for line in ("[EVIDENCE]", "  [evidence]  ", "## [EVIDENCE]", "[EVIDENCE] (continued)",
+                 "### [EVIDENCE] (part 2):", "[EVIDENCE]:"):
+        assert_true(_EVIDENCE_HEADER.search(line) is not None, f"header not recognised: {line!r}")
+    for line in ("- compared the plan's [EVIDENCE] block with the diff",
+                 "[EVIDENCE] block was read", "see [EVIDENCE] (above) for details",
+                 "#[EVIDENCE]", "[EVIDENCE] (a) (b)"):
+        assert_true(_EVIDENCE_HEADER.search(line) is None, f"mention read as a header: {line!r}")
 
 
 def _check_verify_followup_quoting_evidence_is_not_unioned(root: Path) -> None:

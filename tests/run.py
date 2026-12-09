@@ -534,10 +534,13 @@ def main() -> int:
         return 2
 
     failures: list[tuple[str, dict]] = []  # (suite, failure_report)
+    rerun_flags = _rerun_flags(args)
     log_path = None
     if not args.show_output:
         stamp = time.strftime("%Y%m%d-%H%M%S")
-        log_path = Path(tempfile.gettempdir()) / "exoma-tests" / f"{stamp}-{os.getpid()}.log"
+        log_dir = Path(tempfile.gettempdir()) / "exoma-tests"
+        _prune_run_logs(log_dir)
+        log_path = log_dir / f"{stamp}-{os.getpid()}.log"
         if not args.quiet:
             print(f"  ..  check output (if any) goes to {log_path}", flush=True)
     for name in selected:
@@ -548,8 +551,9 @@ def main() -> int:
             try:
                 progress.start(name, description)
                 if run is run_tests:
-                    # The sequence is captured check by check, never whole: its own inline
-                    # steps stay live and each check's output is filed under its name.
+                    # The sequence is captured check by check, never whole: each check and
+                    # each `_test_scenario_*` step has its output filed under its name, and
+                    # only run_tests' own fixture code between them stays live.
                     progress.wrap(sys.modules[run_tests.__module__])
                     run()
                 else:
@@ -557,7 +561,7 @@ def main() -> int:
             finally:
                 progress.stop()
         except BaseException as exc:  # noqa: BLE001 — a failed check is any exception
-            report = failure_report(name, exc, SUITES)
+            report = failure_report(name, exc, SUITES, flags=rerun_flags, environ=os.environ)
             failures.append((name, report))
             if args.traceback:
                 import traceback
@@ -566,7 +570,8 @@ def main() -> int:
             for line in failure_lines(report):
                 print(line)
             sys.stdout.flush()
-            if not args.keep_going:
+            # Ctrl+C ends the run even under --keep-going; the summary below still prints.
+            if not args.keep_going or isinstance(exc, KeyboardInterrupt):
                 break
         else:
             print(f"  PASS  {name}  ({time.monotonic() - started:.1f}s)", flush=True)
@@ -589,6 +594,43 @@ def main() -> int:
         return 1
     print(f"\ntests: success ({len(selected)} suite(s))")
     return 0
+
+
+# Run logs kept in the temp folder, newest first; older ones are removed when a run starts.
+RUN_LOGS_KEPT = 20
+
+
+def _prune_run_logs(log_dir: Path, keep: int = RUN_LOGS_KEPT) -> None:
+    """Delete all but the newest `keep` run logs. Best effort: a log in use or a folder
+    that cannot be listed is left alone, and pruning never fails the run."""
+    try:
+        logs = sorted(
+            (path for path in log_dir.glob("*.log") if path.is_file()),
+            key=lambda path: path.stat().st_mtime,
+            reverse=True,
+        )
+    except OSError:
+        return
+    for stale in logs[max(0, keep):]:
+        try:
+            stale.unlink()
+        except OSError:
+            pass
+
+
+def _rerun_flags(args: argparse.Namespace) -> tuple[str, ...]:
+    """The options that change what a suite runs, as they belong in a rerun command."""
+    def quoted(value: str) -> str:
+        return f'"{value}"' if any(ch.isspace() for ch in value) else value
+
+    pairs = (
+        ("--update-artifacts", args.update_artifacts),
+        ("--update-manager", args.update_manager),
+        ("--update-report", args.update_report),
+        ("--windows-observer-report", args.windows_observer_report),
+        ("--tool-bin", args.tool_bin),
+    )
+    return tuple(f"{flag} {quoted(str(value))}" for flag, value in pairs if value)
 
 
 def _record_outcome(project_root: str, selected: list, failures: list) -> None:

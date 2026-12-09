@@ -129,6 +129,42 @@ jobs:
         if: matrix.manager == 'pipx'
         run: uv tool install pipx
 
+      - name: Let pipx trust the hosted interpreter
+        # pipx 1.19.3 refuses an environment whose interpreter path has a directory owned
+        # by another account, or writable by group or others without the sticky bit
+        # (pipx/venv.py require_trusted_venv_python; Windows is not checked). Hosted
+        # runners install setup-python under such a directory (/opt on Ubuntu,
+        # /Library/Frameworks/Python.framework/Versions on macOS). The self-update suite
+        # builds its pipx environment on sys._base_executable, so each directory on that
+        # path, as written and resolved, gets the permissions a user's own install has.
+        if: matrix.manager == 'pipx' && runner.os != 'Windows'
+        shell: bash
+        run: |
+          python - <<'EOF'
+          import os, stat, subprocess, sys
+
+          interpreter = getattr(sys, "_base_executable", "") or sys.executable
+          directories = set()
+          for path in {os.path.abspath(interpreter), os.path.realpath(interpreter)}:
+              parent = os.path.dirname(path)
+              while True:
+                  directories.add(parent)
+                  if os.path.dirname(parent) == parent:
+                      break
+                  parent = os.path.dirname(parent)
+          trusted = {0, os.geteuid()}
+          for directory in sorted(directories, key=len):
+              status = os.lstat(directory)
+              print(f"{stat.filemode(status.st_mode)} {status.st_uid}:{status.st_gid} {directory}")
+              if status.st_uid not in trusted:
+                  subprocess.run(["sudo", "-n", "chown", "-h", "root", directory], check=True)
+                  print(f"  chown root {directory}")
+              shared = status.st_mode & (stat.S_IWGRP | stat.S_IWOTH)
+              if shared and not status.st_mode & stat.S_ISVTX and not stat.S_ISLNK(status.st_mode):
+                  subprocess.run(["sudo", "-n", "chmod", "go-w", directory], check=True)
+                  print(f"  chmod go-w {directory}")
+          EOF
+
       - name: Update A to B (${{ env.EXOMA_UPDATE_TEST_MODE }})
         # Hosted Windows proves a real transition in a disposable contained fixture.
         # Independence remains a separate strict gate; a compatible override runner

@@ -1,4 +1,4 @@
-# Exoma v1.3.3
+# Exoma v1.4.0
 
 Standalone orchestration runtime for a two-agent workflow, installed as the `exoma` Python
 package and CLI. No third-party dependencies. Forked from agent-workflow 3.9.0.
@@ -130,7 +130,7 @@ git --version
 
 ---
 
-## Install (v1.3.3)
+## Install (v1.4.0)
 
 ### New team member — full sequence from scratch
 
@@ -1502,6 +1502,7 @@ The following keys actually change the Python runtime's (or a shipped hook's) be
 | `policies.enforcement` | `"hybrid"` | the `execution-gate` / `status-guard` hooks: `hybrid` blocks the deterministic gates and warns on an `[EXECUTION RESULT]` that claims more than not_run, `warn` only reports, `off` disables both |
 | `policies.write_allowed_outside_root` | `[]` | paths outside the project root a Write/Edit may land in, beyond the temp dir and `~/.claude` |
 | `policies.graph_leads_enabled` | `true` | inject a shortlist from `graphify-out/graph.json` |
+| `policies.graph_refresh_cooldown_seconds` | `30` | minimum seconds between two runtime `execute_end` refreshes of the graph (see [Runtime graph refresh](#runtime-graph-refresh)); `0` turns the cooldown off, a negative value reads as `0`, a non-integer as the default. `verify_pass` ignores it |
 | `policies.subagent_fanout_enabled` | `false` | request fan-out for the exploration/reasoning roles (explicit `/.fanout` opt-in) |
 | `policies.production_branch` | `"main"` | the only branch where `promote-write` will write. Promoted knowledge describes what is live; a hypothesis from a feature branch must not enter the shared repo carrying that authority |
 | `policies.knowledge_dir` | `"docs/project-knowledge"` | location of knowledge documents, relative to the project root; an absolute path, `..`, or a symlink resolving outside the root is refused (`knowledge_path_escape`). The only workflow artifact that is **tracked in Git** — its whole value lies in being shareable |
@@ -1646,7 +1647,7 @@ gpt-6-luna low`) skips the picker. A payload without `|` is split on spaces — 
 provider, model id, or effort contains a space — and is then validated exactly like the
 `provider|model|effort|routes` payload.
 
-Reliability keys (v1.3.3):
+Reliability keys (v1.4.0):
 
 | Key | Default | Meaning |
 | --- | --- | --- |
@@ -1745,16 +1746,38 @@ local file's anchor merely because the filenames match.
 - a graph older than the sources (`.py`, `.js`, `.mjs`, `.cjs`, `.ts`, `.tsx`, `.jsx`, `.php`, `.go`, `.rs`, `.java`, `.rb`) is still used, but the prompt carries a stale warning;
 - graph absent, broken, or being refreshed (`graphify-out/.refresh.lock` held by a worker that is still beating) → the delegated flow still runs without leads and does not wait for the lock. The `usage.jsonl` row records `graph_status` (`used`, `empty`, `absent`, `refreshing`, `disabled`) and `graph_ms`. `verify-browser` does not use leads, so it does no lookup; it only records once per command whether a refresh is running: `refreshing`, `available` (graph exists, not read), or `absent`.
 
-The Python runtime never runs `graphify init`, `build`, `watch`, or `update`. The only trigger of `graphify update` is the `graph-refresh` Stop hook in the Claude bundle (`.sh` launcher + `graph-refresh.py`); `CLAUDE.md` no longer asks the main agent to run it. The hook runs after `[EXECUTION RESULT]`, only when the graph already exists, is older than the sources, and the binary is available:
+The Python runtime never runs `graphify init`, `build`, or `watch`. `graphify update` has two triggers: the `graph-refresh` Stop hook in the Claude bundle (`.sh` launcher + `graph-refresh.py`), described here, and the runtime's own lifecycle refresh, which works on every host (see [Runtime graph refresh](#runtime-graph-refresh)). `CLAUDE.md` does not ask the main agent to run it. The hook runs after `[EXECUTION RESULT]`, only when the graph already exists, is older than the sources, and the binary is available:
 
 - the mtime scan skips the skip directories before entering them, so its cost follows the number of sources, not the number of dependencies; directory names and extensions are matched case-insensitively. The runtime fingerprint uses the same extensions and skip directories: `__pycache__`, `.git`, `graphify-out`, `.workflow`, `node_modules`, `venv`, `.venv`, `site-packages`, `.tox`, `vendor`, `storage`, `dist`, `build`, `.next`, `coverage`, `target`;
 - stale graph → the hook creates `graphify-out/.refresh.lock` (`pid`, `token`, `started`, `beat`), starts a separate worker, then returns. The turn does not wait for graphify. The worker runs `graphify update` **with no time limit** and never kills it; while graphify runs, the worker rewrites `beat` (and `graphify_pid`) every 15 seconds, then records one row and deletes its own lock. `GRAPH_REFRESH_LIMIT_S` is no longer read. The hook hands the lock to the worker only while it still carries that hook's token, and if the worker has already finished and deleted it, the lock is not recreated. A stale lock is deleted only if its content is still the same when reread right before deletion; a lock that changed is treated as `skipped_running`, so two sessions do not run two refreshes at once;
 - graphify rewrites `graph.json` in place, so while the lock is held the runtime treats the graph as unavailable, and the main agent is asked to treat it as stale. The lock counts as held while its `beat` is < 120 seconds old, whatever the lock's age; a refresh of any length never reads as stale. A lock without `beat` (written before agent-workflow 3.9.0) uses the old rule: pid alive and < 15 minutes old. A lock that exists but cannot be read counts as held while its mtime is < 120 seconds old. Every lock write goes to a temporary file and is then renamed;
 - a hung graphify holds the graph for as long as its worker lives. `--command doctor` reports that lock (`checks.graph_refresh_lock`: `state`, `age`, `beat_age`, `pid`, `graphify_pid`) and gives advice when the refresh has been running ≥ 1 hour or the lock is stale; this is advice, not an issue, because the delegated flow still runs without leads. `--command clean` only deletes a stale lock (no `beat` within 120 seconds) and never kills a process: stop the graphify process yourself, wait for the lock to go stale, then run `clean`. If the worker dies while graphify is still alive, the lock goes stale within 120 seconds even though graphify may still be writing;
 - a refresh counts as `refreshed` when `graph.json` was rewritten and parses as JSON, whatever the exit code (graphify exits 1 on large graphs because of the HTML visualization); a rewrite that does not parse is recorded as `corrupt`;
-- every run that passes the first gate on a project that already has `graph.json` writes a `kind: graph_refresh` row to `.workflow/data/quality.jsonl` (when that directory exists) with `outcome` (`skipped_fresh`, `skipped_running`, `no_graphify`, `refreshed`, `corrupt`, `error`; `timeout` only appears in older rows and is still counted), `hook_ms` (what the turn paid), `scan_ms`, `files_visited`, `dirs_skipped`, and for a refresh `graphify_ms`, `graphify_exit`, `graph_rewritten`. `--command report` summarizes it in `graph_refresh`.
+- every run that passes the first gate on a project that already has `graph.json` writes a `kind: graph_refresh` row with `hook: "sh"` to `.workflow/data/quality.jsonl` (when that directory exists) with `outcome` (`skipped_fresh`, `skipped_running`, `no_graphify`, `refreshed`, `corrupt`, `error`; `timeout` only appears in older rows and is still counted), `hook_ms` (what the turn paid), `scan_ms`, `files_visited`, `dirs_skipped`, and for a refresh `graphify_ms`, `graphify_exit`, `graph_rewritten`. `--command report` summarizes it in `graph_refresh`.
 
 The hook fails open, never rejects a response, never creates a new graph or runs `init`/`build`/`watch`. The Stop hook's outer timeout stays 60 seconds.
+
+### Runtime graph refresh
+
+The runtime (`core/graph/graph_refresh.py`) starts `graphify update` itself at two lifecycle points, so the graph also stays fresh on hosts without the Stop hook:
+
+- `execute_end`: `execute-end` asks for a refresh when `auto_verify_after_execute` is off and the execution changed files, passing the changed paths. With auto-verify on it does not, because the passing verify that follows asks instead;
+- `verify_pass`: a delegated verify whose verdict is accepted asks for a refresh, with no changed paths.
+
+Each request passes these gates in order, and the first that fails ends it with the `outcome` named:
+
+1. no `graphify-out/graph.json` → `absent` (a graph is never created);
+2. a stale `.refresh.lock` is released first; a live one → `skipped_running`;
+3. when changed paths were passed, at least one must be a source file (the same extensions and skip directories as the hook and the graph fingerprint) → otherwise `skipped_non_source`;
+4. for `execute_end` only, when `policies.graph_refresh_cooldown_seconds` is above `0`: a refresh started less than that many seconds ago → `skipped_cooldown`. The clock is `last_triggered_at` in `.workflow/data/graph-refresh-state.json`, or, without one, the time `quality.jsonl` was last written when a recent `graph_refresh` row there is `refreshed`;
+5. a graph newer than the sources → `skipped_fresh`;
+6. no `graphify` on `PATH` → `no_graphify`;
+7. the lock is created exclusively; losing that race → `skipped_running`;
+8. a detached worker is started and handed the lock → `spawned`; the state file records `last_triggered_at`, `last_trigger` and `last_head`. A failure to start it removes the lock → `error` (with an `error` string).
+
+The worker shares the hook's lock rules: it rewrites `beat` while graphify runs (every 15 seconds; `GRAPH_REFRESH_BEAT_S` overrides it within the 120-second stale window), runs `graphify update` with no time limit, deletes only a lock that still carries its token, and records `refreshed`, `corrupt` or `error` by the same rule as the hook. Because both paths use one lock, a hook run and a runtime run never refresh at once: the second reads `skipped_running`.
+
+Runtime rows in `quality.jsonl` carry `kind: graph_refresh`, `hook: "runtime"` and `trigger`. They are written for `skipped_running` (gate 2), `skipped_fresh`, `no_graphify`, and the worker's final outcome with `graphify_ms`, `graphify_exit` and `graph_rewritten`; they carry no `hook_ms` or scan fields. `absent`, `skipped_non_source`, `skipped_cooldown`, `spawned`, a lost lock race and a start failure write no row: `execute-end` returns its request's result as `meta.graph_refresh`, and `verify_pass` keeps none. Every step fails open: no refresh outcome changes a command's result.
 
 The graph verdict cache uses a fingerprint of the path, nanosecond mtime, and size of every
 source file (same extensions and skip directories as above). A content change, addition, or deletion of a source invalidates the cache even if
@@ -2613,7 +2636,7 @@ session's lock is released, and the new request is processed as a new job. A job
 recovering (has no worker PID yet) and a worker that is alive or stalled are never taken over.
 An identical request still uses the recovery path above.
 
-### Liveness worker (v1.3.3)
+### Liveness worker (v1.4.0)
 
 A live PID does **not** mean it is working. The worker therefore reports a heartbeat together with the age of the output stream, and the job is classified into three states:
 

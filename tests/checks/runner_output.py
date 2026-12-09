@@ -20,6 +20,12 @@ _PLUMBING = {TESTS_DIR / "run.py", TESTS_DIR / "progress.py", TESTS_DIR / "check
 # inline assertion, but it is no check name and no rerun target: its suite is `scenario`.
 _SEQUENCE = (TESTS_DIR / "scenario.py", "run_tests")
 SUMMARY_ERROR_CHARS = 300
+# Opt-in suites read these variables to decide what they run. A rerun without them would
+# skip the very part that failed, so the ones set for the failed run lead its rerun.
+RERUN_ENV = {
+    "e2e-smoke": ("WORKFLOW_E2E_SMOKE",),
+    "codex-write-probe": ("WORKFLOW_CODEX_PROBE", "WORKFLOW_CODEX_PROBE_MODEL", "WORKFLOW_CODEX_PROBE_VERSION"),
+}
 
 
 def _relative(filename: str) -> str:
@@ -41,13 +47,27 @@ def _is_sequence(frame: traceback.FrameSummary) -> bool:
     return (Path(frame.filename).resolve(), frame.name) == _SEQUENCE
 
 
-def failure_report(suite: str, exc: BaseException, suites: dict) -> dict:
+def rerun_command(suite: str, flags: tuple[str, ...] = (), environ=None) -> str:
+    """The command that reruns `suite` the way it failed: the opt-in variables its run had
+    set (`RERUN_ENV`, POSIX `NAME=value` form) and the run's own option flags."""
+    environ = {} if environ is None else environ
+    prefix = "".join(
+        f"{name}={environ[name]} " for name in RERUN_ENV.get(suite, ()) if environ.get(name)
+    )
+    suffix = "".join(f" {flag}" for flag in flags)
+    return f"{prefix}python tests/run.py --only {suite} --traceback{suffix}"
+
+
+def failure_report(
+    suite: str, exc: BaseException, suites: dict, *, flags: tuple[str, ...] = (), environ=None
+) -> dict:
     """Name the failing check chain, the test line that failed, and a rerun command.
 
     `where` is the last line inside tests/ (the assertion, or the call into the runtime
     that raised), the scenario sequence's own line included; `raised` is added when the
     exception came from outside tests/. An assertion written inline in the sequence names
-    `run_tests` as its check and reruns the suite that failed.
+    `run_tests` as its check and reruns the suite that failed. `flags` and `environ` are
+    the failed run's options and environment, carried into the rerun (`rerun_command`).
     """
     frames = traceback.extract_tb(exc.__traceback__)
     tests = [frame for frame in frames if _is_test_frame(frame)]
@@ -64,7 +84,7 @@ def failure_report(suite: str, exc: BaseException, suites: dict) -> dict:
             report["raised"] = f"{_relative(last.filename)}:{last.lineno}"
     by_callable = {getattr(run, "__name__", ""): name for name, (run, _) in suites.items()}
     rerun_suite = next((by_callable[name] for name in chain if name in by_callable), suite)
-    report["rerun"] = f"python tests/run.py --only {rerun_suite} --traceback"
+    report["rerun"] = rerun_command(rerun_suite, flags, environ)
     return report
 
 
@@ -151,6 +171,21 @@ def _check_sequence_failures_are_located() -> None:
     assert_true(
         error_line.endswith("first line\n" + " " * 16 + "second line"),
         f"a multi-line error continues under the value column: {error_line!r}",
+    )
+
+    stepped = _as_test_file(
+        "scenario.py",
+        "def _test_scenario_step(work_dir):\n"
+        "    assert_true(False, 'step failed')\n"
+        "def run_tests():\n"
+        "    _test_scenario_step('dir')\n",
+    )
+    report = failure_report("scenario", _RUNNER["catch"](stepped["run_tests"]), {"scenario": (stepped["run_tests"], "")})
+    assert_true(
+        report["check"] == "_test_scenario_step"
+        and report["where"] == "tests/scenario.py:2"
+        and report["rerun"] == "python tests/run.py --only scenario --traceback",
+        f"a sequence step names itself as the check and reruns all of scenario: {report}",
     )
 
     nested = _as_test_file("scenario.py", "def run_tests():\n    _runner_fixture_outer()\n")
@@ -313,6 +348,141 @@ def _check_capture_files_output_and_replays_failure() -> None:
     )
 
 
+def _check_rerun_carries_opt_in_env_and_flags() -> None:
+    """An opt-in suite's rerun keeps the variables that made it run, and every rerun keeps
+    the failed run's option flags; a plain suite's rerun is unchanged."""
+    environ = {"WORKFLOW_E2E_SMOKE": "1", "WORKFLOW_CODEX_PROBE": "", "UNRELATED": "x"}
+    assert_true(
+        rerun_command("e2e-smoke", (), environ)
+        == "WORKFLOW_E2E_SMOKE=1 python tests/run.py --only e2e-smoke --traceback",
+        f"an opt-in suite reruns with its variable: {rerun_command('e2e-smoke', (), environ)}",
+    )
+    assert_true(
+        rerun_command("codex-write-probe", (), environ)
+        == "python tests/run.py --only codex-write-probe --traceback",
+        "an unset or empty opt-in variable is not invented for the rerun",
+    )
+    flags = ("--update-artifacts handoff", '--update-report "C:/run reports/r.json"')
+    assert_true(
+        rerun_command("self-update", flags, environ)
+        == 'python tests/run.py --only self-update --traceback --update-artifacts handoff '
+           '--update-report "C:/run reports/r.json"',
+        f"the run's flags follow the rerun: {rerun_command('self-update', flags, environ)}",
+    )
+    report = failure_report(
+        "e2e-smoke", _caught(_runner_fixture_outer), {}, flags=("--tool-bin bin",), environ=environ
+    )
+    assert_true(
+        report["rerun"] == "WORKFLOW_E2E_SMOKE=1 python tests/run.py --only e2e-smoke --traceback --tool-bin bin",
+        f"failure_report builds its rerun the same way: {report}",
+    )
+
+
+def _run_main(argv: list[str], suites: dict) -> tuple[int, str]:
+    """Run tests/run.py's main() over fixture suites; return its exit code and output."""
+    import io
+    import sys
+    from contextlib import redirect_stderr, redirect_stdout
+
+    import tests.run as runner
+
+    saved_argv, saved_suites = sys.argv, runner.SUITES
+    out = io.StringIO()
+    sys.argv, runner.SUITES = ["run.py", *argv], suites
+    try:
+        with redirect_stdout(out), redirect_stderr(out):
+            code = runner.main()
+    finally:
+        sys.argv, runner.SUITES = saved_argv, saved_suites
+    return code, out.getvalue()
+
+
+def _fixture_noisy_failure() -> None:
+    print("context the failing suite printed")
+    assert_true(False, "fixture suite fails")
+
+
+def _check_main_names_the_run_log_on_failure() -> None:
+    """A failed run names its log before the summary, even under --quiet, and the log holds
+    the failing suite's output; with --show-output there is no log to name."""
+    import re
+
+    code, text = _run_main(["--only", "fx-fail", "--quiet"], {"fx-fail": (_fixture_noisy_failure, "fixture")})
+    named = re.search(r"^check output log: (.+\.log)$", text, re.MULTILINE)
+    assert_true(code == 1 and named is not None, f"a failed --quiet run names its log: {text!r}")
+    log = Path(named.group(1))
+    assert_true(
+        log.is_file() and "=== fx-fail (failed, " in log.read_text(encoding="utf-8")
+        and "context the failing suite printed" in log.read_text(encoding="utf-8")
+        and text.index("check output log:") < text.index("suite(s) failed:"),
+        f"the named log holds the failed suite's output, named before the summary: {text!r}",
+    )
+    code, text = _run_main(
+        ["--only", "fx-fail", "--quiet", "--show-output"], {"fx-fail": (_fixture_noisy_failure, "fixture")}
+    )
+    assert_true(
+        code == 1 and "check output log:" not in text and "context the failing suite printed" in text,
+        f"--show-output prints the output live and names no log: {text!r}",
+    )
+
+
+def _check_keep_going_stops_on_interrupt() -> None:
+    """--keep-going continues past a failure and past a suite that calls sys.exit, but
+    Ctrl+C ends the run; the summary still lists what failed."""
+    ran: list[str] = []
+
+    def _fixture_interrupt() -> None:
+        raise KeyboardInterrupt
+
+    def _fixture_exit() -> None:
+        raise SystemExit(3)
+
+    def _fixture_after() -> None:
+        ran.append("after")
+
+    suites = {
+        "fx-exit": (_fixture_exit, "fixture"),
+        "fx-interrupt": (_fixture_interrupt, "fixture"),
+        "fx-after": (_fixture_after, "fixture"),
+    }
+    code, text = _run_main(
+        ["--only", "fx-exit", "--only", "fx-interrupt", "--only", "fx-after", "--keep-going", "--quiet"],
+        suites,
+    )
+    assert_true(
+        code == 1 and ran == []
+        and "FAIL  fx-exit" in text and "FAIL  fx-interrupt" in text and "fx-after" not in text
+        and "2 of 3 suite(s) failed:" in text,
+        f"Ctrl+C under --keep-going ends the run after a SystemExit suite was recorded: {ran} {text!r}",
+    )
+
+
+def _check_run_logs_are_pruned() -> None:
+    """Only the newest run logs stay in the temp folder; other files are left alone."""
+    import os
+    import shutil
+    import tempfile
+
+    from tests.run import _prune_run_logs
+
+    folder = Path(tempfile.mkdtemp(prefix="runner-logs-"))
+    try:
+        for index in range(5):
+            log = folder / f"run-{index}.log"
+            log.write_text("x", encoding="utf-8")
+            os.utime(log, (1_000_000 + index, 1_000_000 + index))
+        (folder / "notes.txt").write_text("kept", encoding="utf-8")
+        _prune_run_logs(folder, keep=2)
+        left = sorted(path.name for path in folder.iterdir())
+        assert_true(
+            left == ["notes.txt", "run-3.log", "run-4.log"],
+            f"pruning keeps the newest logs and touches nothing else: {left}",
+        )
+        _prune_run_logs(folder / "missing", keep=2)
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+
+
 def _test_runner_failure_report() -> None:
     here = "tests/checks/runner_output.py"
     assert_line = _runner_fixture_inner.__code__.co_firstlineno + 1
@@ -364,3 +534,7 @@ def _test_runner_failure_report() -> None:
     _check_sequence_failures_are_located()
     _check_progress_reports_checks_and_silence()
     _check_capture_files_output_and_replays_failure()
+    _check_rerun_carries_opt_in_env_and_flags()
+    _check_main_names_the_run_log_on_failure()
+    _check_keep_going_stops_on_interrupt()
+    _check_run_logs_are_pruned()

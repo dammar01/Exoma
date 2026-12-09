@@ -730,6 +730,23 @@ def _check_runtime_lifecycle_refresh() -> None:
                 cooled["spawned"] is False and cooled["outcome"] == "skipped_cooldown",
                 f"cooldown suppresses back-to-back execute_end refresh: {cooled}",
             )
+        # The reference lists which runtime outcomes leave a quality row: a skipped
+        # non-source change, a cooldown and a spawn do not; a live lock does.
+        quality = root / ".workflow" / "data" / "quality.jsonl"
+        rows = [
+            json.loads(line)
+            for line in (quality.read_text(encoding="utf-8").splitlines() if quality.is_file() else [])
+            if line.strip()
+        ]
+        runtime_rows = [
+            (row.get("trigger"), row.get("outcome"))
+            for row in rows
+            if row.get("kind") == "graph_refresh" and row.get("hook") == "runtime"
+        ]
+        assert_true(
+            runtime_rows == [("verify_pass", "skipped_running")],
+            f"runtime refresh rows must match the documented outcomes: {runtime_rows}",
+        )
     finally:
         shutil.rmtree(root, ignore_errors=True)
 

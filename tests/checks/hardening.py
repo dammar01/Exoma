@@ -660,7 +660,54 @@ def _check_argv_and_redaction_shapes() -> None:
         assert_true(clean == prose and not hits, f"redaction ate ordinary text: {prose!r} -> {clean!r}")
 
 
+def _check_malformed_config_falls_back_to_policy_defaults() -> None:
+    """A config.json that is valid JSON but not an object, or whose `policies` is not an
+    object, reads as the declared defaults: every policy reader degrades, none raises."""
+    from exoma.core.runtime import config_defaults as cd
+
+    defaults = cd.default_policies()
+    expected = {
+        "graph_refresh_cooldown_seconds": defaults["graph_refresh_cooldown_seconds"],
+        "production_branch": defaults["production_branch"],
+        "knowledge_relevant_limit": max(0, int(defaults["knowledge_relevant_limit"])),
+        "knowledge_max_chars": max(0, int(defaults["knowledge_max_chars"])),
+        "graph_leads_enabled": True,
+    }
+    root = Path(tempfile.mkdtemp(prefix="exoma-config-shape-"))
+    try:
+        config = root / ".workflow" / "config.json"
+        config.parent.mkdir(parents=True)
+        for label, text in (
+            ("missing", None),
+            ("not JSON", "{policies"),
+            ("array", "[]"),
+            ("string", '"policies"'),
+            ("number", "7"),
+            ("null", "null"),
+            ("policies array", '{"policies": []}'),
+            ("policies string", '{"policies": "off"}'),
+        ):
+            if text is None:
+                config.unlink(missing_ok=True)
+            else:
+                config.write_text(text, encoding="utf-8")
+            actual = {
+                "graph_refresh_cooldown_seconds": cd.graph_refresh_cooldown_seconds(root),
+                "production_branch": cd.production_branch(root),
+                "knowledge_relevant_limit": cd.knowledge_relevant_limit(root),
+                "knowledge_max_chars": cd.knowledge_max_chars(root),
+                "graph_leads_enabled": cd.graph_leads_enabled(root),
+            }
+            assert_true(
+                actual == expected,
+                f"config {label}: policy readers must fall back to defaults, got {actual}, expected {expected}",
+            )
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+
+
 def _test_hardening() -> None:
+    _check_malformed_config_falls_back_to_policy_defaults()
     _check_owned_lock()
     _check_owned_lock_under_process_contention()
     _check_reclaim_guard_cannot_be_taken_from_a_live_holder()

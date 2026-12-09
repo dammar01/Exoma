@@ -24,7 +24,14 @@ Three things the checks do shape how this writes:
 - `tests/run.py` runs its own `main()` again from inside the suite. Wrapping is marked, so
   a second Progress leaves an already wrapped check alone and restores only its own.
 
-Output a child process writes straight to the inherited fd 1/2 is not captured.
+Two kinds of output escape the capture, which follows `sys.stdout`/`sys.stderr` only for
+the length of one check call:
+- a child process that writes straight to the inherited fd 1/2 reaches the terminal;
+- a thread the check started that writes after the call returned reaches the restored
+  streams (the terminal), and text it writes into the capture buffer after the call
+  returned is not filed. Checks join their threads before returning when that matters.
+Capturing at the fd level would cover the first, at the cost of the progress stream and
+nested runs sharing those fds; it is not done.
 """
 
 import functools

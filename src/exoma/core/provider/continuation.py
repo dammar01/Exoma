@@ -154,14 +154,21 @@ def _contract_gap(command: str, role: str, result, *, project_root=None) -> dict
 # trimming it costs a tail; a cut that takes half the body found something else.
 _MIN_BODY_RETENTION = 0.5
 
-# Sections that state what is still OPEN rather than what was found. A task-completing
-# follow-up re-states them for the run as a whole, so its version replaces the first
+# Sections that state what is still OPEN rather than what was found. A follow-up that
+# writes one re-states it for the run as a whole, so its version replaces the first
 # reply's: carrying the first's forward would keep a file the follow-up went on to read
-# listed as unreachable, and the merge would be judged incomplete for it.
+# listed as unreachable, and the merge would be judged incomplete for it. A follow-up
+# that leaves one out has not re-stated it, so the first reply's version stays: dropping
+# it made the merged answer read more certain than either reply was.
 _SUPERSEDED_SECTIONS = frozenset({"scope_not_covered", "uncertainties", "assumptions"})
 
 # An `[EVIDENCE]` block opens on a line of its own; the marker inside a sentence is a mention.
-_EVIDENCE_HEADER = re.compile(r"^[ \t]*\[EVIDENCE\][ \t]*\r?$", re.IGNORECASE | re.MULTILINE)
+# The line may carry a Markdown heading prefix (`## [EVIDENCE]`) and a parenthetical or a
+# colon after the marker (`[EVIDENCE] (continued)`); anything else on the line is prose.
+_EVIDENCE_HEADER = re.compile(
+    r"^[ \t]*(?:#{1,6}[ \t]+)?\[EVIDENCE\](?:[ \t]*\([^()\r\n]*\))?[ \t]*:?[ \t]*\r?$",
+    re.IGNORECASE | re.MULTILINE,
+)
 
 # The sentinel a section carries when it holds nothing.
 _NONE_BULLETS = frozenset({"- none", "- (none)"})
@@ -217,7 +224,9 @@ def _union_sections(first: str, retry: str) -> str:
         out.extend(carried)
         out.extend(lines)
     for name, heading, lines in first_blocks:
-        if name in retry_names or name in _SUPERSEDED_SECTIONS:
+        # A section the follow-up left out is carried whole, the open-state ones included:
+        # only a follow-up that wrote the section has superseded it.
+        if name in retry_names:
             continue
         retry_names.add(name)
         out.append(heading)

@@ -80,7 +80,8 @@ def default_policies() -> dict:
         # --- runtime-consumed (core/graph/graph_index.py, graph_refresh.py) ---
         # inject a ranked file shortlist from graphify-out/graph.json into evidence prompts
         "graph_leads_enabled": True,
-        # minimum seconds between lifecycle graphify update runs (execute_end/stop)
+        # minimum seconds between runtime graphify update runs at execute_end
+        # (verify_pass is not rate-limited); 0 turns the cooldown off
         "graph_refresh_cooldown_seconds": 30,
         # --- runtime-consumed (core/knowledge/) ---
         # the branch /.promote treats as production. Promotion is refused anywhere else:

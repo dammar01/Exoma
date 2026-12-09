@@ -98,9 +98,10 @@ progress, not results:
 - `start` opens each suite.
 - A check name with a time is a scenario check that finished.
 - `still running` appears after 30 seconds without output and names the check in
-  progress, or `scenario steps after <check>` for the sequence's own inline steps.
+  progress, or `scenario steps after <check>` for the sequence's own code between checks.
 - `--quiet` turns off the start, check and heartbeat lines. A failing check's output is
-  still replayed, and the run log is still named before the failure summary.
+  still replayed, and the run log is still named before the failure summary whenever the
+  run filed one (any failed check files an entry; `--show-output` files none).
 
 What the checks print themselves does not reach the terminal. Many checks drive error paths
 on purpose, and the code under test reports them with lines such as `FAIL  delegated
@@ -117,7 +118,14 @@ The runner files that output, check by check, in one log per run, named on the f
 - A check that fails has its output printed under `output of <check>:`, right above the
   FAIL block, and is logged as `failed`.
 - `--show-output` prints the checks' output live instead, as the runner did before.
-- Output that a child process writes straight to the terminal is not captured.
+- The logs live in the temp folder's `exoma-tests/`; each run keeps the 20 newest and
+  removes older ones when it starts.
+- Capture follows Python's `sys.stdout` and `sys.stderr` for the length of one check call,
+  so two kinds of output escape it. A child process that writes straight to the inherited
+  terminal handles reaches the terminal. A thread a check started that keeps writing after
+  the check returned writes to the terminal too, and text such a thread writes into the
+  capture after the check returned is not filed. Neither changes a result; keep a check's
+  threads joined before it returns if their output matters.
 
 Under a `FAIL` line the runner names what to look at:
 
@@ -133,13 +141,21 @@ Under a `FAIL` line the runner names what to look at:
 - `where` is the test line that failed: the assertion, or the call that raised.
 - `raised` appears when the exception came from outside `tests/`, and names that line.
 - `rerun` runs only the suite that holds the check, with the full traceback. Run it, fix,
-  and run it again before the full suite.
-- An assertion written directly in the scenario sequence shows `check: run_tests` and its
-  `tests/scenario.py` line. It has no smaller suite, so its `rerun` is all of `scenario`.
+  and run it again before the full suite. It keeps the failed run's options that change
+  what a suite runs (`--update-artifacts`, `--update-manager`, `--update-report`,
+  `--windows-observer-report`, `--tool-bin`), and for an opt-in suite the variables that
+  enabled it (`WORKFLOW_E2E_SMOKE=1` for `e2e-smoke`, `WORKFLOW_CODEX_PROBE=1` and its
+  model/version variables for `codex-write-probe`), written in POSIX `NAME=value` form.
+- The scenario sequence's own steps are `_test_scenario_*` functions in
+  `tests/scenario.py`, so a failure in one shows that step as its `check`, and progress
+  names each step as it finishes. A step depends on what the steps before it built, so it
+  has no smaller suite: its `rerun` is all of `scenario`. An assertion written directly in
+  `run_tests` shows `check: run_tests`.
 
 The same entry, with the error shortened, ends the output under `N of M suite(s) failed`.
-`--keep-going` continues with the next suite after a failure; it cannot continue inside
-`scenario`, whose later checks depend on the earlier ones. `python tests/run.py --list`
+`--keep-going` continues with the next suite after a failure, a suite that called
+`sys.exit` included; Ctrl+C still ends the run and prints the summary. It cannot continue
+inside `scenario`, whose later checks depend on the earlier ones. `python tests/run.py --list`
 shows every suite name.
 
 To try the installer or a workspace from the checkout, point every home at a temporary
