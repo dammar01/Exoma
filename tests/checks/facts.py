@@ -519,10 +519,15 @@ def _fact_rank_decay_and_quarantine() -> None:
             and usage[key_first].get("hits", 0) >= 1,
             f"record_citations counts injected fact rows only and keeps hits: {counted} {usage}",
         )
-        # Below the first tier (3) nothing changes; at the tier the rank factor applies.
-        fact_store.record_citations(root, [_item(key_first, False)])
+        # Below the first default tier nothing changes; at the tier the rank factor applies.
+        # The tier is read from the defaults, so a recalibration does not rewrite this check.
+        first_tier = fact_store.UNCITED_DECAY_THRESHOLDS[0]
+        assert_true(fact_store.UNCITED_DECAY_FACTORS[0] < 1, "the first default tier must decay")
+        for _ in range(first_tier - 2):
+            fact_store.record_citations(root, [_item(key_first, False)])
         assert_true(
-            [f["claim"] for f in fact_store.load_relevant(root, task, limit=1)] == [first],
+            fact_store._load_usage(root)[key_first]["uncited"] == first_tier - 1
+            and [f["claim"] for f in fact_store.load_relevant(root, task, limit=1)] == [first],
             "an uncited streak below the first tier leaves the order unchanged",
         )
         fact_store.record_citations(root, [_item(key_first, False)])
@@ -532,11 +537,11 @@ def _fact_rank_decay_and_quarantine() -> None:
         assert_true(
             [f["claim"] for f in decayed] == [second, first]
             and first_row["decision"] == "injected"
-            and "uncited=3" in first_row["retrieval_reason"],
+            and f"uncited={first_tier}" in first_row["retrieval_reason"],
             f"an uncited streak at a tier reorders without dropping the fact: {decay_trace}",
         )
         assert_true(
-            fact_store._load_usage(root)[key_first]["uncited"] == 3,
+            fact_store._load_usage(root)[key_first]["uncited"] == first_tier,
             "serving a fact (hits) keeps its uncited streak",
         )
         fact_store.record_citations(root, [_item(key_first, True)])
@@ -546,7 +551,8 @@ def _fact_rank_decay_and_quarantine() -> None:
             "one citation resets the streak and restores the order",
         )
         # Decay off, or a malformed tier table (which reads as the defaults), never drops.
-        for _ in range(3):
+        # The streak reaches the first tier, so "off" is what keeps the order.
+        for _ in range(first_tier):
             fact_store.record_citations(root, [_item(key_first, False)])
         paths["config"].write_text(
             _json.dumps({"policies": {"fact_uncited_decay_enabled": False}}), encoding="utf-8"

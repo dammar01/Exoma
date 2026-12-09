@@ -73,10 +73,12 @@ def default_policies() -> dict:
         # serves (reset by any citation) fall into tiers; the tier's factor scales the rank
         # score, never the floor, so decay reorders and never drops. Tiers instead of a
         # per-call slope keep the served order, and so the reuse fingerprint, stable.
-        # Uncalibrated: the agent-workflow replay sets these before a release relies on them.
+        # Calibrated for 1.4.0 by the agent-workflow lifecycle replay (2026-12-09): the
+        # highest citation precision whose false-eviction rate against undecayed ranking
+        # stays within 5% (docs/releases/v1.4.0.md).
         "fact_uncited_decay_enabled": True,
-        "fact_uncited_decay_thresholds": [3, 6, 10],
-        "fact_uncited_decay_factors": [0.85, 0.7, 0.5],
+        "fact_uncited_decay_thresholds": [5, 10, 15],
+        "fact_uncited_decay_factors": [0.9, 0.8, 0.6],
         # --- runtime-consumed (core/graph/graph_index.py, graph_refresh.py) ---
         # inject a ranked file shortlist from graphify-out/graph.json into evidence prompts
         "graph_leads_enabled": True,

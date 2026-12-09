@@ -1497,8 +1497,8 @@ The following keys actually change the Python runtime's (or a shipped hook's) be
 | `policies.fact_demotion_score_penalty` | `0.5` | share taken off a demoted fact's rank score, clamped to [0, 0.95]; `0` applies no penalty. The `fact_min_relevance` floor compares the unpenalized score, so the penalty reorders and never drops a fact |
 | `policies.fact_demotion_recovery_helpful` | `1` | effective `helpful_candidate` outcomes that restore a demoted fact when the latest outcome is helpful. Counted from the fact's baseline, which only a recovery resets, so helpful outcomes from before the demotion count too |
 | `policies.fact_uncited_decay_enabled` | `true` | scale a fact's rank score down by its uncited streak (see [Fact lifecycle](#fact-lifecycle)). The streak is recorded either way |
-| `policies.fact_uncited_decay_thresholds` | `[3, 6, 10]` | consecutive uncited serves at which each decay tier starts; positive integers in strictly ascending order |
-| `policies.fact_uncited_decay_factors` | `[0.85, 0.7, 0.5]` | rank-score factor of each tier, one per threshold, each in (0, 1]. A table that breaks either rule reads as the defaults. Uncalibrated: the defaults await the agent-workflow replay |
+| `policies.fact_uncited_decay_thresholds` | `[5, 10, 15]` | consecutive uncited serves at which each decay tier starts; positive integers in strictly ascending order |
+| `policies.fact_uncited_decay_factors` | `[0.9, 0.8, 0.6]` | rank-score factor of each tier, one per threshold, each in (0, 1]. A table that breaks either rule reads as the defaults. The defaults are the replay calibration recorded in the [v1.4.0 release notes](releases/v1.4.0.md) |
 | `policies.enforcement` | `"hybrid"` | the `execution-gate` / `status-guard` hooks: `hybrid` blocks the deterministic gates and warns on an `[EXECUTION RESULT]` that claims more than not_run, `warn` only reports, `off` disables both |
 | `policies.write_allowed_outside_root` | `[]` | paths outside the project root a Write/Edit may land in, beyond the temp dir and `~/.claude` |
 | `policies.graph_leads_enabled` | `true` | inject a shortlist from `graphify-out/graph.json` |
