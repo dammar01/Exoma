@@ -30,6 +30,24 @@ Never edit a version by hand anywhere but `src/exoma/config/settings.py`. The st
 are an explicit list precisely so that an unrelated semver in prose is not rewritten by
 accident.
 
+## Candidate and evidence
+
+A **candidate** is the commit the step 6 gates ran on. Settle every runtime decision first
+(defaults, calibrations, feature flags): a change after the gates makes a new candidate.
+
+- A later commit that changes nothing under `src/`, `tests/`, `tools/`, `pyproject.toml` or
+  `uv.lock` keeps the candidate's qualification. It needs only green CI and
+  `stamp_version.py --check` / `gen_manifest.py --check` before it is tagged. Empty output
+  from `git diff --name-only <candidate>..HEAD -- src tests tools pyproject.toml uv.lock`
+  shows it changes documentation only.
+- Any change under those paths is a new candidate: rerun the step 6 gates, scaled as step 6
+  describes (an incremental Windows cell where it applies, `--full` on one provider unless a
+  provider adapter changed) and re-stage it in agent-workflow (step 6b).
+- Qualification evidence lives outside the tagged tree: in agent-workflow's staging receipt
+  and in the GitHub release of the tag (step 7), which names the candidate SHA and the tagged
+  SHA when they differ. `docs/releases/v<version>.md` describes the changes only, so
+  recording evidence never creates another commit to retest.
+
 ## Cutting a release
 
 1. **Bump.** Edit `TOOL_VERSION` in `src/exoma/config/settings.py`.
@@ -61,7 +79,9 @@ accident.
 5. **Release notes.** Write `docs/releases/v<version>.md` (`docs/releases/v0.1.0.md` is the
    format) and add one row to the index table in `CHANGELOG.md` — version, link, a one-line
    theme. The index stays an index: detail goes in the release file, and behavior is linked
-   to `docs/reference.md` / `docs/runtime-contracts.md` rather than restated.
+   to `docs/reference.md` / `docs/runtime-contracts.md` rather than restated. The release
+   file holds changes and compatibility notes, not qualification evidence (see
+   [Candidate and evidence](#candidate-and-evidence)).
 
 6. **Test.** This is the tag gate. All of it, in this order:
 
@@ -112,7 +132,7 @@ accident.
      that unchanged Windows behavior: use uv/Python 3.13, retain the earlier six-cell strict
      receipts and review the intervening Windows paths, and require the current six hosted
      Windows contained cells plus the Linux/macOS strict matrices. Record both commits, the
-     applicability review and the named current cell in the release notes. This is an
+     applicability review and the named current cell with the qualification evidence. This is an
      incremental qualification; it does not establish a new complete strict Windows matrix.
 
    Run strict qualification directly from a terminal that permits an independent worker.
@@ -146,8 +166,9 @@ accident.
    --python <3.11|3.13> --manager <uv|pipx|pip>` validates one named cell, while `validate`
    continues to require a complete strict native matrix. `publish.yml` cannot enforce the
    maintainer-run native gate. A hosted CI pass cannot replace the required current strict
-   evidence. Retest the exact final commit after any edits, including documentation edits;
-   historical receipts establish the reviewed baseline, not a receipt for the new SHA.
+   evidence. Retest after any runtime edit, which makes a new candidate (see
+   [Candidate and evidence](#candidate-and-evidence)); historical receipts establish the
+   reviewed baseline, not a receipt for the new candidate.
 
    Then **real use**: the maintainer runs the changed commands on an actual project and
    finds no safety problem — no write the guard should have refused, no credential in an
@@ -155,9 +176,10 @@ accident.
    bug to record, not a gate failure; an unsafe run is.
 
    `e2e-smoke` is the only step that drives a real browser; CI skips it. `--full` is the only
-   step that exercises a real delegated call end to end. Skipping either means the release
-   never ran against that layer — record the decision in the release notes rather than
-   leaving it implied.
+   step that exercises a real delegated call end to end. One provider is the gate; run every
+   provider when a provider adapter or its bundle changed. Skipping either means the release
+   never ran against that layer — record the decision with the evidence rather than leaving
+   it implied.
 
 6b. **Stage in agent-workflow.** Push the candidate to `main`, wait for CI, then point
    agent-workflow's Exoma dependency at that commit and run its staging suite there,
@@ -179,12 +201,16 @@ accident.
    record. See the
    [Development and Research Relationship](docs/development.md#development-and-research-relationship).
 
-7. **Commit, then tag.** The tag points at the commit whose `stamp_version --check` and
-   `gen_manifest --check` both passed:
+7. **Commit, then tag.** The tag points at the candidate, or at a documentation-only
+   successor of it (see [Candidate and evidence](#candidate-and-evidence)), whose CI,
+   `stamp_version --check` and `gen_manifest --check` passed. Write the qualification
+   evidence (CI runs, gate results, the native Windows receipts, the agent-workflow staging
+   commit and receipt, real use) to a local file and publish it with the tag:
 
    ```
    git tag -a v<version> -m "Exoma v<version>"
    git push origin v<version>
+   gh release create v<version> --title "Exoma v<version>" --notes-file <evidence.md>
    ```
 
 8. **Publish.** Pushing the tag is the publish. `.github/workflows/publish.yml` runs all of

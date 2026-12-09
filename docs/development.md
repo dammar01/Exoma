@@ -180,7 +180,10 @@ release candidate rather than against the last published version:
    job) must be green.
 2. In agent-workflow, point its Exoma dependency at that commit and run its staging suite,
    including the delegated end-to-end run that spends real provider quota.
-3. Only then tag the release here ([RELEASE.md](../RELEASE.md), step 6b).
+3. Only then tag the release here ([RELEASE.md](../RELEASE.md), step 6b). The staging receipt
+   in agent-workflow, with the GitHub release of the tag, carries the qualification evidence;
+   a documentation-only commit after staging needs no re-staging
+   ([Candidate and evidence](../RELEASE.md#candidate-and-evidence)).
 
 This staging requirement is an engineering release gate under the
 [Development and Research Relationship](#development-and-research-relationship).
