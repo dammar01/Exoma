@@ -641,6 +641,58 @@ def _check_alias_execution_approval() -> None:
         ws.close()
 
 
+def _check_command_only_profile() -> None:
+    """Issue #2: a command-only install keeps intent-gate-set registered, so it must still
+    record the user's approvals and arm a command the user named, and only drop the hint.
+
+    Runs a copy of the hooks with the host-profile.json an install writes for each mode,
+    through the real launcher.
+    """
+    from exoma.config.hosts import hook_profile_text
+    from exoma.core.runtime import execution as execution_runtime
+
+    ws = _Workspace("command-only")
+    try:
+        hooks = ws.base / "hooks"
+        shutil.copytree(HOOKS, hooks, ignore=shutil.ignore_patterns("__pycache__"))
+        gate_set = [_bash(), str(hooks / "intent-gate-set.sh")]
+        profile = hooks / "host-profile.json"
+
+        def prompt(text: str) -> tuple[int, str]:
+            code, out, _ = ws.run(gate_set, {"session_id": "c1", "cwd": str(ws.project),
+                                             "hook_event_name": "UserPromptSubmit", "prompt": text})
+            return code, out
+
+        sentence = "kenapa gate ini menolak commit, analisis dong"
+        profile.write_text(hook_profile_text("claude", auto_intent=True), encoding="utf-8")
+        code, out = prompt(sentence)
+        assert_true(code == 0 and "[INTENT HINT]" in out, f"auto-intent: a sentence gets a hint: {out[:200]!r}")
+
+        profile.write_text(hook_profile_text("claude", auto_intent=False), encoding="utf-8")
+        ws.marker.unlink(missing_ok=True)
+        code, out = prompt(sentence)
+        assert_true(code == 0 and not out.strip() and not ws.marker.exists(),
+                    f"command-only: a sentence gets no hint and arms nothing: {out[:200]!r}")
+        code, out = prompt("/.analyze kenapa gate menolak commit")
+        assert_true(code == 0 and ws.marker.is_file() and not out.strip(),
+                    "command-only: a command the user named still arms the gate")
+
+        commit = ws.runtime / "commit.marker"
+        prompt("tolong commit perubahan ini")
+        assert_true(commit.is_file(), "command-only: a prompt asking to commit writes commit.marker")
+        execution_runtime.record_plan(ws.project, ws.main_id, {
+            "task": "command-only approval", "decision": "proceed",
+            "confidence": {key: "high" for key in execution_runtime.CONFIDENCE_KEYS},
+            "open_questions": [], "files": ["core/a.py"],
+            "options": [{"name": "scoped", "minus": "requires approval", "recommended": True}],
+        })
+        prompt("/.execute -y")
+        assert_true(execution_runtime.begin_execution(ws.project, ws.main_id)["ok"],
+                    "command-only: `/.execute -y` writes the token execute-begin consumes")
+    finally:
+        ws.close()
+
+
 def _test_hooks_run_through_their_launchers() -> None:
     # Fails closed: the bash launchers are what every OS will run, so a machine that cannot
     # run them has not tested the contract, and a green result there would be false.
@@ -681,6 +733,7 @@ def _test_hooks_run_through_their_launchers() -> None:
     _check_hashed_session_approval()
     _check_fork_execution_approval()
     _check_alias_execution_approval()
+    _check_command_only_profile()
 
 
 def _shim(directory: Path, name: str, body: str) -> None:

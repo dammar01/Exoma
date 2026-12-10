@@ -49,7 +49,7 @@ invoke a workflow command ([reference, Hosts](../reference.md#hosts)).
 | --- | --- | --- |
 | How you start a workflow command | Plain language ("where is…", "why does…") or `/.<command>` | `/.<command>` only (`$exoma-<command>` in Codex, `/exoma-<command>` in OpenCode) |
 | Ordinary chat | Follows the workflow's rules (style, output format, next-step hints) | Follows **your own** instructions; the workflow stays out of it |
-| Evidence gate | Enforced by a hook as well as by the instructions | Applies once a delegated command is called |
+| Evidence gate | Enforced by a hook as well as by the instructions | Enforced the same way once you call a delegated command |
 | Good for | People who use the workflow for most coding work | People with their own host setup who want the workflow as a tool they pick up |
 
 Pick command-only if you already have host instructions you rely on, or if you share the

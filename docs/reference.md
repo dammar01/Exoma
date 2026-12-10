@@ -372,7 +372,11 @@ the current form. doctor (`checks.bundle_integrity`) skips the files of a host t
 choose (`skipped`, reason `host_not_chosen`) and the project-root boundary of every provider the
 project does not run (`skipped`, reason `provider_not_selected`), as `--check` does. A file the
 install renders rather than copies (a skill naming its host, the OpenCode plugin shim) is compared
-against the installer's rendering, not the manifest hash.
+against the installer's rendering, not the manifest hash. Beside the hook files
+(`hooks_installed`), doctor reads `~/.claude/settings.json` when the `claude` host is chosen:
+`hooks_registered` is `false` when no `UserPromptSubmit` hook runs `intent-gate-set`, which
+doctor reports as an issue (approvals cannot be recorded), and `null` when there is no readable
+`settings.json` to judge.
 
 doctor also writes `checks.hosts`: `{chosen, hosts: {<host>: {missing: [...]}}}` for every host the
 install chose (a stored Claude+Agy selection lists both; with no recorded choice it is Claude, plus Agy when
@@ -619,7 +623,7 @@ measures **prompt** length, not how much was read. Fallback rows turn on `~`.
 | Event | Matcher | Script | Function |
 |---|---|---|---|
 | `SessionStart` | `startup\|resume\|clear\|compact\|fork` | `session-bind` | binds the Claude session to `MAIN_SESSION_ID` |
-| `UserPromptSubmit` | — | `intent-gate-set` | auto-intent mode only: sets the gate marker for delegated prompts |
+| `UserPromptSubmit` | — | `intent-gate-set` | both intent modes: records the user's approvals (`execute.token`, `commit.marker`) and sets the gate marker for a delegated command the user named; auto-intent mode only: the `[INTENT HINT]` for a sentence |
 | `UserPromptSubmit` | — | `task-events` | local skill from the prompt; HEAD snapshot |
 | `PreToolUse` | `mcp__.*\|Read\|Grep\|Glob\|Bash\|PowerShell\|Write\|Edit\|MultiEdit\|NotebookEdit` | `intent-gate-check` | blocks gather tools while the gate marker exists; Bash and PowerShell go through one tokenizer and one rule: only a single plain call `[bash] <root>/.workflow/{run,check,inspect}.sh` passes (each word plain or `'...'`; `$`, backtick, `;`, `|`, `&`, redirect, newline only inside single quotes; double quotes, `bash -c`, another interpreter in front, `run.ps1`, paths outside the root, `..`, and look-alike names are rejected); Write/Edit pass except to that runner script; a marker with intent `verify` lets the test-selection path through (see "Intent mode") |
 | `PreToolUse` | `Write\|Edit\|MultiEdit\|NotebookEdit\|Bash\|PowerShell` | `execution-gate` | enforces execution scope, project root boundaries, and explicit `git commit` approval |
@@ -709,10 +713,17 @@ every message.
 the "Cakupan aktif" ("active scope") stanza — the workflow rules (caveman style, Output Contract, gate, `[NEXT]`,
 Graphify, Global Forbidden) apply only after the user invokes `/.<command>` or a workflow
 skill, and for as long as that command runs. A message without a prefix is ordinary chat that
-follows the user's instructions outside the block (the user's CLAUDE.md, memory, project). The
-`intent-gate-set` hook is not registered; the passive hooks (`session-bind`, `task-events`,
-`graph-refresh`) and `statusLine` remain, because they only record. Run `--auto-intent`
-to restore the default mode. Without either flag, an upgrade keeps the previous mode.
+follows the user's instructions outside the block (the user's CLAUDE.md, memory, project). Every
+hook stays registered in both modes. `intent-gate-set` is the only Claude hook that records the
+user's approvals (`execute.token`, `commit.marker`), so without it no commit and no `/.execute -y`
+could be approved. It reads the mode from `host-profile.json` beside the hooks (`auto_intent`,
+written at install): command-only, a sentence gets no `[INTENT HINT]`, while a delegated command
+the user names still sets the gate marker, as on Codex. A profile without the key (an install
+from before the file) is read as auto-intent. Earlier installs removed the hook in this mode;
+`exoma install --check` reports that `settings.json` as drift, `doctor` reports
+`checks.bundle_integrity.hooks_registered: false`, and the next `exoma install` restores the
+entry. Run `--auto-intent` to restore the default mode. Without either flag, an upgrade keeps
+the previous mode.
 
 A turn the user did not write is ignored by `intent-gate-set`: it neither sets a marker nor
 removes a marker set by a user prompt in the same turn. Claude Code sends such
@@ -2393,7 +2404,13 @@ Hooks, governed by `policies.enforcement`:
    as data: mentioning `git commit` there needs no commit marker. This exception requires
    an absolute path to the runner, a recognized interpreter/direct runner, named `--session` and exactly one `--task` or
    `--task-file`, with bare/single-quoted arguments and no additional shell commands.
-   `run.sh test` is excluded because its task is a command to execute. Appended commands,
+   `run.sh test` is excluded because its task is a command to execute. A line whose every
+   `;`/`|`/`&`/newline segment starts with `echo`, `printf`, `grep`, `gh issue` or `gh pr`,
+   with `git commit` only inside quoted arguments, is text as well (`gh issue create --title
+   "... git commit ..."`); a `$`, backtick or backslash outside single quotes, a subshell,
+   brace group, redirect, unterminated quote, PowerShell's `--%` stop-parsing token, a
+   typographic quote anywhere (PowerShell closes strings on them), any other non-ASCII
+   character outside quotes, or any other command in a segment keeps the check. Appended commands,
    nested shells, substitutions, relative/tilde runner paths, unknown options, positional runner arguments and other
    unsupported quoting retain the conservative regex check; text in those forms can still
    produce a false block. Containment is decided on the path after resolving symlinks and

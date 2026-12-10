@@ -327,3 +327,44 @@ def _test_doctor_agrees_with_install_check() -> None:
                     f"merged configuration still preserves user settings: {result}")
     finally:
         shutil.rmtree(root, ignore_errors=True)
+    _check_doctor_sees_unregistered_prompt_hook()
+
+
+def _check_doctor_sees_unregistered_prompt_hook() -> None:
+    """Issue #2: hook files on disk said READY while settings.json no longer ran
+    intent-gate-set, so no commit or `/.execute -y` could be approved. Doctor reads the
+    registration too."""
+    import json
+    import shutil
+    import tempfile
+    from unittest.mock import patch
+
+    from exoma.core.audit.bundle_integrity import _bundle_integrity
+
+    dist = REPO_ROOT / "src" / "exoma" / "_bundle" / "config"
+    root = Path(tempfile.mkdtemp(prefix="bundle-prompt-hook-"))
+    try:
+        claude = root / ".claude"
+        hooks = claude / "hooks"
+        hooks.mkdir(parents=True)
+        manifest = root / "manifest.json"
+        manifest.write_text(json.dumps({"targets": {"hosts/claude/hooks": hooks.as_posix()}, "files": []}),
+                            encoding="utf-8")
+        settings = claude / "settings.json"
+        ours = {"type": "command", "command": f'bash "{hooks.as_posix()}/intent-gate-set.sh"'}
+        mine = {"type": "command", "command": "echo mine"}
+
+        def registered(hosts=("claude",)):
+            with patch("exoma.core.audit.bundle_integrity._installed_hosts", return_value=set(hosts)):
+                return _bundle_integrity(dist, manifest, root / "project")["hooks_registered"]
+
+        assert_true(registered() is None, "no settings.json: registration is unknown, not a failure")
+        settings.write_text(json.dumps({"hooks": {"UserPromptSubmit": [{"hooks": [mine, ours]}]}}), encoding="utf-8")
+        assert_true(registered() is True, "intent-gate-set on UserPromptSubmit is registered")
+        settings.write_text(json.dumps({"hooks": {"UserPromptSubmit": [{"hooks": [mine]}]}}), encoding="utf-8")
+        assert_true(registered() is False, "a UserPromptSubmit without intent-gate-set is reported")
+        settings.write_text(json.dumps({"hooks": {}}), encoding="utf-8")
+        assert_true(registered() is False, "no UserPromptSubmit at all is reported")
+        assert_true(registered(hosts=("codex",)) is None, "a Claude-less install is not judged")
+    finally:
+        shutil.rmtree(root, ignore_errors=True)

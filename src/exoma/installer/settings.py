@@ -252,58 +252,6 @@ def _pin_python(settings_dest: Path, plan: Plan, apply: bool) -> None:
         dest.write_text(value + "\n", encoding="utf-8", newline="\n")
 
 
-def _remove_intent_hook_entries(settings: dict) -> tuple[dict, int]:
-    out = json.loads(json.dumps(settings))
-    hooks = out.get("hooks")
-    if not isinstance(hooks, dict):
-        return out, 0
-    entries = hooks.get("UserPromptSubmit")
-    if not isinstance(entries, list):
-        return out, 0
-    kept: list = []
-    removed = 0
-    for entry in entries:
-        if not isinstance(entry, dict):
-            kept.append(entry)
-            continue
-        hooks_in = entry.get("hooks")
-        if not isinstance(hooks_in, list):
-            kept.append(entry)
-            continue
-        hooks_out = []
-        for hook in hooks_in:
-            if "intent-gate-set" in _hook_script_ids({"hooks": [hook]}):
-                removed += 1
-            else:
-                hooks_out.append(hook)
-        if hooks_out:
-            retained = json.loads(json.dumps(entry))
-            retained["hooks"] = hooks_out
-            kept.append(retained)
-    if kept:
-        hooks["UserPromptSubmit"] = kept
-    else:
-        hooks.pop("UserPromptSubmit", None)
-    return out, removed
-
-
-def _drop_intent_hook(template: dict, plan: Plan) -> dict:
-    """Remove the UserPromptSubmit entries that run intent-gate-set from the template.
-
-    Only entries that invoke OUR script go: a user's own UserPromptSubmit hook on the same
-    event is theirs, and an installer that removed it would be doing exactly what this
-    flag exists to prevent.
-    """
-    out, removed = _remove_intent_hook_entries(template)
-    if not removed:
-        return template
-    plan.warn(
-        "only-command: UserPromptSubmit intent-gate-set hook not registered "
-        "(auto-intent runtime gate stays off)"
-    )
-    return out
-
-
 def _drop_retired_hooks(hooks: dict, retired: set[str]) -> tuple[dict, int]:
     """Remove hook commands that run a script an earlier release shipped and this one does not.
 
@@ -410,11 +358,11 @@ def _install_settings(
         _pin_python(dest, plan, apply)
         if _git_bash_env():
             template["env"] = {**(template.get("env") or {}), **_git_bash_env()}
-    if only_command:
-        # The runtime half of auto-intent. Dropping the prompt stanza while leaving this
-        # hook registered would keep the gate blocking gather tools on a classification
-        # the prompt no longer performs.
-        template = _drop_intent_hook(template, plan)
+    # `only_command` does not change the hooks: intent-gate-set stays registered in either
+    # mode, because it is the only Claude hook that records the user's approvals
+    # (execute.token, commit.marker). It reads auto_intent from host-profile.json and,
+    # command-only, gives no [INTENT HINT]; a command the user named still arms the gate.
+    # The parameter stays so every caller keeps one signature with --check.
     if not dest.exists():
         plan.add("create", dest, f"{len(template)} key(s)")
         if apply:
@@ -458,14 +406,6 @@ def _install_settings(
             current.get("hooks") if isinstance(current.get("hooks"), dict) else {}
         )
         merged_hooks = dict(cur_hooks or {})
-        if only_command:
-            cleaned, removed = _remove_intent_hook_entries({"hooks": merged_hooks})
-            merged_hooks = cleaned.get("hooks", {})
-            if removed:
-                hook_changes.append(
-                    f"hooks.UserPromptSubmit (removed {removed} shipped intent entr"
-                    f"{'y' if removed == 1 else 'ies'})"
-                )
         for event, tmpl_entries in (tmpl_hooks or {}).items():
             if event not in merged_hooks:
                 merged_hooks[event] = tmpl_entries

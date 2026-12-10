@@ -264,15 +264,109 @@ def literal_print_call(command):
             and all(isinstance(arg, ast.Constant) and isinstance(arg.value, str) for arg in expr.args))
 
 
+# Commands that only print or search their arguments: `git commit` in a quoted argument of
+# one of these is text, not an action (`gh issue create --title "... git commit ..."`).
+# `gh` counts only for `issue` and `pr`; other subcommands (`gh alias set`) store or run
+# commands. Searchers that can run a command (`rg --pre`, `find -exec`) are not listed.
+_TEXT_ONLY_COMMANDS = frozenset(("echo", "printf", "grep"))
+_GH_TEXT_SUBCOMMANDS = frozenset(("issue", "pr"))
+_SEGMENT_BREAKS = frozenset(";|&\n\r")
+_UNSUPPORTED_SHELL = frozenset("$`\\(){}<>")
+# PowerShell closes a string on typographic quotes too (single: U+2018-U+201B, double:
+# U+201C-U+201E), where this module sees only ASCII quotes: `echo 'x’; git commit; echo ’z'`
+# would read as one string here and run the commit there. Any quote-like character outside
+# ASCII is therefore not modelled, inside a string or out.
+_LOOKALIKE_QUOTES = frozenset("‘’‚‛“”„‟‹›«»")
+
+
+def _plain_segments(command):
+    """[(words, masked)] per `;`/`|`/`&`/newline segment, or None for any form not modelled.
+
+    Not a shell parser: only plain words and quoted strings. A `$`, backtick or backslash
+    anywhere outside single quotes (expansion in Bash, escape or expansion in PowerShell),
+    a subshell, brace group, redirect, unterminated quote, PowerShell's `--%`, a typographic
+    quote anywhere, or any other non-ASCII character outside quotes returns None, so the caller
+    keeps the conservative check. `masked` is the segment with quoted text blanked.
+    """
+    # PowerShell's stop-parsing token passes the rest of the line on verbatim, quotes
+    # included, so the quoting below would no longer describe what runs.
+    if "--%" in (command or ""):
+        return None
+    segments, words, masked = [], [], []
+    word, in_word, quote = [], False, None
+    for ch in command or "":
+        if ch in _LOOKALIKE_QUOTES:
+            return None
+        if quote:
+            if ch == quote:
+                quote = None
+                masked.append(ch)
+                continue
+            if quote == '"' and ch in "$`\\":
+                return None
+            word.append(ch)
+            masked.append(" ")
+            continue
+        if ch in "'\"":
+            quote, in_word = ch, True
+            masked.append(ch)
+            continue
+        if ch in _UNSUPPORTED_SHELL or not ch.isascii():
+            return None
+        if ch in _SEGMENT_BREAKS or ch in " \t":
+            if in_word:
+                words.append("".join(word))
+                word, in_word = [], False
+            if ch in _SEGMENT_BREAKS:
+                segments.append((words, "".join(masked)))
+                words, masked = [], []
+            else:
+                masked.append(ch)
+            continue
+        word.append(ch)
+        in_word = True
+        masked.append(ch)
+    if quote:
+        return None
+    if in_word:
+        words.append("".join(word))
+    segments.append((words, "".join(masked)))
+    return segments
+
+
+def quoted_text_call(command):
+    """True when every `git commit` in `command` sits inside a quoted argument of a command
+    that only prints or searches text, in every segment of the line. Fail closed: any form
+    `_plain_segments` does not model, or any other command in a segment, returns False."""
+    segments = _plain_segments(command)
+    if not segments:
+        return False
+    for words, masked in segments:
+        if GIT_COMMIT.search(masked):
+            return False
+        if not words:
+            continue
+        head = words[0]
+        if head in _TEXT_ONLY_COMMANDS:
+            continue
+        if head == "gh" and len(words) > 1 and words[1] in _GH_TEXT_SUBCOMMANDS:
+            continue
+        return False
+    return True
+
+
 def commit_refusal(command, rt_dir, ctx=None):
     """(rule, message) when `command` commits without the user's approval this turn."""
     if (GIT_COMMIT.search(command or "") and not evidence_runner_call(command, ctx)
             and not literal_print_call(command)
+            and not quoted_text_call(command)
             and not marker_fresh(os.path.join(rt_dir, "commit.marker"))):
         return "commit_unapproved", (
             "`git commit` without the user asking for a commit this turn.\n"
             "A commit is approved by the user's own prompt (e.g. /.commit, or asking to commit); "
             "show the proposed message and wait for that prompt.\n"
+            "If the user did ask and this still refuses, the prompt hook that records the approval "
+            "(intent-gate-set) is not registered: run `exoma install`, then check with /.doctor.\n"
             "Turn the gate off for this project: policies.enforcement = \"off\" in .workflow/config.json."
         )
     return None

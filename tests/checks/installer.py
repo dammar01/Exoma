@@ -331,6 +331,52 @@ def _test_installer_settings_merge() -> None:
         settings_mod.osutil.IS_WINDOWS, settings_mod.osutil.find_bash = real_windows, real_find
 
     _check_hook_ownership_is_by_directory()
+    _check_only_command_keeps_approval_hook()
+
+
+def _prompt_hook_scripts(settings: dict) -> list[str]:
+    return [
+        hook.get("command", "")
+        for entry in settings.get("hooks", {}).get("UserPromptSubmit", [])
+        for hook in entry.get("hooks", [])
+    ]
+
+
+def _check_only_command_keeps_approval_hook() -> None:
+    """Issue #2: intent-gate-set is the only Claude hook that records commit.marker and
+    execute.token, so --only-command must register it like auto-intent does, restore it
+    where an earlier command-only install removed it, and --check must see it missing."""
+    src = (Path(__file__).resolve().parents[2] / "src" / "exoma" / "_bundle" / "config"
+           / "hosts" / "claude" / "settings.template.json")
+    root = Path(tempfile.mkdtemp(prefix="installer-only-command-"))
+    try:
+        dest = root / ".claude" / "settings.json"
+        with contextlib.redirect_stdout(io.StringIO()):
+            _install_settings(src, dest, Plan(), True, root / "backup", only_command=True)
+        installed = json.loads(dest.read_text(encoding="utf-8"))
+        assert_true(any("intent-gate-set" in c for c in _prompt_hook_scripts(installed)),
+                    f"a fresh command-only install registers intent-gate-set: {_prompt_hook_scripts(installed)}")
+
+        # What an earlier command-only install left: the entry gone, the user's own hook kept.
+        stripped = json.loads(json.dumps(installed))
+        stripped["hooks"]["UserPromptSubmit"] = [
+            entry for entry in stripped["hooks"]["UserPromptSubmit"]
+            if not any("intent-gate-set" in h.get("command", "") for h in entry.get("hooks", []))
+        ] + [{"hooks": [{"type": "command", "command": "echo user-owned-prompt-hook"}]}]
+        dest.write_text(json.dumps(stripped, indent=2), encoding="utf-8")
+        assert_true(_settings_would_change(src, dest, True),
+                    "--check reports a command-only settings.json without intent-gate-set as drift")
+        with contextlib.redirect_stdout(io.StringIO()):
+            _install_settings(src, dest, Plan(), True, root / "backup", only_command=True)
+        commands = _prompt_hook_scripts(json.loads(dest.read_text(encoding="utf-8")))
+        assert_true(any("intent-gate-set" in c for c in commands),
+                    f"a command-only reinstall restores intent-gate-set: {commands}")
+        assert_true("echo user-owned-prompt-hook" in commands,
+                    f"the user's own UserPromptSubmit hook survives: {commands}")
+        assert_true(not _settings_would_change(src, dest, True),
+                    "after the reinstall --check reports no drift")
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
 
 
 def _check_hook_ownership_is_by_directory() -> None:

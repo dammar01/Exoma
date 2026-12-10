@@ -2,7 +2,8 @@
 # A DELEGATED command the user named (`/.analyze ...` typed, or the slash-command payload)
 # -> write .workflow/data/sessions/<MAIN_SESSION_ID>/runtime/delegated.marker ; else delete
 # stale. A prompt that only resembles one under the NL map (intent-map.json) arms nothing:
-# it gets an [INTENT HINT] as additionalContext. Pasted content is not classified.
+# it gets an [INTENT HINT] as additionalContext, unless host-profile.json says the install is
+# command-only (auto_intent false). Pasted content is not classified.
 # Also records the user's own approvals beside it: execute.token for `/.execute -y`
 # (consumed by `exoma --command execute-begin`) and commit.marker for a turn that asks
 # to commit (read by execution-gate.py).
@@ -17,8 +18,9 @@ import os, sys, json, datetime
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 try:
     from workflow_policy import (  # noqa: E402
-        explicit_command, intent_hint, is_second_agent_turn, load_intent_map, log_gate_skip, nl_command,
-        record_approvals, runtime_dir as _runtime_dir, set_delegated_marker, user_text, without_reminders,
+        explicit_command, intent_hint, is_second_agent_turn, load_host_profile, load_intent_map, log_gate_skip,
+        nl_command, record_approvals, runtime_dir as _runtime_dir, set_delegated_marker, user_text,
+        without_reminders,
     )
 except Exception:
     # A partial install without the shared helper: arm nothing, never block the prompt.
@@ -165,7 +167,8 @@ try:
     record_approvals(text, runtime_dir, unknown_source,
                      {"claude_sid": claude_sid, "prompt_id": payload.get("prompt_id")})
 
-    mp = load_intent_map(globals().get("HOOK_DIR") or os.environ.get("HOOK_DIR", ""))
+    hook_dir = globals().get("HOOK_DIR") or os.environ.get("HOOK_DIR", "")
+    mp = load_intent_map(hook_dir)
     if not isinstance(mp, dict):
         # A partial install must not keep the previous user turn's delegation armed.
         set_delegated_marker(None, runtime_dir, {"claude_sid": claude_sid})
@@ -176,7 +179,12 @@ try:
     # delegate; reading it as one blocked the main agent on its own reply. It gets
     # a hint instead, which the main agent weighs like any other context.
     resolved = explicit_command(text, mp.get("prefix_regex"))
-    hinted = None if resolved else nl_command(text, mp)
+    # Command-only install (host-profile.json auto_intent false): the user's approvals above
+    # and a command they named still count; a sentence is not mapped to a command, so it
+    # gets no hint. A profile without the key (an older install) keeps auto-intent.
+    profile = load_host_profile(hook_dir)
+    auto_intent = not (isinstance(profile, dict) and profile.get("auto_intent") is False)
+    hinted = None if resolved or not auto_intent else nl_command(text, mp)
     if hinted:
         sys.stdout.write(json.dumps({
             "hookSpecificOutput": {

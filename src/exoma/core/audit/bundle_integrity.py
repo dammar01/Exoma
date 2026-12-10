@@ -282,6 +282,7 @@ def _bundle_integrity(
         "skipped": [],
         "manifest_fresh": None,
         "hooks_installed": None,
+        "hooks_registered": None,
     }
     try:
         manifest = read_json_file(manifest_path)
@@ -478,7 +479,36 @@ def _bundle_integrity(
         result["hooks_installed"] = all(
             (hook_target / h).is_file() for h in required_hooks
         )
+        if "claude" in hosts:
+            result["hooks_registered"] = _prompt_hook_registered(hook_target.parent / "settings.json")
     return result
+
+
+def _prompt_hook_registered(settings_path: Path) -> bool | None:
+    """Whether settings.json runs intent-gate-set on UserPromptSubmit, or None when there is
+    no readable settings file to judge.
+
+    A file on disk is not a registered hook: with the scripts present but the entry gone,
+    execution-gate still demands the commit.marker and execute.token only this hook writes,
+    so every commit and `/.execute -y` is refused while the file check says installed.
+    """
+    try:
+        settings = read_json_file(settings_path)
+    except (OSError, ValueError):
+        return None
+    if not isinstance(settings, dict):
+        return None
+    hooks = settings.get("hooks")
+    entries = hooks.get("UserPromptSubmit") if isinstance(hooks, dict) else None
+    if not isinstance(entries, list):
+        return False
+    for entry in entries:
+        inner = entry.get("hooks") if isinstance(entry, dict) else None
+        for hook in inner if isinstance(inner, list) else ():
+            command = hook.get("command") if isinstance(hook, dict) else None
+            if isinstance(command, str) and "intent-gate-set" in command:
+                return True
+    return False
 
 
 # What each host's install leaves, by host. File presence only: whether the host CLI LOADS

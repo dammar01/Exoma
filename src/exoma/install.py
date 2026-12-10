@@ -109,7 +109,6 @@ from exoma.installer.base import (  # noqa: E402
     agy_host_present,
 )
 from exoma.installer.settings import (  # noqa: E402,F401
-    _drop_intent_hook,
     _hook_script_ids,
     _install_deps,
     _refresh_uv_chromium,
@@ -118,7 +117,6 @@ from exoma.installer.settings import (  # noqa: E402,F401
     _install_settings,
     _merge_hook_entries,
     _provider_config_path,
-    _remove_intent_hook_entries,
     _render_hook_commands,
     hook_bash_command,
 )

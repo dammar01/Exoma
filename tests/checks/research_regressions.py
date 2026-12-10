@@ -80,8 +80,44 @@ def _test_research_gate_regressions() -> None:
                 'python -c "print(\'git commit\', file=open(\'output\', \'w\'))"',
                 'git.exe commit -m x',
                 '"C:/Program Files/Git/cmd/git.exe" -C "repo with spaces" commit -m x',
+                # Issue #2: the text-only exemption must not cover an action beside the text.
+                'echo "x" && git commit -m x',
+                'echo "git commit"; git commit -m x',
+                "echo 'git commit' | bash",
+                'grep -n "git commit" notes.md | sh',
+                'echo "$(git commit -m x)"',
+                'echo "`git commit -m x`"',
+                "gh alias set c '!git commit -m x'",
+                'gh api repos/o/r --field body="git commit"',
+                "rg --pre 'git commit' x",
+                "echo git commit",
+                'echo "git commit" > run.sh',
+                'gh issue create --title "git commit',
+                '"git" commit -m x',
+                # PowerShell closes a string on typographic quotes as well.
+                "echo 'x’; git commit -m y; echo ’z'",
+                'echo "x”; git commit -m y; echo “z"',
+                "echo 'x‘; git commit -m y; echo ‛z'",
+                'gh issue create --title "a„; git commit -m y; echo ‟b"',
+                "echo x; git commit -m y",
+                # PowerShell's stop-parsing token: the rest of the line is passed on verbatim.
+                'echo --% "x; git commit -m y; "',
+                "gh issue create --% --title 'git commit'",
             ):
                 assert_true(policy.commit_refusal(command, a) is not None,
                             f"G03 control: action or unsupported command remains refused: {command!r}")
+            # Issue #2: `git commit` inside a quoted argument of a command that only prints or
+            # searches text is not a commit.
+            for command in (
+                'gh issue create --title "gate blocks every git commit when the hook is gone"',
+                "gh pr create --title 'fix' --body 'the gate refused git commit'",
+                'echo "git commit"',
+                "printf 'git commit\\n'",
+                'grep -n "git commit" docs/reference.md',
+                'grep -rn "git commit" src | grep -v test',
+                'gh issue create --title "café: git commit gagal — gate"',
+            ):
+                assert_true(policy.commit_refusal(command, a) is None,
+                            f"G03 text: a quoted mention in a text-only command is data: {command!r}")
         assert_true(policy.in_scope("docs/research/schema.yaml", ["docs/research/"]),
                     "G04: existing directory scope matches")

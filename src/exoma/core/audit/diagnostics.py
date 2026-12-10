@@ -1572,6 +1572,12 @@ def run_doctor(
                 "(session-bind/intent-gate-set/intent-gate-check)"
             )
             recommended_fixes.append("Re-run install to place the hook scripts")
+        if integrity.get("hooks_registered") is False:
+            issues.append(
+                "intent-gate-set is not registered on UserPromptSubmit in ~/.claude/settings.json: "
+                "commit and /.execute -y approvals cannot be recorded"
+            )
+            recommended_fixes.append("Re-run `exoma install` to register the shipped hooks")
 
     # Each chosen host's own files (`both` reports both). Loading them is the host's to
     # prove: the Agy /.doctor skill asks the model in that session to look.
