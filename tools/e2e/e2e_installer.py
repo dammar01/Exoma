@@ -287,7 +287,7 @@ def installer_checks(report: Report) -> None:
         loaded = json.loads(settings.read_text(encoding="utf-8"))
         hook_text = json.dumps(loaded.get("hooks", {}))
         report.check(
-            "auto-intent restores the shipped intent hook",
+            "auto-intent keeps the shipped intent hook",
             auto_intent.returncode == 0 and "intent-gate-set" in hook_text,
             f"rc={auto_intent.returncode}",
         )
