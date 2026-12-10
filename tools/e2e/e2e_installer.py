@@ -250,8 +250,8 @@ def installer_checks(report: Report) -> None:
         loaded = json.loads(settings.read_text(encoding="utf-8"))
         hook_text = json.dumps(loaded.get("hooks", {}))
         report.check(
-            "only-command removes the shipped intent hook from an existing install",
-            command_only.returncode == 0 and "intent-gate-set" not in hook_text,
+            "only-command keeps the shipped intent hook (it records approvals)",
+            command_only.returncode == 0 and "intent-gate-set" in hook_text,
             f"rc={command_only.returncode}",
         )
         report.check(
