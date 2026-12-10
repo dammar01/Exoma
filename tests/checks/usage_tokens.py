@@ -15,6 +15,7 @@ one.
 from exoma.core.workspace.workspace_paths import data_dir
 from pathlib import Path
 
+from exoma.adapters.providers.claude_adapter import ClaudeAdapter
 from exoma.adapters.providers.codex_adapter import CodexAdapter
 from exoma.adapters.providers.opencode_adapter import OpenCodeAdapter
 from exoma.adapters.shared.usage import merge_usage, normalize_usage, token_source_for
@@ -229,6 +230,52 @@ def _opencode_maps_its_own_arithmetic_onto_the_shared_shape() -> None:
         token_source_for(reasoning) == "provider",
         "both directions measured, so the row may say who counted it",
     )
+
+
+def _claude_folds_its_cache_siblings_into_input() -> None:
+    """Claude's result event reports the fresh input alone, with the cache read and the
+    cache write as siblings beside it. The shape below is the one a live call produced:
+    38 fresh input beside 944011 cache read. Taken as reported, the statusline printed a
+    total smaller than its own cached share and a Saved figure of zero."""
+    import json
+
+    def stream(usage: dict) -> str:
+        return "\n".join([
+            json.dumps({"type": "system", "subtype": "init", "session_id": "s"}),
+            json.dumps({"type": "result", "is_error": False, "result": "[EVIDENCE] x", "usage": usage}),
+        ])
+
+    usage = ClaudeAdapter.extract_usage(stream({
+        "input_tokens": 3, "cache_read_input_tokens": 1000,
+        "cache_creation_input_tokens": 500, "output_tokens": 2,
+    }))
+    assert_true(
+        usage == {"input_tokens": 1503, "output_tokens": 2, "reasoning_tokens": None,
+                  "cached_input_tokens": 1000},
+        f"cache read and cache write are folded into input; cached stays the read alone: {usage}",
+    )
+    assert_true(
+        usage["cached_input_tokens"] <= usage["input_tokens"],
+        "the row must satisfy the shared rule the statusline and telemetry read it by",
+    )
+    plain = ClaudeAdapter.extract_usage(stream({"input_tokens": 3, "output_tokens": 2}))
+    assert_true(
+        plain == {"input_tokens": 3, "output_tokens": 2, "reasoning_tokens": None,
+                  "cached_input_tokens": None},
+        f"no cache reported: input is the fresh count, and cached stays unreported: {plain}",
+    )
+    write_only = ClaudeAdapter.extract_usage(stream({"cache_creation_input_tokens": 7}))
+    assert_true(
+        write_only is not None and write_only["input_tokens"] == 7
+        and write_only["output_tokens"] is None,
+        f"a cache write alone is still a measured input, and nothing else is invented: {write_only}",
+    )
+    assert_true(
+        ClaudeAdapter.extract_usage(stream({"cache_creation_input_tokens": True})) is None,
+        "a bool is not a count",
+    )
+    assert_true(ClaudeAdapter.extract_usage("plain text") is None,
+                "no result event leaves the row estimated, not zeroed")
 
 
 def _opencode_survives_a_stream_that_is_not_all_events() -> None:
@@ -879,6 +926,7 @@ def _test_usage_token_accounting() -> None:
     _token_source_admits_a_half_measurement()
     _adapters_read_usage_out_of_their_own_streams()
     _opencode_maps_its_own_arithmetic_onto_the_shared_shape()
+    _claude_folds_its_cache_siblings_into_input()
     _opencode_survives_a_stream_that_is_not_all_events()
     _billing_prefers_measurement_and_refuses_to_double_count()
     _report_and_budget_read_the_measured_rows()

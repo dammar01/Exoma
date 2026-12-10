@@ -116,6 +116,8 @@ EXEMPT: dict[str, tuple[str, ...]] = {
         "Keys an install before v0.3.0",
         # Claude Code's version, not ours.
         "Probed on Claude Code 2.1.316",
+        # The release that calibrated the uncited-decay defaults, cited as history.
+        "replay calibration recorded in the [v1.4.0 release notes]",
     ),
     "src/exoma/_bundle/config/hosts/claude/settings.template.json": (
         # Marketplace pins: the plugin repos' own release tags, not ours.

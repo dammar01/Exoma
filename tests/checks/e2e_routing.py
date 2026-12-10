@@ -31,6 +31,7 @@ from exoma.core.evidence.e2e import redact as e2e_redact
 from exoma.core.evidence.e2e.request import CONFIG_ONLY_SETTINGS, config_settings, draft_path, load_request, ensure_secrets_template, load_secrets, request_path, secrets_path, settings_from
 from exoma.core.evidence.e2e.runner import FAKE_ENV
 from exoma.core.evidence.e2e.spec import parse_spec
+from exoma.cli import _browser_run_reached
 from exoma.core.evidence.result_shaping import _finalize_verify_result, _verify_exit_code
 from exoma.core.provider.executor import Executor
 from exoma.core.runtime.state import ensure_workflow_workspace
@@ -1032,6 +1033,29 @@ def _check_corrupt_history_and_timeout(workspace):
                 "a command whose report could not be stored stays reserved")
 
 
+def _check_history_failure_after_browser_spends_the_turn(workspace) -> None:
+    """The one harness_error that comes AFTER a browser ran still spends the turn's verify."""
+    root = workspace("e2e-history-after-browser-")
+    (root / "one.py").write_text("print('ok')\n", encoding="utf-8")
+    settings = {"existing_test_command": [sys.executable, "{files}"], "existing_test_allowlist": ["*.py"],
+                "base_url": "http://localhost:8000/a"}
+    real_record = e2e_runner.record_e2e_test_dispatch
+
+    def fail_completion(*args, **kwargs):
+        if kwargs.get("completed"):
+            raise OSError("fixture: history not writable")
+        return real_record(*args, **kwargs)
+
+    with patch.object(e2e_runner, "record_e2e_test_dispatch", side_effect=fail_completion):
+        result = _run(root, _adapter(), _scenario(), env={"E2E_USER": "user@example.test"}, settings=settings,
+                      existing_tests=[{"path": "one.py", "covers": ["login-valid-user"]}])
+    e2e = result["meta"]["e2e"]
+    assert_true(e2e.get("reason") == "harness_error" and result["meta"].get("verdict") == "incomplete",
+                f"a lost history after the browser is still a harness error: {e2e.get('reason')}")
+    assert_true("browser_verdict" in e2e and _browser_run_reached("verify-browser", result),
+                "the browser ran, so the result spends the turn and a same-turn replay stays refused")
+
+
 def _check_auto_browser_flow(workspace) -> None:
     """One invocation owns preparation, gates, player and review, without file handoff."""
     root = workspace("e2e-auto-current-")
@@ -1110,6 +1134,8 @@ def _check_auto_browser_flow(workspace) -> None:
                 result = _execute(root, adapter, "verify-browser", env=None if kind == "credentials" else {"E2E_USER": "operator@example.test"})
         assert_true(player.call_count == 0 and "verify" not in _commands(adapter), f"{kind} stops before player and review")
         assert_true(not _e2e_rows(root) and "verdict" not in result["meta"], f"{kind} preparation never records a completed verification")
+        assert_true(not _browser_run_reached("verify-browser", result),
+                    f"{kind} preparation leaves the turn's verification unspent, so the interview's re-dispatch is not a replay")
         if reason:
             assert_true(result["meta"]["e2e"].get("reason") == reason and _draft_info(result).get("status") != "ready",
                         f"{kind} names the pending material or invalid preparation: {result['meta']}")
@@ -1329,6 +1355,7 @@ def _test_e2e_routing() -> None:
         _check_interrupted_test_upgrade(workspace)
         _check_corrupt_history_and_timeout(workspace)
         _check_auto_browser_flow(workspace)
+        _check_history_failure_after_browser_spends_the_turn(workspace)
         # --- pass: draft (stage 1) → confirmed run → fake player → stage 3 clean → pass ---
         root = workspace("e2e-pass-")
         config_before = workflow_paths(root)["config"].read_bytes()
@@ -1339,6 +1366,9 @@ def _test_e2e_routing() -> None:
         assert_true(dmeta.get("command") == "verify-browser" and dmeta.get("phase") == "draft" and "verdict" not in dmeta, f"a draft is not a verification: {dmeta}")
         assert_true(draft["content"].startswith("[E2E DRAFT]") and info.get("status") == "ready", f"a usable spec drafts ready: {draft['content'][:200]}")
         assert_true(_verify_exit_code("verify-browser", draft) == 0, "a draft exits like a non-verify command")
+        assert_true(not _browser_run_reached("verify-browser", draft), "a draft does not spend the turn's verification")
+        assert_true(_browser_run_reached("verify-browser", result), "a run the browser reported on spends it")
+        assert_true(_browser_run_reached("verify", {"meta": {}}), "plain verify always spends it")
         saved_draft = draft_path(root, _SESSION_ID)
         assert_true(saved_draft.is_file() and "${E2E_USER}" in saved_draft.read_text(encoding="utf-8"), "draft.json keeps placeholders for the run to copy")
         assert_true(info.get("env") == ["E2E_USER"] and info.get("missing_env") == [], f"the draft names its placeholders: {info.get('env')} {info.get('missing_env')}")
@@ -2041,6 +2071,8 @@ def _test_e2e_routing() -> None:
         result = _execute(root, adapter, "verify-browser")
         assert_true(result["meta"]["e2e"].get("reason") == "request_missing" and result["meta"].get("verdict") == "incomplete", f"no request is incomplete: {result['meta']}")
         assert_true(adapter.calls == [] and _e2e_rows(root) == [] and _verify_exit_code("verify", result) == 2, "nothing spent, nothing recorded, non-zero exit")
+        assert_true(not _browser_run_reached("verify-browser", result),
+                    "a missing request carries meta.command verify yet never reached a browser, so the turn stays open")
 
         _write_request(root, "draft", settings={"spec_path": ".workflow/e2e/spec.json", "headless": "no"})
         result = _execute(root, adapter, "verify-browser")

@@ -541,6 +541,21 @@ RECURSION_REFUSED_COMMANDS = frozenset({
 SECOND_AGENT_ROLE_ENV = "WORKFLOW_AGENT_ROLE"
 
 
+def _browser_run_reached(command: str, output: dict) -> bool:
+    """Whether this result spent the turn's one verification.
+
+    `verify` always does. `verify-browser` does only once a browser produced a report,
+    which is the one place the runner sets `meta.e2e.browser_verdict`. A draft, a missing
+    or invalid request and a preflight that never reached the browser are steps toward a
+    run: the skill answers them by interviewing the user and dispatching again in the
+    same turn, and marking them as a verification refused that second dispatch as a replay.
+    """
+    if command != "verify-browser":
+        return True
+    e2e = (output.get("meta") or {}).get("e2e")
+    return isinstance(e2e, dict) and "browser_verdict" in e2e
+
+
 def _recursion_refusal(command: str, job_command: str | None = None) -> dict | None:
     """The structured refusal when a second_agent process asks for a refused command."""
     if os.environ.get(SECOND_AGENT_ROLE_ENV, "").strip().lower() != "second_agent":
@@ -804,7 +819,8 @@ def run(
                 execution.reject_verification(output, f"{type(exc).__name__}: {exc}")
         if (normalized_command in ("verify", "verify-browser") and worker_round is None
                 and (output.get("meta") or {}).get("checked") != "pre_bootstrap"
-                and (output.get("meta") or {}).get("error_type") not in ("model_unset", "runtime_lock", "recursion_refused")):
+                and (output.get("meta") or {}).get("error_type") not in ("model_unset", "runtime_lock", "recursion_refused")
+                and _browser_run_reached(normalized_command, output)):
             try:
                 rt_dir = workflow_paths(project_root, session_id)["runtime_dir"]
                 rt_dir.mkdir(parents=True, exist_ok=True)

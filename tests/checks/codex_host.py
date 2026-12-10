@@ -295,6 +295,21 @@ def _test_codex_host_contract():
         # Replay guard + turn reset across workflow_policy and Claude intent-gate-check
         wp.set_delegated_marker(None, str(lazy_rt), {"source": "test"})
         assert_true(not (lazy_rt / "verify-turn.json").exists(), "set_delegated_marker clears prior verify-turn.json")
+        # An active delegation keeps its selection, but the turn flag still ends with the turn:
+        # a verify-browser draft left `returned` must not refuse the next prompt's re-dispatch.
+        delegation = lazy_rt / "delegation.json"
+        delegation_body = json.dumps({"generation": "g" * 32, "phase": "returned", "command": "verify-browser"})
+        delegation.write_text(delegation_body, encoding="utf-8")
+        (lazy_rt / "verify-turn.json").write_text(json.dumps({"dispatched": True, "command": "verify-browser"}), encoding="utf-8")
+        marker_before = (lazy_rt / "delegated.marker").read_text(encoding="utf-8") if (lazy_rt / "delegated.marker").exists() else None
+        wp.set_delegated_marker("explore", str(lazy_rt), {"source": "test"})
+        assert_true(not (lazy_rt / "verify-turn.json").exists(),
+                    "a new prompt clears verify-turn.json even while a delegation is active")
+        assert_true(delegation.read_text(encoding="utf-8") == delegation_body,
+                    "the active delegation is left as it was")
+        marker_after = (lazy_rt / "delegated.marker").read_text(encoding="utf-8") if (lazy_rt / "delegated.marker").exists() else None
+        assert_true(marker_after == marker_before, "an active delegation is not replaced by a new arming")
+        delegation.unlink()
         reg_file = home / ".claude" / "session_registry.json"
         reg_file.parent.mkdir(parents=True, exist_ok=True)
         reg_file.write_text(json.dumps({"claude-replay-sid": {"main_session_id": lazy_main, "cwd": str(root)}}), encoding="utf-8")

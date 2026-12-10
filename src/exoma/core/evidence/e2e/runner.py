@@ -1636,6 +1636,9 @@ def run(
         try:
             record_e2e_test_dispatch(project_root, session_id, test_origin, test_dispatch, completed=True)
         except (OSError, ValueError):
+            # The browser has already run, so this result spent the turn's verification
+            # even though its history could not be kept: say what the browser reported.
+            e2e_meta["browser_verdict"] = report["browser_verdict"]
             return history_error()
     # ---- tag proposals: recorded, never applied -----------------------------------
     # The runner's half of the tagging pass ends here. It knows which elements were driven

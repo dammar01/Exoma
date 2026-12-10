@@ -1,4 +1,4 @@
-# Exoma v1.4.0
+# Exoma v1.4.1
 
 Standalone orchestration runtime for a two-agent workflow, installed as the `exoma` Python
 package and CLI. No third-party dependencies. Forked from agent-workflow 3.9.0.
@@ -130,7 +130,7 @@ git --version
 
 ---
 
-## Install (v1.4.0)
+## Install (v1.4.1)
 
 ### New team member — full sequence from scratch
 
@@ -580,6 +580,17 @@ my-app | Second Agent 15.2M tok (14.5M cached) / 8 calls | Saved 642.7k tok
 | `~` | some row fell back to the `chars//4` estimate. A session whose rows were all counted by the provider does not carry this mark — nothing in it is guessed |
 
 Both numbers are always shown, including when they are zero. A missing segment reads as broken, not as empty.
+
+The figures rest on one row rule, shared by every provider adapter: `actual_cached_input_tokens`
+is part of `actual_input_tokens`, and `actual_reasoning_tokens` is part of
+`actual_output_tokens`. A provider that reports them as siblings is mapped by its adapter.
+Claude reports `input_tokens` as fresh input only, with `cache_read_input_tokens` and
+`cache_creation_input_tokens` beside it, so its adapter adds both cache counts into input and
+keeps the cache read alone as cached. The cache write has no field of its own on the row; it
+counts as input that was not cached, so it stays inside `Saved`. Claude rows written by an
+earlier runtime hold the fresh input only: in a session that mixes old and new rows the
+headline can be smaller than its cached share, and totals from before and after the change
+are not comparable.
 
 The numbers are taken from `<project_root>/.workflow/data/usage.jsonl` (or `.workflow/usage.jsonl` on a workspace that has not been upgraded). The statusline recomputes
 on every render. The Claude session
@@ -1658,7 +1669,7 @@ gpt-6-luna low`) skips the picker. A payload without `|` is split on spaces — 
 provider, model id, or effort contains a space — and is then validated exactly like the
 `provider|model|effort|routes` payload.
 
-Reliability keys (v1.4.0):
+Reliability keys (v1.4.1):
 
 | Key | Default | Meaning |
 | --- | --- | --- |
@@ -2165,6 +2176,27 @@ Python is checked in-process, not via `py_compile`, so no `.pyc` is left behind 
 `verdict: pass` means every applicable checker finished without findings and there is no gap.
 It does **not** mean the feature works or that behavior tests were run.
 
+### One verification per user turn
+
+A verification spends the user turn it runs in. After `verify`, or a `verify-browser` whose
+browser produced a report, the runtime writes `runtime/verify-turn.json`, and the host gate
+refuses a further `verify-prepare`, `verify` or `verify-browser` in the same turn with
+`verify_replay`. Re-verifying takes a new user prompt.
+
+A `verify-browser` result that never reached a browser does not spend the turn: a draft, a
+missing or invalid request, a preflight failure (`playwright_missing`, `base_url_unreachable`,
+...), `spec_invalid`, `secrets_invalid`, `env_missing`, a `repeat_failure` refusal, or a
+`harness_error` raised before the player started. The skill answers those by interviewing the
+user and dispatching again in the same turn, which is not a replay. A result counts as reaching
+the browser when `meta.e2e.browser_verdict` is present, including a `harness_error` that came
+after the player ran.
+
+The prompt hook removes the flag on every user prompt, also while a delegation is still
+`selected`, `running` or `returned`: the flag belongs to the turn, not to the delegation, so a
+selection left open does not keep re-verification refused on later prompts. Prompts the user
+did not write — a background task's completion, a subagent's hand-back, a second agent's own
+turn — reach no marker code and leave the flag in place.
+
 ---
 
 ## Provider releases
@@ -2653,7 +2685,7 @@ session's lock is released, and the new request is processed as a new job. A job
 recovering (has no worker PID yet) and a worker that is alive or stalled are never taken over.
 An identical request still uses the recovery path above.
 
-### Liveness worker (v1.4.0)
+### Liveness worker (v1.4.1)
 
 A live PID does **not** mean it is working. The worker therefore reports a heartbeat together with the age of the output stream, and the job is classified into three states:
 

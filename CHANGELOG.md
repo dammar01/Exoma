@@ -11,6 +11,7 @@ Release procedure: `RELEASE.md`.
 
 | Version | Notes | Theme |
 |---------|-------|-------|
+| 1.4.1 | [docs/releases/v1.4.1.md](docs/releases/v1.4.1.md) | Claude usage rows count cache reads and writes (statusline headline and `Saved`), `/.verify-browser` re-dispatch after a draft no longer refused as a replay, and approvals recorded in command-only mode |
 | 1.4.0 | [docs/releases/v1.4.0.md](docs/releases/v1.4.0.md) | Knowledge governance (evidence reuse quality gate, knowledge attribution stream, recoverable fact lifecycle with uncited decay and `exoma facts`), runtime graph refresh, continuation and verify-marker fixes, and test runner progress and failure reporting |
 | 1.3.3 | [docs/releases/v1.3.3.md](docs/releases/v1.3.3.md) | Windows Store `pwsh.exe` guard for Codex (`PATH` fallback, zero-exit shell-launch surfacing, `doctor` check) and updated provider `stable_version` baselines (OpenCode `1.19.6`, Codex `0.173.0`, Agy `1.5.23`, Claude `2.1.336`) |
 | 1.3.2 | [docs/releases/v1.3.2.md](docs/releases/v1.3.2.md) | Windows post-reboot stale-job cleanup tolerates up to 10s backward clock-sync skew against Kernel-Boot Event ID 27 while keeping matching windows disjoint |

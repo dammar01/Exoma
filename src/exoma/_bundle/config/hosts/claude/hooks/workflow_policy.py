@@ -1607,10 +1607,14 @@ def set_delegated_marker(resolved, rt_dir, provenance):
             # command; a later dispatch is the first observable routing decision.
             with open(os.path.join(rt_dir, _DELEGATION_HOST), "ab"):
                 pass
+        # The verify-turn flag guards one user turn, not a delegation. A new user prompt
+        # ends that turn even while a selection is still active; clearing it only after
+        # the early return below left a draft's flag in place for every later prompt, so
+        # the re-dispatch the verify-browser interview asks for was refused as a replay.
+        clear_verify_turn(rt_dir)
         state = collection_state(rt_dir)
         if state and state["phase"] not in {"aborted", "collected"}:
             return
-        clear_verify_turn(rt_dir)
         if resolved:
             with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=rt_dir, delete=False) as f:
                 staged = f.name

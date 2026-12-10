@@ -102,12 +102,45 @@ class ClaudeAdapter(CodexAdapter):
         return "" if saw_json else ensure_text(text).strip()
 
     @staticmethod
+    def _result_usage(raw: object) -> dict | None:
+        """The result event's usage, mapped onto the shared row meaning.
+
+        Anthropic reports `input_tokens` as the fresh input only, with the cache read and
+        the cache write as siblings beside it. The usage row means the opposite by the same
+        words: cached input is part of input. Left as reported, a long agentic call showed
+        input 38 beside 944k cached, so the statusline headline left out almost everything
+        the call processed and its Saved figure collapsed to zero. Both cache counts are
+        folded into input HERE, where this provider's arithmetic is known, the same way the
+        OpenCode adapter folds its own; the shared rule stays as it is for the providers
+        that already satisfy it. The cache write has no field of its own on the row, so it
+        is counted as input, which is what it is.
+
+        A count Claude did not report stays None rather than becoming a zero.
+        """
+        normalized = normalize_usage(raw)
+        if not isinstance(raw, dict):
+            return normalized
+        # Read the way the shared reader reads a count: a bool is not one, a negative is none.
+        creation = raw.get("cache_creation_input_tokens")
+        creation = (int(creation) if isinstance(creation, (int, float)) and not isinstance(creation, bool)
+                    and creation >= 0 else None)
+        if normalized is None:
+            if creation is None:
+                return None
+            normalized = {"input_tokens": None, "output_tokens": None,
+                          "reasoning_tokens": None, "cached_input_tokens": None}
+        parts = [value for value in (normalized["input_tokens"], normalized["cached_input_tokens"], creation)
+                 if value is not None]
+        normalized["input_tokens"] = sum(parts) if parts else None
+        return normalized
+
+    @staticmethod
     def extract_usage(text: str) -> dict | None:
         """The result event's usage: Claude reports the whole call there, once."""
         total = None
         for event in _events(text):
             if event.get("type") == "result":
-                total = merge_usage(None, normalize_usage(event.get("usage")))
+                total = merge_usage(None, ClaudeAdapter._result_usage(event.get("usage")))
         return total
 
     @staticmethod
