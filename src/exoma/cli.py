@@ -198,40 +198,82 @@ def _cached_session_still_current(session_id: str, cache_root) -> bool:
     return age < MAIN_SESSION_CACHE_TTL_SECONDS
 
 
-def _promote(command: str, project_root: Path, task: str) -> dict:
-    """The three promote stages, each reading its document from the path in `--prompt`.
+_JSON_INPUT_NEXT_ACTION = "Pass the path of the JSON file via --task, or the JSON itself via --task-file."
 
-    A path rather than the JSON itself: the task becomes one argv entry, and Windows caps
-    that at 8191 characters — the same limit that moved evidence leads out of the prompt
-    and into sidecars. A knowledge document with a dozen claims clears it easily.
+
+def _json_input_text(task: str) -> str:
+    return str(task).strip().lstrip("\ufeff").strip()
+
+
+def _is_inline_json(text: str) -> bool:
+    return text[:1] in ("{", "[")
+
+
+def _json_input_label(task: str) -> str:
+    """Where the document came from, for a result's meta: its path, or `<inline JSON>`."""
+    text = _json_input_text(task)
+    return "<inline JSON>" if _is_inline_json(text) else text
+
+
+def _read_json_input(task: str) -> tuple[object, str | None]:
+    """The document a path-taking command (plan-record, promote-*) was given.
+
+    `task` is the path of a JSON file, or the JSON itself: `run.sh --task-file` hands the
+    CLI the file's contents, and the host contracts send any text with double quotes that
+    way. A document is always an object, and no real path starts with `{` or `[`, so that
+    first character tells the two apart. A UTF-8 BOM in front (an editor's, kept by the
+    `--prompt-file` read) does not count. Returns `(doc, None)`, or `(None, reason)` with a
+    reason that never echoes a JSON document as if it were a file name.
+    """
+    text = _json_input_text(task)
+    if _is_inline_json(text):
+        try:
+            return json.loads(text), None
+        except ValueError as exc:
+            return None, f"the task looks like JSON but does not parse: {exc}"
+    source = Path(text)
+    shown = text if len(text) <= 120 else text[:117] + "..."
+    try:
+        return json.loads(source.read_text(encoding="utf-8")), None
+    except OSError as exc:
+        return None, f"cannot read the JSON file {shown}: {exc.strerror or exc}"
+    except ValueError as exc:
+        return None, f"cannot read {shown} as JSON: {exc}"
+
+
+def _promote(command: str, project_root: Path, task: str) -> dict:
+    """The three promote stages, each reading its document from `--prompt`.
+
+    A path is the documented form: the task becomes one argv entry, and Windows caps that
+    at 8191 characters — the same limit that moved evidence leads out of the prompt and
+    into sidecars. A knowledge document with a dozen claims clears it easily. The document
+    itself is accepted too (see `_read_json_input`), which is what `--prompt-file` passes.
     """
     from exoma.core.knowledge import reconcile, retrieve, schema, store, verify
     from exoma.core.runtime.config_defaults import production_branch
     from exoma.utils import git
 
-    if not task or not str(task).strip():
+    if not task or not _json_input_text(task):
         return make_error(
             "promote_input_missing",
-            f"{command} needs the path to the knowledge JSON in --prompt",
-            next_action="Write the candidate document to a file and pass its path.",
+            f"{command} needs the knowledge JSON, or the path to it, in --prompt",
+            next_action=_JSON_INPUT_NEXT_ACTION,
         )
 
-    source = Path(str(task).strip())
-    try:
-        doc = json.loads(source.read_text(encoding="utf-8"))
-    except (OSError, ValueError) as exc:
-        return make_error(
-            "promote_input_unreadable",
-            f"cannot read {source} as JSON: {exc}",
-            next_action="Fix the candidate document, then retry.",
-        )
+    doc, reason = _read_json_input(task)
+    if reason is not None:
+        return make_error("promote_input_unreadable", reason, next_action=_JSON_INPUT_NEXT_ACTION)
+    if command != "promote-validate" and not isinstance(doc, dict):
+        # promote-validate reports this as a schema error; the later stages read keys.
+        return make_error("promote_input_unreadable", "the knowledge document is not a JSON object",
+                          next_action=_JSON_INPUT_NEXT_ACTION)
 
     if command == "promote-validate":
         errors = schema.validate(doc)
         return {
             "ok": not errors,
             "content": "knowledge document is valid" if not errors else "knowledge document rejected",
-            "meta": {"errors": errors, "path": str(source)},
+            "meta": {"errors": errors, "path": _json_input_label(task)},
         }
 
     if command == "promote-verify":
@@ -399,25 +441,19 @@ def _test_command(project_root: Path, session_id: str, task: str | None, main_ho
 def _execution_command(command: str, project_root: Path, session_id: str, task: str | None) -> dict:
     """plan-record / execute-begin / execute-end (core/runtime/execution.py).
 
-    plan-record reads its plan from the path in `--prompt`, the way promote reads its
-    document: one argv entry, whatever the plan's size.
+    plan-record reads its plan from `--prompt` the way promote reads its document: the
+    path to the plan JSON (one argv entry, whatever the plan's size), or the plan itself.
     """
     if command == "plan-record":
-        if not task or not str(task).strip():
+        if not task or not _json_input_text(task):
             return make_error(
                 "plan_input_missing",
-                "plan-record needs the path to the plan JSON in --prompt",
-                next_action="Write the [PLAN] as JSON to a file and pass its path.",
+                "plan-record needs the plan JSON, or the path to it, in --prompt",
+                next_action=_JSON_INPUT_NEXT_ACTION,
             )
-        source = Path(str(task).strip())
-        try:
-            doc = json.loads(source.read_text(encoding="utf-8"))
-        except (OSError, ValueError) as exc:
-            return make_error(
-                "plan_input_unreadable",
-                f"cannot read {source} as JSON: {exc}",
-                next_action="Fix the plan document, then retry.",
-            )
+        doc, reason = _read_json_input(task)
+        if reason is not None:
+            return make_error("plan_input_unreadable", reason, next_action=_JSON_INPUT_NEXT_ACTION)
         recorded = execution.record_plan(project_root, session_id, doc)
         if not recorded["ok"]:
             return make_error(

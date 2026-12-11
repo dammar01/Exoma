@@ -181,6 +181,81 @@ def _cli_speaks_the_error_contract() -> None:
         shutil.rmtree(root, ignore_errors=True)
 
 
+def _plan_input_is_a_path_or_the_json() -> None:
+    """plan-record and promote-* take the path to the JSON or the JSON itself: `run.sh
+    --task-file` hands the CLI the file's contents, and the host contracts send any text
+    with double quotes that way. A refusal names both forms and never echoes the document
+    as a file name (on Windows, Path() showed every `/` in it as `\\`)."""
+    root = Path(tempfile.mkdtemp(prefix="execution-input-"))
+    try:
+        (root / ".workflow").mkdir()
+        plan_text = json.dumps(_plan(task="touch app/Models/PlanDefinition.php"))
+        result = main.run("plan-record", plan_text, "input-session", str(root))
+        assert_true(result["ok"], f"the plan JSON itself is recorded, as --task-file passes it: {result}")
+        assert_true(execution.current_plan(root, "input-session")["task"] == "touch app/Models/PlanDefinition.php",
+                    "and the slashes in it reach the plan unchanged")
+        plan_file = root / "plan.json"
+        plan_file.write_text(plan_text, encoding="utf-8")
+        assert_true(main.run("plan-record", f"  {plan_file}\n", "input-session", str(root))["ok"],
+                    "a path still works, surrounding whitespace ignored")
+
+        broken = main.run("plan-record", '{"task": "app/Models/x.php", ', "input-session", str(root))
+        assert_true(broken["meta"]["error_type"] == "plan_input_unreadable"
+                    and "looks like JSON" in broken["content"] and "\\" not in broken["content"],
+                    f"broken JSON is named as JSON, not as a file name: {broken}")
+        missing = main.run("plan-record", str(root / "absent.json"), "input-session", str(root))
+        assert_true(missing["meta"]["error_type"] == "plan_input_unreadable"
+                    and "--task-file" in missing["meta"]["next_action"],
+                    f"an unreadable path names both input forms: {missing}")
+        empty = main.run("plan-record", "  ", "input-session", str(root))
+        assert_true(empty["meta"]["error_type"] == "plan_input_missing"
+                    and "--task-file" in empty["meta"]["next_action"],
+                    f"no input names both forms too: {empty}")
+        bom_only = main.run("plan-record", " \ufeff\n", "input-session", str(root))
+        assert_true(bom_only["meta"]["error_type"] == "plan_input_missing",
+                    f"a task that is only a BOM is missing input, not an unreadable path: {bom_only}")
+        bom_only = main.run("promote-validate", "\ufeff", "input-session", str(root))
+        assert_true(bom_only["meta"].get("error_type") == "promote_input_missing",
+                    f"for promote-* too: {bom_only}")
+
+        long_name = "x" * 300 + ".json"
+        doc, reason = main._read_json_input(long_name)
+        assert_true(doc is None and reason and long_name not in reason and "..." in reason,
+                    f"a long path is shortened in the reason: {reason}")
+        doc, reason = main._read_json_input('[{"a": 1}]')
+        assert_true(reason is None and doc == [{"a": 1}], "a JSON list is parsed and left to the schema to judge")
+
+        bom_plan = root / "bom-plan.json"
+        bom_plan.write_text("\ufeff" + plan_text, encoding="utf-8")
+        doc, reason = main._read_json_input(bom_plan.read_text(encoding="utf-8"))
+        assert_true(reason is None and doc["task"] == "touch app/Models/PlanDefinition.php",
+                    f"a BOM in front of --task-file contents is still JSON, not a path: {reason}")
+        assert_true(main.run("plan-record", f"\ufeff{plan_text}", "input-session", str(root))["ok"],
+                    "and plan-record records it")
+
+        knowledge = json.dumps({"id": "auth", "claims": []})
+        validated = main.run("promote-validate", knowledge, "input-session", str(root))
+        assert_true("errors" in validated.get("meta", {}) and validated["meta"]["path"] == "<inline JSON>",
+                    f"promote-validate reaches the schema check with the document itself: {validated}")
+        knowledge_file = root / "knowledge.json"
+        knowledge_file.write_text(knowledge, encoding="utf-8")
+        validated = main.run("promote-validate", str(knowledge_file), "input-session", str(root))
+        assert_true("errors" in validated.get("meta", {}) and validated["meta"]["path"] == str(knowledge_file),
+                    f"and with its path, which the result names: {validated}")
+        listed = main.run("promote-verify", "[]", "input-session", str(root))
+        assert_true(listed["meta"].get("error_type") == "promote_input_unreadable"
+                    and "not a JSON object" in listed["content"],
+                    f"a later stage refuses a non-object before reading keys: {listed}")
+
+        refused = main.run("promote-validate", "{not json", "input-session", str(root))
+        assert_true(refused["meta"].get("error_type") == "promote_input_unreadable"
+                    and "looks like JSON" in refused["content"]
+                    and "--task-file" in refused["meta"]["next_action"],
+                    f"promote-* reads its input the same way: {refused}")
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+
+
 def _execution_tracks_its_own_edits() -> None:
     """Tree snapshots on plan, begin and end name the files an execution changed on a tree
     that already carried uncommitted edits, flag those outside the scope (whatever tool
@@ -261,6 +336,7 @@ def _test_execution_chain() -> None:
     _approval_cannot_follow_a_replaced_plan()
     _approval_runtime_identity()
     _cli_speaks_the_error_contract()
+    _plan_input_is_a_path_or_the_json()
     _execution_tracks_its_own_edits()
     _concurrent_execution_publication()
     _stale_approval_preserves_new_token()
