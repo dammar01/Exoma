@@ -52,11 +52,13 @@ def managed_prefixes() -> tuple[str, ...]:
     from exoma.installer.base import (
         CODEX_CONTRACT, CODEX_HOOKS_PREFIX, OPENCODE_COMMANDS_PREFIX, OPENCODE_CONTRACT,
         OPENCODE_HOOKS_PREFIX, OPENCODE_PLUGIN,
+        OMP_CONTRACT, OMP_EXTENSION, OMP_HOOKS_PREFIX, OMP_SKILLS_PREFIX,
     )
     prefixes = [f"{CLAUDE_HOST}/skills/", f"{CLAUDE_HOST}/commands/", CLAUDE_HOOKS_PREFIX,
                 AGY_SKILLS_PREFIX, AGY_HOOKS_PREFIX, CODEX_CONTRACT, CODEX_HOOKS_PREFIX,
                 CODEX_SKILLS_PREFIX, OPENCODE_CONTRACT, OPENCODE_HOOKS_PREFIX, OPENCODE_SKILLS_PREFIX,
-                OPENCODE_COMMANDS_PREFIX, OPENCODE_PLUGIN]
+                OPENCODE_COMMANDS_PREFIX, OPENCODE_PLUGIN,
+                OMP_CONTRACT, OMP_EXTENSION, OMP_HOOKS_PREFIX, OMP_SKILLS_PREFIX]
     for name, bundle in PROVIDER_BUNDLES.items():
         if bundle.get("agents_dir"):
             prefixes.append(f"{provider_dir(name)}/{bundle['agents_dir']}/")

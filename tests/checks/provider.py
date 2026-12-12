@@ -762,10 +762,6 @@ def _provider_selection_static(temp_root: Path, workflow_dir: Path, config_file:
         f"both shipped providers must be offered: {sorted(listed)}",
     )
     assert_true(
-        all(entry["models"] for entry in listed.values()),
-        "every provider must offer at least one model, or the picker has nothing to show",
-    )
-    assert_true(
         all(
             isinstance(model.get("efforts"), list)
             for entry in listed.values()

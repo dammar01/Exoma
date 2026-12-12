@@ -23,9 +23,8 @@ governance; the secondary agent gathers bounded repository evidence.
           objective + constraints │  ▲ plan · verdict · questions
                                   ▼  │
 ┌────────────────────────────────────────────────────────────────┐
-│ PRIMARY AGENT            Claude Code · Agy · Codex · OpenCode  │
-│ reasoning · decisions · writes code · final review             │
-└────────────┬────────────────────────────────────────▲──────────┘
+│ PRIMARY AGENT            Claude Code · Agy · Codex · OpenCode · omp │
+│ reasoning · decisions · writes code · final review                 │
              │ .workflow/run <cmd> --session ...      │ digest
              ▼                                        │ + file:line anchors
 ┌─────────────────────────────────────────────────────┴──────────┐
@@ -49,12 +48,12 @@ governance; the secondary agent gathers bounded repository evidence.
 
 ### Hosts and boundary enforcement
 
-The primary agent runs inside one of four supported host CLIs — **Claude Code**, **Agy**,
-**Codex**, or **OpenCode** (`src/exoma/installer/base.py`, `src/exoma/_bundle/config/hosts/`).
-All four host integrations delegate policy decisions to one shared module, `workflow_policy.py`
+The primary agent runs inside one of five supported host CLIs — **Claude Code**, **Agy**,
+**Codex**, **OpenCode**, or **omp** (`src/exoma/installer/base.py`, `src/exoma/_bundle/config/hosts/`).
+All five host integrations delegate policy decisions to one shared module, `workflow_policy.py`
 (what each host can actually enforce is listed in [reference.md — Hosts](../reference.md#hosts)).
 
-Agy, Codex, Claude, and OpenCode also have separate secondary-provider bundles
+Agy, Codex, Claude, OpenCode, and omp also have separate secondary-provider bundles
 (`src/exoma/config/providers.py`). When the runtime spawns a secondary agent, it marks the
 child process with `WORKFLOW_AGENT_ROLE=second_agent` so host hooks skip primary-agent gating
 and block recursive delegation; the prompt's `[WORKFLOW_AGENT]` header is only a model cue.
@@ -113,7 +112,7 @@ contract validation are produced by the runtime after the adapter returns.
 
 | Step | Component | Source |
 | --- | --- | --- |
-| 2 | Host intent-gate & policy hooks (Claude Code, Agy, Codex, OpenCode) | `src/exoma/_bundle/config/hosts/{claude,agy,codex,opencode}/`, `workflow_policy.py` |
+| 2 | Host intent-gate & policy hooks (Claude Code, Agy, Codex, OpenCode, omp) | `src/exoma/_bundle/config/hosts/{claude,agy,codex,opencode,omp}/`, `workflow_policy.py` |
 | 4 | Generated runner (`run.sh` / `check.sh` / `inspect.sh`) | `core/runtime/scripts.py` |
 | 5 | Job submit, detached worker, heartbeat, recovery, await | `core/jobs/job_lifecycle.py`, `core/jobs/job_manager.py` |
 | 6 | Session isolation and runtime lock | `core/workspace/session_manager.py`, `core/workspace/runtime_lock.py` |

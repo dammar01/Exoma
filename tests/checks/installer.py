@@ -921,7 +921,9 @@ def _test_installer_seed_prompt_answers() -> None:
             "picking a provider then a model writes both",
         )
 
-    with _seed_repo("4\n\n") as (install_mod, dest):
+    from exoma.config.providers import bundled_providers
+    opencode_choice = str(sorted(bundled_providers()).index("opencode") + 1)
+    with _seed_repo(f"{opencode_choice}\n\n") as (install_mod, dest):
         _seed_from_answers(install_mod)
         written = json.loads(dest.read_text(encoding="utf-8"))
         assert_true(
@@ -929,7 +931,7 @@ def _test_installer_seed_prompt_answers() -> None:
             "a blank model leaves the pin unset so the CLI keeps its own default",
         )
 
-    with _seed_repo("4\nopencode/not-on-the-menu\n") as (install_mod, dest):
+    with _seed_repo(f"{opencode_choice}\nopencode/not-on-the-menu\n") as (install_mod, dest):
         plan = Plan()
         _seed_from_answers(install_mod, plan=plan)
         assert_true(
@@ -952,7 +954,10 @@ def _test_installer_seed_prompt_answers() -> None:
             )
 
     # Asked on every terminal install: the previous selection is each step's default.
+    from exoma.config.providers import bundled_providers
     from exoma.core.provider.model_catalog import catalog_static
+
+    opencode_choice = str(sorted(bundled_providers()).index("opencode") + 1)
 
     codex_models = catalog_static("codex")["models"]
     with_effort = next(m for m in codex_models if m.get("efforts"))
@@ -969,7 +974,7 @@ def _test_installer_seed_prompt_answers() -> None:
         asked = install_mod._prompt_second_agent(None, previous)
         assert_true(asked == ("codex", with_effort["id"], effort),
                     f"Enter at every step keeps provider, model and effort: {asked}")
-    with _seed_repo("4\n\n") as (install_mod, dest):
+    with _seed_repo(f"{opencode_choice}\n\n") as (install_mod, dest):
         asked = install_mod._prompt_second_agent(None, previous)
         assert_true(asked == ("opencode", None, None),
                     f"another provider does not inherit the old model or effort: {asked}")
@@ -1046,7 +1051,8 @@ def _test_installer_asks_every_choice() -> None:
     for answer, default, expected in (
         ("1,3\n", ("claude",), ("claude", "codex")),
         ("codex opencode\n", ("claude",), ("codex", "opencode")),
-        ("5\n", ("claude",), install_mod.HOSTS),
+        ("6\n", ("claude",), install_mod.HOSTS),
+        ("5\n", ("claude",), ("omp",)),
         ("\n", ("claude", "codex"), ("claude", "codex")),
         ("9\n", ("agy",), ("agy",)),
     ):

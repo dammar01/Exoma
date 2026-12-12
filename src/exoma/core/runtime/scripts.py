@@ -138,12 +138,12 @@ def _build_run_scripts(project_root: Path) -> list[tuple[Path, str]]:
 def _read_script(path: Path) -> str | None:
     """Current on-disk text, or None when it is missing or unreadable.
 
-    utf-8-sig strips a BOM if present and is harmless when absent, so every comparison
-    against generated content is about the content, never about how a previous writer
-    (or an editor) chose to encode it.
+    Preserve line endings and a possible BOM: bash cannot execute either CRLF
+    scripts or a BOM-prefixed shebang reliably, so both must trigger regeneration.
     """
     try:
-        return path.read_text(encoding="utf-8-sig")
+        with path.open(encoding="utf-8", newline="") as script:
+            return script.read()
     except (OSError, UnicodeDecodeError):
         return None
 
@@ -199,7 +199,7 @@ def _generate_run_scripts(project_root: Path) -> list[str]:
     for path, content in _build_run_scripts(project_root):
         if _read_script(path) == content:
             continue
-        atomic_write_text(path, content)  # plain UTF-8: a BOM breaks the shebang
+        atomic_write_text(path, content, newline="\n")  # bash requires LF and no BOM
         osutil.make_executable(path)
         written.append(str(path))
     return written

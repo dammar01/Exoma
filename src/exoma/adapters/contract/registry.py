@@ -26,6 +26,7 @@ from exoma.adapters.providers.agy_adapter import AgyAdapter
 from exoma.adapters.providers.claude_adapter import ClaudeAdapter
 from exoma.adapters.providers.codex_adapter import CodexAdapter
 from exoma.adapters.providers.opencode_adapter import OpenCodeAdapter
+from exoma.adapters.providers.omp_adapter import OmpAdapter
 from exoma.config.settings import DEFAULT_PROVIDER
 
 _ADAPTERS: dict[str, type] = {
@@ -36,6 +37,7 @@ _ADAPTERS: dict[str, type] = {
     AgyAdapter.adapter: AgyAdapter,
     # Writes are impossible (tool list), reads are not bounded: see claude_adapter.py.
     ClaudeAdapter.adapter: ClaudeAdapter,
+    OmpAdapter.adapter: OmpAdapter,
 }
 
 

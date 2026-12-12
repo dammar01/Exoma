@@ -3,8 +3,8 @@
 Consumes `dist/` (produced by tools/maintain/extract_config.py) and applies it to the local
 agent directories.
 
-    exoma install [claude|agy|codex|opencode|all]   # install (writes)
-    exoma install --dry-run                          # show every change, write nothing
+    exoma install [claude|agy|codex|opencode|omp|all]   # install (writes)
+    exoma install --dry-run                              # show every change, write nothing
 
 Project scope is detected, not passed: run it from anywhere inside a directory that has a
 .workflow/ and that workspace is refreshed in place too (scripts regenerated, new config
@@ -502,16 +502,16 @@ def _seed_second_agent_config(
 
 
 _HOST_CHOICES = {"claude": ("claude",), "agy": ("agy",), "codex": ("codex",),
-                 "opencode": ("opencode",), "all": HOSTS}
+                 "opencode": ("opencode",), "omp": ("omp",), "all": HOSTS}
 
 
-_HOST_MENU = ("claude", "agy", "codex", "opencode")
+_HOST_MENU = HOSTS
 
 
 def _prompt_hosts(default: tuple[str, ...] = ("claude",)) -> tuple[str, ...]:
     """Ask which main-agent hosts to install, any combination. Only from a terminal.
 
-    `1,3` picks Claude Code and Codex, `5` all of them; blank keeps `default` (the last
+    `1,3` picks Claude Code and Codex; `all` picks every host. Blank keeps `default` (the last
     install's choice). An answer that names no host also keeps it rather than guessing.
     """
     print()
@@ -520,11 +520,12 @@ def _prompt_hosts(default: tuple[str, ...] = ("claude",)) -> tuple[str, ...]:
     print(f"    2) agy      (Antigravity CLI: ~/.gemini{'' if agy_host_present() else ', not found on this machine'})")
     print("    3) codex    (Codex CLI: ~/.codex)")
     print("    4) opencode (OpenCode: ~/.config/opencode)")
-    print("    5) all      (Claude Code, Agy, Codex, and OpenCode)")
+    print("    5) omp      (omp: ~/.omp/agent)")
+    print("    6) all      (every supported host)")
     choice = _ask(f"  hosts [numbers or names, e.g. 1,3; blank = {', '.join(default)}]: ")
     picked: set[str] = set()
     for token in re.split(r"[\s,]+", choice.lower()):
-        if token in ("5", "all"):
+        if token in (str(len(_HOST_MENU) + 1), "all"):
             picked.update(HOSTS)
         elif token.isdigit() and 1 <= int(token) <= len(_HOST_MENU):
             picked.add(_HOST_MENU[int(token) - 1])
@@ -560,7 +561,7 @@ def _resolve_hosts(
     if hosts:
         return hosts
     plan.warn("no host chosen yet: installing for claude; a terminal install asks, or name one: "
-              "exoma install <claude|agy|codex|opencode|all>")
+              "exoma install <claude|agy|codex|opencode|omp|all>")
     return ("claude",)
 
 
@@ -611,7 +612,7 @@ def main() -> int:
         "host",
         nargs="?",
         choices=sorted(_HOST_CHOICES),
-        help="the main-agent host to install for: claude, agy, codex, opencode, or all. "
+        help="the main-agent host to install for: claude, agy, codex, opencode, omp, or all. "
         "Without it a terminal asks (any combination, the last choice as the default); a "
         "non-interactive run keeps the last choice, or installs claude when there is none. "
         "A host dropped from the choice has Exoma's files taken out of it",
@@ -898,6 +899,7 @@ def main() -> int:
     # left pointing at a script the prune below removes.
     from exoma.installer.base import (
         AGY_HOOKS_PREFIX, CLAUDE_HOOKS_PREFIX, CODEX_HOOKS_PREFIX, OPENCODE_HOOKS_PREFIX,
+        OMP_HOOKS_PREFIX,
     )
     from exoma.installer.uninstall import retire_agy_dot_dir, withdraw_host
 
@@ -909,7 +911,8 @@ def main() -> int:
             clean, owned_rules = withdraw_host(host, owned_rules, plan, apply, backup_root)
             if not clean:
                 keep_prefixes.append({"claude": CLAUDE_HOOKS_PREFIX, "agy": AGY_HOOKS_PREFIX,
-                                      "codex": CODEX_HOOKS_PREFIX, "opencode": OPENCODE_HOOKS_PREFIX}[host])
+                                      "codex": CODEX_HOOKS_PREFIX, "opencode": OPENCODE_HOOKS_PREFIX,
+                                      "omp": OMP_HOOKS_PREFIX}[host])
     # Before settings: the hook commands for scripts removed here are dropped there.
     from exoma.installer.stale import prune as _prune_stale, write_ledger as _write_ledger
 
