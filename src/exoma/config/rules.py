@@ -33,9 +33,10 @@ HOOK_FILES = {
     "agy": ("hosts/claude/hooks/agy-host.py",),
     "codex": ("hosts/codex/codex-host.py",),
     "opencode": ("hosts/opencode/opencode-host.py",),
+    "omp": ("hosts/omp/omp-host.py",),
 }
 
-_ALL = ("claude", "agy", "codex", "opencode")
+_ALL = ("claude", "agy", "codex", "opencode", "omp")
 
 
 @dataclass(frozen=True)
@@ -83,7 +84,7 @@ RULES: tuple[Rule, ...] = (
     Rule("commit.gate", "git commit only in a turn where the user asked for it", _every("enforced"),
          hook_symbol="commit_refusal"),
     Rule("completion.claim", "no completion claim while verification is not_run",
-         {"claude": "detected", "agy": "detected", "codex": "detected", "opencode": "advised"},
+         {"claude": "detected", "agy": "detected", "codex": "detected", "opencode": "advised", "omp": "advised"},
          hook_symbol="claims_completion"),
     Rule("session.cache", "results reused only within one session and project root", _every("advised")),
     Rule("graphify", "read graphify-out first; never run init/build/watch", _every("advised")),

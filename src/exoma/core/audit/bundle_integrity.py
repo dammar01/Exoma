@@ -139,6 +139,9 @@ def _fallback_hosts(home: Path) -> list[str]:
             chosen.append("codex")
     if (home / ".config" / "opencode" / "plugins" / "exoma.js").is_file():
         chosen.append("opencode")
+    from exoma.installer.base import omp_home
+    if (omp_home(home) / "extensions" / "exoma.js").is_file():
+        chosen.append("omp")
     return chosen
 
 
@@ -475,7 +478,7 @@ def _bundle_integrity(
         *(f"{stem}.{ext}" for stem in ("session-bind", "intent-gate-set", "intent-gate-check") for ext in ("sh", "py")),
     ]
     hook_target = _installed_path_for(f"{host_dir('claude')}/hooks", targets, project_root)
-    if hook_target is not None:
+    if "claude" in hosts and hook_target is not None:
         result["hooks_installed"] = all(
             (hook_target / h).is_file() for h in required_hooks
         )
@@ -661,4 +664,20 @@ def _host_status(home: Path | None = None) -> dict:
             if not (opencode / rel).is_file():
                 missing.append("~/.config/opencode/" + rel)
         result["hosts"]["opencode"] = {"missing": missing, "plugin_load": "restart opencode after an install"}
+    if "omp" in chosen:
+        from exoma.installer.base import omp_home
+
+        omp = omp_home(home)
+        missing = []
+        for rel in ("extensions/exoma.js", "exoma/CONTRACT.md", "exoma/hooks/omp-host.py",
+                    *(f"exoma/hooks/{name}" for name in HOOK_DATA_FILES),
+                    "skills/exoma-doctor/SKILL.md", "skills/exoma-execute/SKILL.md"):
+            if not (omp / rel).is_file():
+                missing.append("~/.omp/agent/" + rel)
+        result["hosts"]["omp"] = {
+            "missing": missing,
+            "registration_status": "incomplete" if missing else "complete",
+            "trust_status": "unknown", "observation_status": "unconfirmed",
+            "extension_load": "restart omp after an install; file presence does not prove extension activity",
+        }
     return result

@@ -1194,11 +1194,11 @@ Examples
     )
     parser.add_argument("--pretty", action="store_true", help="pretty print output")
     parser.add_argument("--delegation-request", help="bind an await to a selected delegation generation")
-    parser.add_argument("--main-host", choices=("claude", "agy", "codex", "opencode"), default=None,
+    parser.add_argument("--main-host", choices=("claude", "agy", "codex", "opencode", "omp"), default=None,
                         help="presentation host for first-party guidance only; does not select a provider or grant permission")
     parser.add_argument(
         "--host",
-        choices=("claude", "agy", "codex", "opencode"),
+        choices=("claude", "agy", "codex", "opencode", "omp"),
         default=None,
         help="init only: the main-agent host running it, which picks that host's provider "
         "seed (second_agent.seed.<host>.json) for the new project",

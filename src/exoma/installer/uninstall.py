@@ -31,12 +31,13 @@ from exoma.installer.base import (
     CODEX_HOST_INSTRUCTIONS,
     OPENCODE_HOOKS_PREFIX,
     OPENCODE_HOST_INSTRUCTIONS,
-    opencode_home,
-    CLAUDE_HOOKS_PREFIX,
+    OMP_HOOKS_PREFIX,
     CLAUDE_HOST,
     CLAUDE_INSTRUCTIONS,
-    AGY_HOST_HOOK_NAME,
+    CLAUDE_HOOKS_PREFIX,
+    opencode_home,
     AGY_HOST_HOOKS,
+    AGY_HOST_HOOK_NAME,
     AGY_HOST_INSTRUCTIONS,
     HOME,
     MARKERS,
@@ -156,7 +157,8 @@ def _uninstall_files(plan: Plan, apply: bool, backup_root: Path, keep_hooks: boo
         path = Path(dest)
         if not path.is_file():
             continue
-        if keep_hooks and key.startswith((HOOKS_PREFIX, AGY_HOOKS_PREFIX, CODEX_HOOKS_PREFIX, OPENCODE_HOOKS_PREFIX)):
+        if keep_hooks and key.startswith((HOOKS_PREFIX, AGY_HOOKS_PREFIX, CODEX_HOOKS_PREFIX,
+                                          OPENCODE_HOOKS_PREFIX, OMP_HOOKS_PREFIX)):
             kept_hooks += 1
             continue
         hashes = (known.get(dest) or {}).get("hashes") or set()
@@ -389,7 +391,8 @@ def withdraw_host(
 
     Returns (hooks unregistered, Agy rules still owned). False while a registration could not
     be read: its hook scripts must then survive the prune, as --uninstall keeps them, or every
-    event the host still sends them fails."""
+    event the host still sends them fails.
+    """
     if host == "claude":
         _uninstall_text(HOME / ".claude" / "CLAUDE.md", CLAUDE_INSTRUCTIONS, plan, apply, backup_root)
         return _uninstall_settings(plan, apply, backup_root), agy_rules
@@ -398,10 +401,12 @@ def withdraw_host(
         _uninstall_codex_grant(plan, apply, backup_root)
         return _uninstall_codex_hooks(plan, apply, backup_root), agy_rules
     if host == "opencode":
-        # Nothing merged but the block: the plugin is a whole file OpenCode finds by itself,
-        # so the stale prune that follows removes it with the hook it calls.
         _uninstall_text(opencode_home() / "AGENTS.md", OPENCODE_HOST_INSTRUCTIONS, plan, apply, backup_root)
         return _opencode_plugin_removable(plan), agy_rules
+    if host == "omp":
+        # OMP has no merged registration: the extension is a whole managed file. Its
+        # contract is also whole-file content under the native agent directory.
+        return True, agy_rules
     _uninstall_text(HOME / ".gemini" / "GEMINI.md", AGY_HOST_INSTRUCTIONS, plan, apply, backup_root)
     clean = _uninstall_agy_hooks(plan, apply, backup_root)
     return clean, _install_agy_permissions(False, agy_rules, plan, apply, backup_root)

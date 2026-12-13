@@ -264,6 +264,14 @@ def _apply(project_root: Path, payload: str) -> dict:
     # so a selection that skipped the picker's question still says what it accepted.
     boundary_warning = provider_boundary_warning(provider)
     warnings: list[str] = [boundary_warning] if boundary_warning else []
+    if provider == "omp" and effort:
+        from exoma.adapters.providers.omp_adapter import THINKING_LEVELS
+
+        if effort not in THINKING_LEVELS:
+            return _refuse(
+                f"{effort!r} is not an omp thinking level",
+                next_action="omp accepts: " + ", ".join(THINKING_LEVELS),
+            )
     # Checked against what the CLI lists now, falling back to the shortlist: a model the
     # picker offered from the live catalog must not be refused for being newer than it.
     entry = model_catalog.lookup(provider, model)

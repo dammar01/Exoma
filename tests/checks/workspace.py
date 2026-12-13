@@ -421,6 +421,25 @@ def _test_script_drift_path_spelling() -> None:
         assert_true(not script_drift(dotted), f"a `..` spelling sees no drift: {script_drift(dotted)}")
         assert_true(not _generate_run_scripts(dotted), "and regenerates nothing")
 
+        # Old Windows generators translated LF to CRLF. Detect and repair all entry
+        # scripts even when universal-newline reads would make their text identical.
+        scripts = [real / WORKFLOW_DIRNAME / f"{stem}.sh" for stem in ("run", "inspect", "check")]
+        original = {path: path.read_bytes() for path in scripts}
+        for path in scripts:
+            assert_true(b"\r" not in original[path], f"{path.name} must use bash-compatible LF")
+            path.write_bytes(original[path].replace(b"\n", b"\r\n"))
+        assert_true({item["script"] for item in script_drift(real)} == {path.name for path in scripts},
+                    "CRLF scripts must be reported as drift before dispatch")
+        assert_true(set(_generate_run_scripts(real)) == {str(path) for path in scripts},
+                    "regeneration repairs every CRLF entry script")
+        for path in scripts:
+            assert_true(path.read_bytes() == original[path], f"{path.name} repairs to the original LF bytes")
+            path.write_bytes(b"\xef\xbb\xbf" + original[path])
+        assert_true(len(script_drift(real)) == len(scripts), "a BOM must also trigger repair")
+        _generate_run_scripts(real)
+        assert_true(all(path.read_bytes() == original[path] for path in scripts), "BOM repair preserves runner content")
+        assert_true(not _generate_run_scripts(real), "repaired scripts need no further writes")
+
         link = base / "link"
         try:
             os.symlink(real, link, target_is_directory=True)

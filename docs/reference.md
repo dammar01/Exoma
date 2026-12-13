@@ -301,7 +301,7 @@ All `exoma install` flags:
 
 | Argument / flag | Effect | Writes? |
 |---|---|---|
-| `[claude\|agy\|codex\|opencode\|all]` | which main-agent host to install for (`all` installs all four); persisted | yes |
+| `[claude\|agy\|codex\|opencode\|omp\|all]` | which main-agent host to install for (`all` installs all five); persisted | yes |
 | (no argument) | a terminal asks for the hosts (any combination, the stored choice as default); otherwise the stored choice, else `claude` | yes |
 | `--no-input` | ask nothing, from a terminal too: stored choices stand, flags supply the rest; `exoma update` passes it (see "Choices asked from a terminal") | yes |
 | `--dry-run` | print the plan, write nothing (combines with every install flag below) | no |
@@ -339,10 +339,9 @@ without it. `--host <name>` is accepted as a deprecated spelling of the position
 choice `both` is gone: each install replaces the stored host choice rather than adding to it, so
 name `all` to keep several hosts.
 
-<a id="detail-host-choice"></a>
 **Host choice.** The main agent runs in `claude` (Claude Code, `~/.claude`), `agy`
-(Antigravity CLI, `~/.gemini`), `codex` (Codex CLI, `~/.codex`), or `opencode` (OpenCode,
-`~/.config/opencode`); `all` installs all four.
+(Antigravity CLI, `~/.gemini`), `codex` (Codex CLI, `~/.codex`), `opencode` (OpenCode,
+`~/.config/opencode`), or `omp` (`~/.omp/agent`); `all` installs all five.
 An earlier Claude+Agy selection remains valid when read from stored install state. The host is a different choice from the second agent
 (`--provider`): the provider bundles install whichever host is picked. The hosts come from, in
 order: the positional host (or the deprecated `--host`); the choice the last install recorded; for an install from before the choice
@@ -362,7 +361,7 @@ mode file, `hooks/python.path`) when only `agy` is chosen; no Agy file reads it.
 
 <a id="detail-bundle-layout"></a>
 **Bundle layout.** `exoma/_bundle/config/` holds one folder per role: `hosts/<name>/` for a
-main-agent host (`hosts/claude/`, `hosts/agy/`, `hosts/codex/`, `hosts/opencode/`) and `providers/<name>/` for a second-agent
+main-agent host (`hosts/claude/`, `hosts/agy/`, `hosts/codex/`, `hosts/opencode/`, `hosts/omp/`) and `providers/<name>/` for a second-agent
 provider (`providers/{opencode,codex,agy,claude}/`), so a host and a provider may share a name. A
 bundle key — in the manifest, the install ledger and every receipt — is a path relative to that
 folder. Keys an install before v0.3.0 recorded (`claude/...`, `agy-host/...`, `<provider>/...`)
@@ -387,9 +386,10 @@ hook scripts, the skills, and — with `permissions: on` — every permission ru
 whether Exoma added it or the user already had it. A host with something missing
 is an issue, fixed by `exoma install`. Codex checks its main-agent block, contract,
 hook file, and skills; hook trust remains a separate `/hooks` review. OpenCode checks its
-`EXOMA-OPENCODE-HOST` block, the plugin, the contract, the hook files, and the skills; a running
-OpenCode loads the plugin only when it starts. These are file checks; what only a session in the
-host can see is the Agy `/.doctor` STEP 3 ("Hosts", "Probe").
+`EXOMA-OPENCODE-HOST` block, the plugin, the contract, the hook files, and the skills; omp checks
+its extension, contract, hook files, and skills. A running OpenCode or omp loads the extension only
+when it starts. These are file checks; what only a session in the host can see is the Agy `/.doctor`
+STEP 3 ("Hosts", "Probe").
 
 ### Native command rendering and Codex migration
 
@@ -872,7 +872,7 @@ The installer is tested against a **temporary HOME**, not the machine that produ
 
 The host is the CLI the developer talks to: it runs the main agent, and its hooks enforce the
 runtime's rules at the tool boundary. Claude Code is the reference host; Agy (Antigravity CLI),
-Codex CLI and OpenCode are additional hosts. `exoma install <host>` picks which are installed ("Host choice"). The decisions the hosts
+Codex CLI, OpenCode, and omp are additional hosts. `exoma install <host>` picks which are installed ("Host choice"). The decisions the hosts
 enforce live once, in `workflow_policy.py` (one source, installed beside each host's hooks): the
 pre-flight decision (`preflight_refusal`), write root and scope, commit approval, the user's
 approvals, intent classification, the pre-flight marker, the `[EXECUTION RESULT]` claim. Each
@@ -881,29 +881,29 @@ host keeps only its payload parsing — which of its tools is a `write`, `shell`
 format. A Claude hook that cannot import that
 module (a partial install) exits 0 without acting, like every other state it cannot read.
 
-| Capability | Claude Code | Agy (as calibrated, CASE-029) | Codex CLI | OpenCode |
-|---|---|---|---|---|
-| Instructions | `~/.claude/CLAUDE.md` block | `~/.gemini/GEMINI.md` block `EXOMA-HOST`, pointing to its rendered `CONTRACT.md` | `~/.codex/AGENTS.md` block `EXOMA-CODEX-HOST`, pointing to `~/.codex/exoma/CONTRACT.md`; separate from the Codex provider block | `~/.config/opencode/AGENTS.md` block `EXOMA-OPENCODE-HOST`; the rendered `~/.config/opencode/exoma/CONTRACT.md` is carried in the system prompt by the plugin (no `read` call); separate from the opencode provider block |
-| Commands | skills + slash commands | `/.<name>` skills | `$exoma-<name>` skills under `~/.codex/skills/`, listed by `/skills` (Codex has no custom command files) | `/exoma-<name>` commands under `~/.config/opencode/commands/`, each running the `exoma-<name>` skill under `~/.config/opencode/skills/`; `/.<name>` and `$exoma-<name>` in a prompt map to workflow commands |
-| Prompt routing | `UserPromptSubmit` | `PreInvocation`, `invocationNum` 0 | `UserPromptSubmit`; explicit skill mentions map to workflow commands | plugin `chat.message` |
-| Context injection | `additionalContext` | `PreInvocation` ephemeral message | `SessionStart` and `UserPromptSubmit` additional context | plugin `experimental.chat.system.transform`, on every model call |
-| Tool gate | `PreToolUse`, exit 2 blocks | `PreToolUse`, `decision: deny` | `PreToolUse`, `permissionDecision: deny`; requires hook trust | plugin `tool.execute.before` throws |
-| Session identity | `SessionStart` + `session_registry.json` | `conversationId` + Agy registry | `SessionStart` + per-thread files under `~/.codex/exoma/sessions/` | first prompt of a session + per-session files under `~/.config/opencode/exoma/sessions/` |
-| End of turn | `Stop`: status guard warns | `Stop`: status guard continues once | `Stop`: status guard warns (`systemMessage`); skipped while `stop_hook_active` | not registered |
-| Graph refresh, task telemetry, statusline | Registered | Not registered | Not registered | Not registered |
+| Capability | Claude Code | Agy (as calibrated, CASE-029) | Codex CLI | OpenCode | omp |
+|---|---|---|---|---|---|
+| Instructions | `~/.claude/CLAUDE.md` block | `~/.gemini/GEMINI.md` block `EXOMA-HOST`, pointing to its rendered `CONTRACT.md` | `~/.codex/AGENTS.md` block `EXOMA-CODEX-HOST`, pointing to `~/.codex/exoma/CONTRACT.md`; separate from the Codex provider block | `~/.config/opencode/AGENTS.md` block `EXOMA-OPENCODE-HOST`; rendered contract is carried in the plugin system prompt | Native extension plus `~/.omp/agent/exoma/CONTRACT.md` |
+| Commands | skills + slash commands | `/.<name>` skills | `$exoma-<name>` skills | `/exoma-<name>` commands and skills | `/skill:exoma-<name>` |
+| Prompt routing | `UserPromptSubmit` | `PreInvocation` | `UserPromptSubmit` | plugin `chat.message` | extension `input` |
+| Context injection | `additionalContext` | `PreInvocation` | `SessionStart` and `UserPromptSubmit` | plugin system transform | extension `before_agent_start` |
+| Tool gate | `PreToolUse` | `PreToolUse` | `PreToolUse` | plugin `tool.execute.before` | extension `tool_call` |
+| Session identity | `SessionStart` | `conversationId` | `SessionStart` | per-session files | `session_start` plus per-session files |
+| End of turn | `Stop` | `Stop` | `Stop` | not registered | not registered |
+| Graph refresh, task telemetry, statusline | Registered | Not registered | Not registered | Not registered | Not registered |
 
 ### Host profiles and rule labels
 
 One contract source, `hosts/claude/CLAUDE.md`, is rendered for every host; what differs per host
 is data in `src/exoma/config/hosts.py` (`PROFILES`), not a rewrite of Claude's text:
 
-| Profile field | Claude Code | Agy | Codex CLI | OpenCode |
-|---|---|---|---|---|
-| Runner prefix (`{{RUNNER}}`) | `bash` (the Bash tool is Git Bash on Windows) | this machine's bash by full path; on Windows `& '<Git>/bin/bash.exe'` (PowerShell) | as Agy | as Agy |
-| Shell tool (`{{SHELL_TOOL}}`) | the Bash tool | `run_command`, sandbox bypassed | `exec_command` | the `bash` tool |
-| Waiting for the runner (`{{DELEGATED_RUN}}`) | background-task tool, collect the same task ID | Agy backgrounds a long call itself; read that task's output | `exec_command` with a long timeout; normal permissions when allowed, conditional escalation only when needed and permitted; wait on the same session | foreground, 600000 ms timeout (no background tool) |
-| Asking the user (`{{ASK_USER}}`) | AskUserQuestion | `ask_question` | the user-input tool, else the reply | the reply |
-| Skill path (`{{SKILL_PATH}}`) | `~/.claude/skills/<name>.md` | `~/.gemini/antigravity-cli/skills/.<name>/SKILL.md` | `~/.codex/skills/exoma-<name>/SKILL.md` | `~/.config/opencode/skills/exoma-<name>/SKILL.md` |
+| Profile field | Claude Code | Agy | Codex CLI | OpenCode | omp |
+|---|---|---|---|---|---|
+| Runner prefix (`{{RUNNER}}`) | `bash` | this machine's bash by full path | as Agy | as Agy | `bash` |
+| Shell tool (`{{SHELL_TOOL}}`) | the Bash tool | `run_command`, sandbox bypassed | `exec_command` | the `bash` tool | native `bash` |
+| Waiting for the runner (`{{DELEGATED_RUN}}`) | background-task tool, same task ID | Agy backgrounds a long call | `exec_command` waits on the same session | foreground with long timeout | native bash waits on the same job |
+| Asking the user (`{{ASK_USER}}`) | AskUserQuestion | `ask_question` | user-input tool, else reply | reply | omp `ask` |
+| Skill path (`{{SKILL_PATH}}`) | `~/.claude/skills/<name>.md` | `~/.gemini/antigravity-cli/skills/.<name>/SKILL.md` | `~/.codex/skills/exoma-<name>/SKILL.md` | `~/.config/opencode/skills/exoma-<name>/SKILL.md` | `skill://exoma-<name>` |
 
 Rendering (`render_contract`): a `<!-- HOST:<a>,<b>:START -->` … `<!-- HOST:<a>,<b>:END -->`
 section keeps its text only for the hosts it names, and the markers never ship; the placeholders
@@ -1466,7 +1466,7 @@ use `await` as in the example above. `sweep` and other local commands finish dir
 | `--poll-interval` | | seconds between polls during `await` |
 | `--poll-timeout` | | `await` wait limit; `0` = unlimited |
 | `--delegation-request` | | bind `await` to a selected delegation generation |
-| `--main-host` | | presentation host for first-party guidance only (`claude`/`agy`/`codex`/`opencode`) |
+| `--main-host` | | presentation host for first-party guidance only (`claude`/`agy`/`codex`/`opencode`/`omp`) |
 | `--host` | | `init` only: primary host picking its `second_agent.seed.<host>.json` |
 | `--pretty` | | indented JSON |
 

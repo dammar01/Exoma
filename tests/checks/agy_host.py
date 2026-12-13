@@ -502,7 +502,7 @@ def _test_doctor_reports_a_refused_agy_host_once() -> None:
     assert_true(deselect_hint("agy", ["claude", "agy"]) == "`exoma install claude`",
                 "one kept host is a one-line command")
     alone = deselect_hint("agy", ["agy"])
-    assert_true("`exoma install <claude|codex|opencode>`" in alone and "--uninstall --apply" in alone
+    assert_true("switch host with `exoma install <" in alone and "--uninstall --apply" in alone
                 and "`exoma install claude`" not in alone,
                 f"agy alone: switch host or uninstall, never a host added for the user: {alone}")
     multi = deselect_hint("agy", ["claude", "agy", "codex"])

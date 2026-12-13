@@ -496,6 +496,13 @@
       "component": "prompt_bundle"
     },
     {
+      "path": "providers/omp/second-agent.md",
+      "sha256": "a6f353215cee87690030a97c07101de2de1936ac145c9f84389011cee9a54094",
+      "bytes": 3639,
+      "merge": "merge",
+      "component": "prompt_bundle"
+    },
+    {
       "path": "hosts/claude/settings.template.json",
       "sha256": "cb5dc62ed8119420bdc13ae7ab8b60fd1a2aad49558bc53791ea3a70d6303193",
       "bytes": 2436,
@@ -580,6 +587,20 @@
       "component": "runtime"
     },
     {
+      "path": "hosts/omp/exoma.js",
+      "sha256": "31d8777e6a203dbd9def0be4f3e55dbd9dc7c738c9c24fb7d808ee7934542172",
+      "bytes": 2666,
+      "merge": "replace",
+      "component": "runtime"
+    },
+    {
+      "path": "hosts/omp/omp-host.py",
+      "sha256": "3871d46fb8f4e3a30ce11c4cadc46873a27ebbd31f1f9de016cba454224f0606",
+      "bytes": 8875,
+      "merge": "replace",
+      "component": "runtime"
+    },
+    {
       "path": "providers/opencode/opencode.template.json",
       "sha256": "2c12ae9088cb7b559876a501a17eca23e4eab54cb5e8c24dab2574d7f18992ff",
       "bytes": 2090,
@@ -611,6 +632,8 @@
     "hosts/opencode/AGENTS.md": "{{HOME}}/.config/opencode/AGENTS.md",
     "hosts/opencode/exoma.js": "{{HOME}}/.config/opencode/plugins/exoma.js",
     "hosts/opencode/opencode-host.py": "{{HOME}}/.config/opencode/exoma/hooks/opencode-host.py",
+    "hosts/omp/exoma.js": "{{HOME}}/.omp/agent/extensions/exoma.js",
+    "hosts/omp/omp-host.py": "{{HOME}}/.omp/agent/exoma/hooks/omp-host.py",
     "providers/opencode/AGENTS.md": "{{HOME}}/.config/opencode/AGENTS.md",
     "providers/opencode/agents": "{{HOME}}/.config/opencode/agents",
     "providers/opencode/opencode.template.json": "{{HOME}}/.config/opencode/opencode.json",
@@ -623,6 +646,9 @@
     "providers/agy/agy.project.json": "{{PROJECT_ROOT}}/agy.project.json",
     "providers/claude/second-agent.md": "{{HOME}}/.claude/exoma/second-agent.md",
     "providers/claude/claude.template.json": "{{HOME}}/.claude/claude.json",
-    "providers/claude/claude.project.json": "{{PROJECT_ROOT}}/claude.project.json"
+    "providers/claude/claude.project.json": "{{PROJECT_ROOT}}/claude.project.json",
+    "providers/omp/second-agent.md": "{{HOME}}/.omp/agent/exoma/second-agent.md",
+    "providers/omp/omp.template.json": "{{HOME}}/.omp/agent/config.yml",
+    "providers/omp/omp.project.json": "{{PROJECT_ROOT}}/omp.project.json"
   }
 }

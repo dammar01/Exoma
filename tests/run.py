@@ -220,6 +220,7 @@ from tests.checks.manifest import (  # noqa: E402
     _test_package_artifacts_dispatch,
 )
 from tests.checks.codex_write_probe import _test_codex_sandbox_blocks_writes  # noqa: E402
+from tests.checks.omp_host import _test_omp_host_contract  # noqa: E402
 from tests.checks.atomic_writers import (  # noqa: E402
     _test_atomic_helpers_keep_their_contract,
     _test_every_writer_outlasts_a_held_file,
@@ -250,6 +251,7 @@ from tests.checks.workspace import (  # noqa: E402
     _test_workspace_release_guards,
 )
 from tests.checks.claude_hook_timeouts import check_timeout_observation
+from tests.checks.omp_provider import _test_omp_provider
 from tests.checks.session_retention import check_retention_preview
 from tests.progress import Progress  # noqa: E402
 from tests.scenario import run_tests  # noqa: E402
@@ -278,6 +280,8 @@ SUITES: dict[str, tuple] = {
     "opencode-launch": (_test_opencode_prompt_never_reaches_cmd, "opencode's prompt travels as an attached file; cmd.exe-parsed arguments are refused"),
     "statusline": (_test_statusline_failed_calls_are_not_estimates, "a failed call is counted beside the calls, never as an estimate"),
     "provider-seam": (_test_provider_seam, "adapter registry and provider resolution"),
+    "omp-provider": (_test_omp_provider, "omp JSON lifecycle, usage, failures and enforced read-only tool argv"),
+    "omp-host": (_test_omp_host_contract, "isolated OMP installation, native command gates, session lifecycle and uninstall"),
     "provider-threads": (_test_provider_threads_are_kept_per_provider, "a provider thread is resumed only by the provider that issued it"),
     "atomic-write-held": (_test_atomic_write_outlasts_a_held_file, "a reader briefly holding a file does not lose an atomic write"),
     "atomic-helpers": (_test_atomic_helpers_keep_their_contract, "atomic text/bytes helpers: newline, fsync, mode, no temp left on failure"),
