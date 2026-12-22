@@ -59,7 +59,7 @@ own rules (execution scope, project root, commit approval) on top, as far as eac
    every OpenCode, Codex, Claude and OMP call. An `agy` child can run shell commands and so can
    unset the variable before calling the runtime; for agy the refusal is a guard against
    accidents, not a boundary.
-5. **OMP is a second-agent provider only.** Every delegated call restricts the agent to
+5. **OMP as a second agent.** Every delegated call restricts the agent to
    `read,grep,glob`, excluding shell, edit, write, eval, task/subagents, MCP and custom tools.
    Extensions, skills, rules, ambient context files and LSP are disabled; the per-call
    overlay disables the advisor, retries and model fallback. These are tool/configuration

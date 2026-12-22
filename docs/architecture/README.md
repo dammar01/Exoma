@@ -56,8 +56,8 @@ All four host integrations delegate policy decisions to one shared module, `work
 (what each host can actually enforce is listed in [reference.md — Hosts](../reference.md#hosts)).
 
 Agy, Codex, Claude, OpenCode, and OMP have separate secondary-provider bundles
-(`src/exoma/config/providers.py`). OMP is a secondary provider only, not a fifth host;
-its per-call tool allowlist permits only read, grep and glob, with no shell or subagents.
+(`src/exoma/config/providers.py`). As a secondary provider, OMP's per-call tool allowlist
+permits only read, grep and glob, with no shell or subagents.
 That tool boundary is not an OS or network sandbox and does not deny secret-file reads.
 When the runtime spawns a secondary agent, it marks the
 child process with `WORKFLOW_AGENT_ROLE=second_agent` so host hooks skip primary-agent gating

@@ -373,7 +373,8 @@ def seed_name(host: str | None = None) -> str:
 
 def _require_omp_model(provider: str | None, model: str | None) -> None:
     if provider == "omp" and not (model and model.strip()):
-        raise ValueError("omp requires a nonblank model; pass --provider omp --model <provider/model>")
+        raise ValueError("omp requires a nonblank model; run 'omp models --json --no-extensions' "
+                         "and pass a selector with --provider omp --model <provider/model>")
 
 
 def _second_agent_selection(

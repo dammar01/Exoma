@@ -379,7 +379,7 @@ mode file, `hooks/python.path`) when only `agy` is chosen; no Agy file reads it.
 <a id="detail-bundle-layout"></a>
 **Bundle layout.** `exoma/_bundle/config/` holds one folder per role: `hosts/<name>/` for a
 main-agent host (`hosts/claude/`, `hosts/agy/`, `hosts/codex/`, `hosts/opencode/`) and `providers/<name>/` for a second-agent
-provider (`providers/{opencode,codex,agy,claude,omp}/`), so a host and a provider may share a name. OMP is a second-agent provider only, not a main-agent host. A
+provider (`providers/{opencode,codex,agy,claude,omp}/`), so a host and a provider may share a name. A
 bundle key — in the manifest, the install ledger and every receipt — is a path relative to that
 folder. Keys an install before v0.3.0 recorded (`claude/...`, `agy-host/...`, `<provider>/...`)
 are read as their current form (`config/bundle_keys.canonical_key`), so stale cleanup,
@@ -1624,8 +1624,7 @@ At `init`, its source is, first that exists, the seed of the host that ran it (`
 
 #### Choosing a provider — and its security consequences
 
-`provider` accepts `opencode`, `codex`, `agy`, `claude`, or `omp`. These are not equivalent choices;
-OMP is supported only as a second agent, not as a main-agent host.
+`provider` accepts `opencode`, `codex`, `agy`, `claude`, or `omp`. These choices have different security boundaries, independent of the main-agent host.
 
 | | `opencode` | `codex` | `agy` | `claude` | `omp` |
 | --- | --- | --- | --- | --- | --- |

@@ -46,7 +46,7 @@ it again. Every installer flag, target file and hook is listed in the
 The reference setup uses Claude Code as host and Codex as second agent. Choose OpenCode
 when the second agent must be prevented from reading project secret files. Host and
 second-agent choices are independent; Claude Code, Agy, Codex, or OpenCode can serve in either role.
-OMP is supported **only as a second agent**, not as a host. Its read-only tool allowlist
+When OMP is the second agent, its read-only tool allowlist
 is **not an OS or network sandbox**: accessible secrets, files outside the project, URLs,
 archives and databases remain readable, and the CLI receives the full environment.
 
@@ -106,11 +106,12 @@ opencode, the only provider that also denies secret-file reads ([Security](secur
 host's second agent are remembered for later upgrades; run the other flag to switch. The browser
 extra for `/.verify-browser` is installed only with `--with-e2e`.
 
-For OMP, choose a model explicitly. The installer discovers configured models; when it
-finds none, enter the model selector manually. A non-interactive explicit OMP selection
-requires both flags, for example:
+For OMP as the second agent, select a model or type a configured `provider/model` if
+discovery returns no models. For a non-interactive install, copy a `selector` from the
+first command into the second:
 
 ```bash
+omp models --json --no-extensions
 exoma install claude --provider omp --model '<provider/model>' --no-input
 ```
 

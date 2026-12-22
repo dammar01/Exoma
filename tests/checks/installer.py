@@ -1179,8 +1179,8 @@ def _test_installer_asks_every_choice() -> None:
         for model_flag in ((), ("--model", ""), ("--model", " \t ")):
             before = files()
             result = run_install("--provider", "omp", *model_flag)
-            assert_true(result.returncode == 2 and "--model" in result.stdout,
-                        f"OMP flags require an explicit nonblank model, even with an old seed: {result.stdout}")
+            assert_true(result.returncode == 2 and "--model" in result.stdout and "omp models" in result.stdout,
+                        f"missing OMP model explains how to find and supply a selector: {result.stdout}")
             assert_true(files() == before, "invalid OMP flags write no config, receipt or retired seed")
 
         # A stored invalid choice must also fail before the install touches any files.

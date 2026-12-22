@@ -252,6 +252,7 @@ from tests.checks.workspace import (  # noqa: E402
 )
 from tests.checks.claude_hook_timeouts import check_timeout_observation
 from tests.checks.omp_provider import _test_omp_provider  # noqa: E402
+from tests.checks.omp_recovery import _test_omp_recovery  # noqa: E402
 from tests.checks.session_retention import check_retention_preview
 from tests.progress import Progress  # noqa: E402
 from tests.scenario import run_tests  # noqa: E402
@@ -281,6 +282,7 @@ SUITES: dict[str, tuple] = {
     "statusline": (_test_statusline_failed_calls_are_not_estimates, "a failed call is counted beside the calls, never as an estimate"),
     "provider-seam": (_test_provider_seam, "adapter registry and provider resolution"),
     "omp-provider": (_test_omp_provider, "omp JSON lifecycle, usage, failures and enforced read-only tool argv"),
+    "omp-recovery": (_test_omp_recovery, "omp interrupted streams, timeouts and session resume"),
     "provider-threads": (_test_provider_threads_are_kept_per_provider, "a provider thread is resumed only by the provider that issued it"),
     "atomic-write-held": (_test_atomic_write_outlasts_a_held_file, "a reader briefly holding a file does not lose an atomic write"),
     "atomic-helpers": (_test_atomic_helpers_keep_their_contract, "atomic text/bytes helpers: newline, fsync, mode, no temp left on failure"),
