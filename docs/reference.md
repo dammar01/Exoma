@@ -961,6 +961,11 @@ prompt on `before_agent_start`, and checks native `tool_call` events through the
 installation, not whether the running process loaded the extension. Skills alone do not gate
 calls. A missing binding or failed hook is fail-open. No end-of-turn hook is installed.
 
+In print mode (`omp -p`, including `--mode json`), OMP can skip `input`. The extension
+also recognizes a delegated `/skill:exoma-<command>` at the start of stdin or in OMP's
+expanded skill header for a command-line argument. This fallback only arms delegation;
+it never treats generated skill text as permission to execute or commit.
+
 Paths above are relative to the active OMP agent directory. With a named `OMP_PROFILE`, it is
 `<config>/profiles/<profile>/agent`, even when `PI_CODING_AGENT_DIR` is set. Otherwise the
 explicit agent directory wins, then `<config>/agent`. `<config>` is `PI_CONFIG_DIR` or

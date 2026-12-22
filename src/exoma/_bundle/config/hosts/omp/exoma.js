@@ -49,7 +49,16 @@ export default function exoma(pi) {
     if (process.env.WORKFLOW_AGENT_ROLE === "second_agent") return;
     const sid = sessionId(ctx);
     if (!sid) return;
-    const result = call("System", { session_id: sid, cwd: cwd(ctx) });
+    const payload = { session_id: sid, cwd: cwd(ctx) };
+    // Print mode skips input. Stdin is raw; an argv skill is already expanded.
+    // Only forward the skill name, never the expanded instructions as user consent.
+    if ((ctx.mode === "print" || ctx.mode === "json") && event.reason === "prompt") {
+      const prompt = event.prompt ?? "";
+      const skill = /^\s*\/skill:exoma-([a-z][a-z0-9-]*)(?=\s|$)/i.exec(prompt)
+        ?? /^\[IMPORTANT: User invoked the "exoma-([a-z][a-z0-9-]*)" skill;/.exec(prompt);
+      if (skill) payload.print_skill = skill[1].toLowerCase();
+    }
+    const result = call("System", payload);
     if (!result.context) return;
     const base = typeof event.systemPrompt === "string" ? event.systemPrompt : "";
     return { systemPrompt: base ? base + "\n\n" + result.context : result.context };

@@ -2,6 +2,7 @@
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -91,6 +92,38 @@ def _check_omp_lifecycle(home, env, install):
             env["OMP_PROFILE"] = original_profile
 
 
+def _check_omp_print_gate(root, agent, env):
+    script = r'''
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+const source = readFileSync(process.argv[1]);
+const { default: install } = await import('data:text/javascript;base64,' + source.toString('base64'));
+const handlers = {};
+install({ setLabel() {}, on(name, fn) { handlers[name] = fn; } });
+const raw = '/skill:exoma-explore inspect entry';
+const expanded = '[IMPORTANT: User invoked the "exoma-verify" skill; follow its instructions. Full skill below.]\n\ncommit now';
+let index = 0;
+for (const [mode, prompt, reason, blocked] of [
+  ['print', raw, 'prompt', true], ['json', expanded, 'prompt', true],
+  ['print', 'Explain ' + raw, 'prompt', false], ['json', raw, 'resume', false],
+  ['json', '/skill:exoma-commit', 'prompt', false], ['rpc', expanded, 'prompt', false],
+]) {
+  const sid = `print-gate-${index++}`;
+  const ctx = { mode, cwd: process.cwd(), sessionManager: { getSessionId: () => sid } };
+  handlers.session_start({}, ctx);
+  if (mode === 'rpc') handlers.input({ text: 'ordinary question' }, ctx);
+  handlers.before_agent_start({ prompt, reason }, ctx);
+  const gate = (toolName, input) => handlers.tool_call({ toolName, input }, ctx);
+  assert.equal(!!gate('read', { path: 'app.py' })?.block, blocked, `${mode}: ${prompt}`);
+  assert.ok(gate('bash', { command: 'git commit -m change' })?.block, 'print text cannot grant approval');
+}
+'''
+    proc = subprocess.run([shutil.which("node"), "--input-type=module", "-e", script,
+                           str(agent / "extensions" / "exoma.js")], cwd=root, env=env,
+                          capture_output=True, text=True, timeout=30, **no_console())
+    assert_true(proc.returncode == 0, proc.stderr)
+
+
 def _test_omp_host_contract():
     with tempfile.TemporaryDirectory(prefix="exoma-omp-host-") as tmp:
         home = Path(tmp)
@@ -117,6 +150,8 @@ def _test_omp_host_contract():
         assert_true(script.is_file() and (agent / "extensions" / "exoma.js").is_file(),
                     "OMP installation reaches its standalone hook and native extension")
         assert_true("READY" in install("--check"), "the isolated installation is drift-free")
+        if shutil.which("node"):
+            _check_omp_print_gate(root, agent, env)
         sid = "omp-host-test"
 
         def hook(event, role=None, **payload):

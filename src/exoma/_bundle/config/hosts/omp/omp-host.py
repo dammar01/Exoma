@@ -122,6 +122,12 @@ def system(payload):
     entry = _bound(payload.get("session_id"))
     if not entry:
         return {}
+    skill = payload.get("print_skill")
+    if skill:
+        intent = wp.load_intent_map(str(HERE))
+        if isinstance(intent, dict) and skill in intent.get("delegated", []):
+            rt = wp.runtime_dir(entry["cwd"], entry["main_session_id"])
+            wp.set_delegated_marker(skill, rt, {"host": "omp", "session_id": payload["session_id"]})
     try:
         contract = (AGENT / "exoma" / "CONTRACT.md").read_text(encoding="utf-8").strip()
     except (OSError, UnicodeDecodeError):
