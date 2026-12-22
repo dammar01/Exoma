@@ -953,7 +953,7 @@ class CodexAdapter:
                     # session with nothing to show for it — and the cost of looking is one
                     # regex per line on a stream that is normally empty.
                     if on_session and not seen_session["done"]:
-                        thread_id = CodexAdapter.extract_session_id(line)
+                        thread_id = self.extract_session_id(line)
                         if thread_id:
                             seen_session["done"] = True
                             on_session(thread_id)

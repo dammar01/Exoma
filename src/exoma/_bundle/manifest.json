@@ -105,8 +105,8 @@
     },
     {
       "path": "hosts/claude/skills/provider.md",
-      "sha256": "1221978896c8dbf24bed16478607dc4d04b4bd7fb6397ccbd823f94677558313",
-      "bytes": 8405,
+      "sha256": "c907d4d8af094b12a6dbc2c73e687a64475d6e1c2dc66b77571c340202adaee4",
+      "bytes": 8608,
       "merge": "replace",
       "component": "prompt_bundle"
     },
@@ -496,6 +496,13 @@
       "component": "prompt_bundle"
     },
     {
+      "path": "providers/omp/second-agent.md",
+      "sha256": "a6f353215cee87690030a97c07101de2de1936ac145c9f84389011cee9a54094",
+      "bytes": 3639,
+      "merge": "merge",
+      "component": "prompt_bundle"
+    },
+    {
       "path": "hosts/claude/settings.template.json",
       "sha256": "cb5dc62ed8119420bdc13ae7ab8b60fd1a2aad49558bc53791ea3a70d6303193",
       "bytes": 2436,
@@ -592,6 +599,13 @@
       "bytes": 1863,
       "merge": "merge",
       "component": "runtime"
+    },
+    {
+      "path": "providers/omp/second-agent.json",
+      "sha256": "d3d6f29e5b482dad486a621768b3d17e63c27dfbf50f74437659f91cf3641625",
+      "bytes": 136,
+      "merge": "merge",
+      "component": "runtime"
     }
   ],
   "targets": {
@@ -623,6 +637,9 @@
     "providers/agy/agy.project.json": "{{PROJECT_ROOT}}/agy.project.json",
     "providers/claude/second-agent.md": "{{HOME}}/.claude/exoma/second-agent.md",
     "providers/claude/claude.template.json": "{{HOME}}/.claude/claude.json",
-    "providers/claude/claude.project.json": "{{PROJECT_ROOT}}/claude.project.json"
+    "providers/claude/claude.project.json": "{{PROJECT_ROOT}}/claude.project.json",
+    "providers/omp/second-agent.md": "{{HOME}}/.omp/agent/exoma/second-agent.md",
+    "providers/omp/omp.template.json": "{{HOME}}/.omp/agent/config.yml",
+    "providers/omp/omp.project.json": "{{PROJECT_ROOT}}/omp.project.json"
   }
 }

@@ -867,6 +867,51 @@ def _test_installer_seeds_second_agent_config() -> None:
         install_mod._seed_second_agent_config(plan, False, "codex", None)
         assert_true(not dest.exists(), "a dry run plans the seed but writes nothing")
 
+    _check_omp_seed_models()
+
+
+def _check_omp_seed_models() -> None:
+    with _seed_repo() as (install_mod, dest):
+        original = {
+            "provider": "omp", "default_model": "fixture/original", "effort": "high",
+            "routes": {"plan": {"model": "fixture/planner"}},
+        }
+        dest.write_text(json.dumps(original), encoding="utf-8")
+        legacy = dest.parent / "second_agent.json"
+        legacy.write_text('{"provider": "codex", "default_model": "old"}', encoding="utf-8")
+        before = {p.name: p.read_bytes() for p in dest.parent.iterdir()}
+        for apply in (False, True):
+            for model in (None, "", " \t "):
+                try:
+                    install_mod._seed_second_agent_config(Plan(), apply, "omp", model)
+                except ValueError as exc:
+                    assert_true("--model" in str(exc), "a missing OMP model names the fixing flag")
+                else:
+                    raise AssertionError("an explicit OMP provider must not inherit an omitted model")
+                assert_true(before == {p.name: p.read_bytes() for p in dest.parent.iterdir()},
+                            "an invalid selection neither replaces the seed nor retires the legacy file")
+        try:
+            install_mod._seed_second_agent_config(Plan(), True, asked=("omp", " ", None))
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("a blank OMP prompt answer must not be saved")
+        assert_true(before == {p.name: p.read_bytes() for p in dest.parent.iterdir()},
+                    "a rejected prompt answer makes no partial seed or retirement write")
+
+        install_mod._seed_second_agent_config(Plan(), True, None, None, host="claude")
+        host_seed = dest.parent / install_mod.seed_name("claude")
+        written = json.loads(host_seed.read_text(encoding="utf-8"))
+        assert_true(written["provider"] == "omp" and written["default_model"] == "fixture/original"
+                    and written["effort"] == "high"
+                    and written["routes"]["plan"]["model"] == "fixture/planner",
+                    "an unchanged OMP choice inherits the shared model, effort and route picks")
+        install_mod._seed_second_agent_config(Plan(), True, "omp", "fixture/replacement", host="claude")
+        written = json.loads(host_seed.read_text(encoding="utf-8"))
+        assert_true(written["default_model"] == "fixture/replacement"
+                    and written["routes"]["plan"]["model"] == "fixture/replacement",
+                    "an explicit OMP model replaces the old model and its route overrides")
+
 
 def _test_installer_seed_is_non_interactive_without_a_tty() -> None:
     """CI and tools/e2e run install.py with no stdin; a prompt there would hang the run."""
@@ -904,6 +949,12 @@ def _test_installer_seed_is_non_interactive_without_a_tty() -> None:
         shutil.rmtree(root.parent, ignore_errors=True)
 
 
+def _provider_menu_choice(provider: str) -> int:
+    from exoma.config.providers import bundled_providers
+
+    return sorted(bundled_providers()).index(provider) + 1
+
+
 def _seed_from_answers(install_mod, previous=None, plan=None):
     """What main() does from a terminal: ask, then seed with the answer."""
     asked = install_mod._prompt_second_agent(None, previous)
@@ -913,7 +964,7 @@ def _seed_from_answers(install_mod, previous=None, plan=None):
 
 def _test_installer_seed_prompt_answers() -> None:
     """Every answer the picker accepts, including the two ways of declining."""
-    with _seed_repo("3\n1\n\n") as (install_mod, dest):
+    with _seed_repo(f"{_provider_menu_choice('codex')}\n1\n\n") as (install_mod, dest):
         _seed_from_answers(install_mod)
         written = json.loads(dest.read_text(encoding="utf-8"))
         assert_true(
@@ -921,7 +972,7 @@ def _test_installer_seed_prompt_answers() -> None:
             "picking a provider then a model writes both",
         )
 
-    with _seed_repo("4\n\n") as (install_mod, dest):
+    with _seed_repo(f"{_provider_menu_choice('opencode')}\n\n") as (install_mod, dest):
         _seed_from_answers(install_mod)
         written = json.loads(dest.read_text(encoding="utf-8"))
         assert_true(
@@ -929,7 +980,7 @@ def _test_installer_seed_prompt_answers() -> None:
             "a blank model leaves the pin unset so the CLI keeps its own default",
         )
 
-    with _seed_repo("4\nopencode/not-on-the-menu\n") as (install_mod, dest):
+    with _seed_repo(f"{_provider_menu_choice('opencode')}\nopencode/not-on-the-menu\n") as (install_mod, dest):
         plan = Plan()
         _seed_from_answers(install_mod, plan=plan)
         assert_true(
@@ -958,7 +1009,7 @@ def _test_installer_seed_prompt_answers() -> None:
     with_effort = next(m for m in codex_models if m.get("efforts"))
     effort = with_effort["efforts"][-1]
     index = codex_models.index(with_effort) + 1
-    with _seed_repo(f"3\n{index}\n{len(with_effort['efforts'])}\n") as (install_mod, dest):
+    with _seed_repo(f"{_provider_menu_choice('codex')}\n{index}\n{len(with_effort['efforts'])}\n") as (install_mod, dest):
         _seed_from_answers(install_mod)
         written = json.loads(dest.read_text(encoding="utf-8"))
         assert_true(written["default_model"] == with_effort["id"] and written["effort"] == effort,
@@ -969,7 +1020,7 @@ def _test_installer_seed_prompt_answers() -> None:
         asked = install_mod._prompt_second_agent(None, previous)
         assert_true(asked == ("codex", with_effort["id"], effort),
                     f"Enter at every step keeps provider, model and effort: {asked}")
-    with _seed_repo("4\n\n") as (install_mod, dest):
+    with _seed_repo(f"{_provider_menu_choice('opencode')}\n\n") as (install_mod, dest):
         asked = install_mod._prompt_second_agent(None, previous)
         assert_true(asked == ("opencode", None, None),
                     f"another provider does not inherit the old model or effort: {asked}")
@@ -996,7 +1047,45 @@ def _test_installer_seed_prompt_answers() -> None:
         else:
             raise AssertionError("Ctrl+C at a question raises InstallInterrupted")
 
+    _check_omp_prompt_models()
     _check_second_agent_asked_once()
+
+
+def _check_omp_prompt_models() -> None:
+    from exoma.core.provider import model_catalog
+
+    omp = _provider_menu_choice("omp")
+    with _seed_repo(f"{omp}\nfixture/manual\n") as (install_mod, dest):
+        _seed_from_answers(install_mod)
+        written = json.loads(dest.read_text(encoding="utf-8"))
+        assert_true(written["provider"] == "omp" and written["default_model"] == "fixture/manual",
+                    "an empty OMP catalog still accepts a manually typed model")
+
+    for answer in (f"{omp}\n\n", f"{omp}\n \t \n", f"{omp}\n"):
+        with _seed_repo(answer) as (install_mod, dest):
+            try:
+                _seed_from_answers(install_mod)
+            except ValueError as exc:
+                assert_true("--model" in str(exc), "a blank OMP model gives an actionable error")
+            else:
+                raise AssertionError("blank input or EOF must not select OMP without a model")
+            assert_true(not dest.exists(), "declining the required OMP model writes no seed")
+
+    previous = {"provider": "omp", "model": "fixture/kept", "effort": "high", "routes": {}}
+    with _seed_repo("\n\n") as (install_mod, _dest):
+        answer = install_mod._prompt_second_agent(None, previous)
+        assert_true(answer == ("omp", "fixture/kept", "high"),
+                    "an empty catalog can keep an existing OMP model and effort")
+
+    entry = {"id": "fixture/live", "efforts": ["off", "high"]}
+    listing = {"models": [entry], "source": "live"}
+    with _seed_repo(f"{omp}\n1\n2\n") as (install_mod, dest), \
+            patch.object(model_catalog, "catalog", return_value=listing), \
+            patch.object(model_catalog, "lookup", return_value=entry):
+        _seed_from_answers(install_mod)
+        written = json.loads(dest.read_text(encoding="utf-8"))
+        assert_true(written["default_model"] == "fixture/live" and written["effort"] == "high",
+                    "the live OMP model menu saves its model and selected thinking level")
 
 
 def _check_second_agent_asked_once() -> None:
@@ -1005,7 +1094,7 @@ def _check_second_agent_asked_once() -> None:
     hosts = ("claude", "codex", "opencode")
     args = SimpleNamespace(only_command=False, with_e2e=True, agy_permissions=True,
                            update_providers=True, provider=None, model=None)
-    with _seed_repo("3\n1\n\n") as (install_mod, dest):
+    with _seed_repo(f"{_provider_menu_choice('codex')}\n1\n\n") as (install_mod, dest):
         real_prompt = install_mod._prompt_second_agent
         calls = []
 
@@ -1065,13 +1154,56 @@ def _test_installer_asks_every_choice() -> None:
             assert_true(install_mod._ask_yes_no("q?", default) is expected, f"yes/no {answer!r}")
 
     with tempfile.TemporaryDirectory(prefix="exoma-no-input-") as tmp:
-        env = dict(os.environ, AGENT_HOME=tmp, EXOMA_HOME=str(Path(tmp) / "data"),
+        root = Path(tmp)
+        env = dict(os.environ, AGENT_HOME=tmp, EXOMA_HOME=str(root / "data"),
+                   EXOMA_MODEL_CATALOG="static",
                    PYTHONPATH=str(Path(__file__).resolve().parents[2] / "src"))
-        result = subprocess.run([sys.executable, "-m", "exoma.install", "claude", "--no-input"],
-                                cwd=tmp, env=env, text=True, capture_output=True,
-                                stdin=subprocess.DEVNULL, timeout=120, **no_console())
+
+        def run_install(*flags):
+            return subprocess.run([sys.executable, "-m", "exoma.install", "claude", "--no-input", *flags],
+                                  cwd=tmp, env=env, text=True, capture_output=True,
+                                  stdin=subprocess.DEVNULL, timeout=120, **no_console())
+
+        def files():
+            return {p.relative_to(root): p.read_bytes() for p in root.rglob("*") if p.is_file()}
+
+        result = run_install()
         assert_true(result.returncode == 0 and "Which" not in result.stdout,
                     f"--no-input installs without asking: {result.stdout[-400:]}{result.stderr[-400:]}")
+
+        seed = root / "data/config" / install_mod.seed_name("claude")
+        seed.parent.mkdir(parents=True, exist_ok=True)
+        seed.write_text('{"provider": "omp", "default_model": "fixture/previous"}', encoding="utf-8")
+        legacy = seed.parent / "second_agent.json"
+        legacy.write_text('{"provider": "codex", "default_model": "old"}', encoding="utf-8")
+        for model_flag in ((), ("--model", ""), ("--model", " \t ")):
+            before = files()
+            result = run_install("--provider", "omp", *model_flag)
+            assert_true(result.returncode == 2 and "--model" in result.stdout,
+                        f"OMP flags require an explicit nonblank model, even with an old seed: {result.stdout}")
+            assert_true(files() == before, "invalid OMP flags write no config, receipt or retired seed")
+
+        # A stored invalid choice must also fail before the install touches any files.
+        # A shared seed matters only when the host has no seed of its own.
+        seed.write_text('{"provider": "omp", "default_model": " "}', encoding="utf-8")
+        before = files()
+        result = run_install()
+        assert_true(result.returncode == 2 and "--model" in result.stdout and files() == before,
+                    f"an invalid stored OMP choice aborts without partial writes: {result.stdout}")
+        seed.unlink()
+        shared = seed.parent / "second_agent.seed.json"
+        shared.write_text('{"provider": "omp", "default_model": null}', encoding="utf-8")
+        before = files()
+        result = run_install()
+        assert_true(result.returncode == 2 and "--model" in result.stdout and files() == before,
+                    f"an invalid inherited OMP choice aborts before writes: {result.stdout}")
+
+        result = run_install("--provider", "omp", "--model", "fixture/explicit")
+        assert_true(result.returncode == 0 and "Which" not in result.stdout,
+                    f"--no-input installs without asking: {result.stdout[-400:]}{result.stderr[-400:]}")
+        written = json.loads(seed.read_text(encoding="utf-8"))
+        assert_true(written["provider"] == "omp" and written["default_model"] == "fixture/explicit",
+                    "an explicit OMP model overrides an invalid inherited seed and installs successfully")
 
 
 def _test_installer_seed_reports_unenforced_provider() -> None:

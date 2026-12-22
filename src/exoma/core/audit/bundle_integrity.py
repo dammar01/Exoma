@@ -11,7 +11,7 @@ from pathlib import Path
 
 from exoma.config.bundle_keys import HOSTS_DIR, host_dir, provider_dir
 from exoma.config.hosts import HOOK_DATA_FILES
-from exoma.config.providers import PROVIDER_BUNDLES
+from exoma.config.providers import OMP_OVERLAY, PROVIDER_BUNDLES
 from exoma.core.workspace.workspace_paths import read_json_file
 
 
@@ -331,6 +331,10 @@ def _bundle_integrity(
             continue
         if agy_refused and rel in _AGY_REFUSED_KEYS:
             result["skipped"].append({"path": rel, "reason": "host_refused"})
+            continue
+        # OMP reads the packaged overlay directly. Its hash still counts for manifest_fresh.
+        if rel == f"providers/omp/{OMP_OVERLAY}":
+            result["skipped"].append({"path": rel, "reason": "package_only"})
             continue
         # A fragment rendered into another installed file has no copy of its own.
         if rel in _RENDERED_INTO_ANOTHER_FILE:

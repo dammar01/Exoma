@@ -18,7 +18,9 @@ it again. Every installer flag, target file and hook is listed in the
 > - **`~/.claude/skills`, `commands`, `hooks`** receive the workflow's files.
 > - **The secondary agent's own configuration** gains a marked block in its `AGENTS.md`
 >   (opencode, codex) or its own Exoma file (agy, claude) and, for opencode, a merged permission
->   policy in `opencode.json`.
+>   policy in `opencode.json`. OMP receives a separate second-agent contract under
+>   `~/.omp/agent/exoma/`; its tool restrictions and configuration overlay apply per delegated
+>   call, not as host hooks.
 > - **Agy, when you choose it as a host:** `~/.gemini/GEMINI.md`
 >   gains the `EXOMA-HOST` block and `~/.gemini/config/hooks.json` the `exoma` hook, so Agy
 >   can be the primary agent too. Agy loads both on every run, its own sessions included
@@ -36,7 +38,7 @@ it again. Every installer flag, target file and hook is listed in the
 | --- | --- | --- |
 | **Python 3.11+** | Yes | The runtime needs no third-party packages. An older Python is refused with a message naming the version found and how to reinstall under a supported one. Optional browser verification uses Playwright (the `e2e` extra) |
 | **uv**, **pipx**, or **pip** | Yes | To install the `exoma` package. `uv tool install` and `pipx install` keep it in its own environment; on Linux and macOS prefer one of them, since a distribution-managed Python refuses `pip install` (PEP 668) |
-| **A secondary-agent CLI** | Yes | `codex` (reference setup), `opencode` (default with a stricter read boundary), `agy`, or `claude` (Claude Code), on `PATH`. Each workflow release is tested on one release of each CLI; `/.doctor` names it when yours differs ([provider releases](reference.md#provider-releases)) |
+| **A secondary-agent CLI** | Yes | `codex` (reference setup), `opencode` (default with a stricter read boundary), `agy`, `claude` (Claude Code), or `omp`, on `PATH`. Each workflow release names a baseline CLI release; `/.doctor` names it when yours differs ([provider releases](reference.md#provider-releases)) |
 | **git** | Recommended | Used by `sweep`, `syntax` verify mode, and the workspace guard |
 | **bash** | Yes | Hooks and the `.workflow/` runner are bash scripts on every OS. On Windows that is Git Bash, from Git for Windows; the installer finds it next to `git.exe` and refuses to install without it |
 | **Claude Code**, **Agy**, **Codex**, or **OpenCode** | Recommended | The primary agent's host; name it with `exoma install <host>` ([hosts](reference.md#hosts)) |
@@ -44,6 +46,9 @@ it again. Every installer flag, target file and hook is listed in the
 The reference setup uses Claude Code as host and Codex as second agent. Choose OpenCode
 when the second agent must be prevented from reading project secret files. Host and
 second-agent choices are independent; Claude Code, Agy, Codex, or OpenCode can serve in either role.
+OMP is supported **only as a second agent**, not as a host. Its read-only tool allowlist
+is **not an OS or network sandbox**: accessible secrets, files outside the project, URLs,
+archives and databases remain readable, and the CLI receives the full environment.
 
 ## Install on a machine (once)
 
@@ -100,6 +105,21 @@ project can switch later with `/.provider`. If unsure, choose
 opencode, the only provider that also denies secret-file reads ([Security](security.md)). The host, the mode and each
 host's second agent are remembered for later upgrades; run the other flag to switch. The browser
 extra for `/.verify-browser` is installed only with `--with-e2e`.
+
+For OMP, choose a model explicitly. The installer discovers configured models; when it
+finds none, enter the model selector manually. A non-interactive explicit OMP selection
+requires both flags, for example:
+
+```bash
+exoma install claude --provider omp --model '<provider/model>' --no-input
+```
+
+Replace `<provider/model>` with a configured OMP model selector. This still installs
+Claude Code as the host. In an existing project, use `/.provider omp <provider/model>`;
+the runner form is `bash .workflow/run.sh provider --task 'omp|<provider/model>'`.
+The [reference](reference.md#provider-model-catalog) covers discovery, effort and route
+selection; the [security boundary](security.md#what-each-provider-enforces) remains the
+same when the model changes.
 
 Choosing Codex as a host (`exoma install codex`, the terminal menu, or `all`) also installs
 the Exoma authorization context in `auto_review.policy`, alongside the contract,

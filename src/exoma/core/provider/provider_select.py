@@ -39,6 +39,7 @@ import os
 from pathlib import Path
 
 from exoma.config.providers import (
+    OMP_THINKING_LEVELS,
     bundled_providers,
     provider_agent_default,
     provider_boundary_warning,
@@ -264,6 +265,17 @@ def _apply(project_root: Path, payload: str) -> dict:
     # so a selection that skipped the picker's question still says what it accepted.
     boundary_warning = provider_boundary_warning(provider)
     warnings: list[str] = [boundary_warning] if boundary_warning else []
+    if provider == "omp":
+        if not model:
+            return _refuse(
+                "omp requires an explicit model",
+                next_action="Enter a model ID with 'omp|provider/model' or pass --model provider/model at install time.",
+            )
+        if effort and effort not in OMP_THINKING_LEVELS:
+            return _refuse(
+                f"{effort!r} is not an omp thinking level",
+                next_action="omp accepts: " + ", ".join(OMP_THINKING_LEVELS),
+            )
     # Checked against what the CLI lists now, falling back to the shortlist: a model the
     # picker offered from the live catalog must not be refused for being newer than it.
     entry = model_catalog.lookup(provider, model)

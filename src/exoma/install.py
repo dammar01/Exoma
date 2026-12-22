@@ -273,7 +273,8 @@ def _prompt_second_agent(
     The model menu is the live catalog (core/provider/model_catalog.py): what the installed
     provider CLI lists now, newest first, falling back to the bundled shortlist when the
     CLI cannot be asked (missing, offline, or a provider with no listing, like claude).
-    A blank model leaves the pin unset so the provider CLI keeps its own default; a blank
+    A blank model leaves the pin unset so the provider CLI keeps its own default, except
+    omp requires an explicit model (typed manually when its catalog is empty). A blank
     effort keeps the previous one for the same model, else the provider's default. A model
     whose variants carry the effort in the id (agy) gets that id, and no separate effort.
     """
@@ -320,14 +321,19 @@ def _prompt_second_agent(
         for index, entry in enumerate(models, start=1):
             efforts = ", ".join(entry.get("efforts") or ()) or "no reasoning effort"
             print(f"    {index}) {entry['id']:<42} ({efforts})")
-        keep = f"keep {previous_model}" if previous_model else "let the CLI decide"
-        choice = _ask(f"  model [1-{len(models)}, or a model id, blank = {keep}]: ")
+    if models or provider == "omp":
+        keep = f"keep {previous_model}" if previous_model and previous_model.strip() else (
+            "model required" if provider == "omp" else "let the CLI decide"
+        )
+        choices = f"1-{len(models)}, or a model id" if models else "model id (provider/model)"
+        choice = _ask(f"  model [{choices}, blank = {keep}]: ")
         if choice.isdigit() and 1 <= int(choice) <= len(models):
             model = models[int(choice) - 1]["id"]
         elif choice:
             # A pin the shortlist never mentioned still has to work: the menu is a picker,
             # not the set of models that exist (config/providers.model_is_listed).
             model = choice
+    _require_omp_model(provider, model)
 
     entry = lookup(provider, model) if model else None
     efforts = list((entry or {}).get("efforts") or ())
@@ -363,6 +369,37 @@ def seed_name(host: str | None = None) -> str:
     from exoma.core.workspace.workspace_paths import PROVIDER_SEED_NAME
 
     return PROVIDER_SEED_NAME.replace(".json", f".{host}.json") if host else PROVIDER_SEED_NAME
+
+
+def _require_omp_model(provider: str | None, model: str | None) -> None:
+    if provider == "omp" and not (model and model.strip()):
+        raise ValueError("omp requires a nonblank model; pass --provider omp --model <provider/model>")
+
+
+def _second_agent_selection(
+    provider: str | None, model: str | None, host: str | None, asked: tuple | None,
+) -> tuple:
+    """Resolve and validate the seed selection before any installer writes."""
+    from exoma.core.workspace.workspace_paths import PROVIDER_SEED_NAME
+
+    if provider is not None:
+        _require_omp_model(provider, model)
+        return provider, model, {}, None
+    dest = SEED_DIR / seed_name(host)
+    shared = SEED_DIR / PROVIDER_SEED_NAME
+    # A host without a seed inherits the shared choice made before seeds were per host.
+    previous = _seed_selection(dest) or (_seed_selection(shared) if host else None)
+    route_models: dict = {}
+    effort = None
+    if asked and asked[0] is not None:
+        provider, model, effort = asked
+        if previous and (previous["provider"], previous["model"]) == (provider, model):
+            route_models = previous["routes"]
+    elif previous is not None:
+        provider, model, route_models = previous["provider"], previous["model"], previous["routes"]
+        effort = previous.get("effort")
+    _require_omp_model(provider, model)
+    return provider, model, route_models, effort
 
 
 def _seed_second_agent_config(
@@ -403,11 +440,10 @@ def _seed_second_agent_config(
     from exoma.core.workspace.workspace_paths import (
         JSON_INDENT,
         PROVIDER_CONFIG_NAME,
-        PROVIDER_SEED_NAME,
     )
 
+    provider, model, route_models, effort = _second_agent_selection(provider, model, host, asked)
     dest = SEED_DIR / seed_name(host)
-    shared = SEED_DIR / PROVIDER_SEED_NAME
     legacy = SEED_DIR / PROVIDER_CONFIG_NAME
     src = EXAMPLE_FILE
     if not src.exists():
@@ -439,28 +475,14 @@ def _seed_second_agent_config(
         if apply:
             os.replace(legacy, retired)
 
-    route_models: dict = {}
-    effort = None
-    # A host seed that does not exist yet starts from the shared seed's selection: the
-    # choice made before seeds were per host carries over instead of being asked again.
-    previous = _seed_selection(dest) or (_seed_selection(shared) if host else None)
-    if provider is None and asked and asked[0] is not None:
-        provider, model, effort = asked
-        # Per-route picks survive an answer that kept the provider and model.
-        if previous and (previous["provider"], previous["model"]) == (provider, model):
-            route_models = previous["routes"]
-    elif provider is None and previous is not None:
-        provider, model, route_models = previous["provider"], previous["model"], previous["routes"]
-        effort = previous.get("effort")
-    elif provider is None:
-        if not apply:
-            plan.add(
-                "create",
-                dest,
-                "rebuilt from the example; an install from a terminal asks which provider "
-                "and model, or pass --provider/--model",
-            )
-            return
+    if provider is None and not apply:
+        plan.add(
+            "create",
+            dest,
+            "rebuilt from the example; an install from a terminal asks which provider "
+            "and model, or pass --provider/--model",
+        )
+        return
 
     if provider is None:
         detail = f"from {src.name} (provider=opencode, model unset; pass --provider to choose)"
@@ -703,7 +725,7 @@ def main() -> int:
         "--model",
         metavar="ID",
         help="pin this model in each chosen host's seed (second_agent.seed.<host>.json). "
-        "Requires --provider. "
+        "Requires --provider; omp requires a nonblank model. "
         "An id outside the provider's shortlist is accepted with a warning",
     )
     parser.add_argument(
@@ -757,6 +779,11 @@ def main() -> int:
         return 2
     if args.model and not args.provider:
         print("[INSTALL] --model needs --provider: a model id alone names no adapter")
+        return 2
+    try:
+        _require_omp_model(args.provider, args.model)
+    except ValueError as exc:
+        print(f"[INSTALL] {exc}. Nothing was written.")
         return 2
     # From a terminal every choice is asked, the current one as the default; a flag that
     # states a choice skips its question. Not from a terminal, or --no-input (`exoma
@@ -813,9 +840,14 @@ def main() -> int:
         plan.warn(f"--host is deprecated: name the host directly, `exoma install {args.host_flag}`")
     try:
         hosts, asked = _ask_choices(args, host_choice, apply, plan, interactive, intent_stated)
+        for host in hosts:
+            _second_agent_selection(args.provider, args.model, host, asked.get(host))
     except InstallInterrupted:
         print("[INSTALL] ABORTED — interrupted at a question. Nothing was written.")
         return 130
+    except ValueError as exc:
+        print(f"[INSTALL] ABORTED — {exc}. Nothing was written.")
+        return 2
     if "codex" in hosts:
         plan.warn("Codex host hooks must be reviewed and trusted in Codex with /hooks before the host gates run")
     if "opencode" in hosts:

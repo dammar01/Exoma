@@ -39,7 +39,8 @@ governance; the secondary agent gathers bounded repository evidence.
                          ▼    │                          ▼
 ┌─────────────────────────────┴─────┐  ┌─────────────────────────┐
 │ SECONDARY AGENT                   │  │ STATE  .workflow/data/  │
-│ opencode · codex · agy · claude   │  │ sessions · facts        │
+│ opencode · codex · agy             │  │ sessions · facts        │
+│ claude · omp                      │  │                         │
 │ 4 read · search · trace callers   │  │ evidence · e2e-knowledge│
 │ role: read-only                   │  │ usage · audit           │
 │ enforcement varies by provider    │  │ provenance: anchors +   │
@@ -54,8 +55,11 @@ The primary agent runs inside one of four supported host CLIs — **Claude Code*
 All four host integrations delegate policy decisions to one shared module, `workflow_policy.py`
 (what each host can actually enforce is listed in [reference.md — Hosts](../reference.md#hosts)).
 
-Agy, Codex, Claude, and OpenCode also have separate secondary-provider bundles
-(`src/exoma/config/providers.py`). When the runtime spawns a secondary agent, it marks the
+Agy, Codex, Claude, OpenCode, and OMP have separate secondary-provider bundles
+(`src/exoma/config/providers.py`). OMP is a secondary provider only, not a fifth host;
+its per-call tool allowlist permits only read, grep and glob, with no shell or subagents.
+That tool boundary is not an OS or network sandbox and does not deny secret-file reads.
+When the runtime spawns a secondary agent, it marks the
 child process with `WORKFLOW_AGENT_ROLE=second_agent` so host hooks skip primary-agent gating
 and block recursive delegation; the prompt's `[WORKFLOW_AGENT]` header is only a model cue.
 

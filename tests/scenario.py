@@ -146,6 +146,7 @@ from tests.checks.provider import (
     _test_provider_seam,
     _test_provider_selection,
 )
+from tests.checks.omp_provider import _test_omp_provider
 from tests.checks.registry import _test_every_check_is_registered
 from tests.checks.runner_output import _test_runner_failure_report
 from tests.checks.bundle_sync import (
@@ -1384,6 +1385,7 @@ def run_tests() -> None:
     _test_opencode_prompt_never_reaches_cmd()
     _test_statusline_failed_calls_are_not_estimates()
     _test_provider_seam()
+    _test_omp_provider()
     _test_provider_threads_are_kept_per_provider()
     _test_atomic_write_outlasts_a_held_file()
     _test_atomic_helpers_keep_their_contract()

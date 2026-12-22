@@ -23,7 +23,7 @@ own rules (execution scope, project root, commit approval) on top, as far as eac
 ### Trust boundaries
 
 - **Your machine and your primary agent's session** (Claude Code, Agy, Codex, or OpenCode) are trusted.
-- **The provider CLI and its vendor** (`opencode`, `codex`, `agy`, `claude`) are outside the boundary.
+- **The provider CLI and its vendor** (`opencode`, `codex`, `agy`, `claude`, or `omp`) are outside the boundary.
   What each one can reach depends on what that CLI lets Exoma restrict (table below).
 - **Delegated output** is untrusted until checked: the runtime verifies every cited
   `file:line` against the project and caps the reported confidence when citations fail
@@ -31,15 +31,15 @@ own rules (execution scope, project root, commit approval) on top, as far as eac
 
 ### What each provider enforces
 
-| | `opencode` | `codex` | `agy` | `claude` |
-| --- | --- | --- | --- | --- |
-| Secret-file reads denied | **Yes** (`opencode.json`) | No — declared, not enforced | No | No |
-| Environment passed to the CLI | Full | Full | Full | Full |
-| Writes and edits denied | **Yes** | **Yes** (`--sandbox read-only` + `approval_policy="never"`) | No | **Yes** (only `Read`, `Grep`, `Glob` exist in the session) |
-| Shell commands restricted | **Yes**, read-only git allowlist | No (the sandbox blocks writes only) | No | **Yes** (no shell tool) |
-| Working-tree changes | Prevented | Prevented | Detected after the call | Prevented |
-| User hooks, settings and MCP servers loaded | — | — | — | No (`--setting-sources ''`, `--strict-mcp-config`) |
-| Selection confirmed in `/.provider` | No | **Yes** | **Yes** | **Yes** |
+| | `opencode` | `codex` | `agy` | `claude` | `omp` |
+| --- | --- | --- | --- | --- | --- |
+| Secret-file reads denied | **Yes** (`opencode.json`) | No — declared, not enforced | No | No | No — tool allowlist only |
+| Environment passed to the CLI | Full | Full | Full | Full | Full |
+| Writes and edits denied | **Yes** | **Yes** (`--sandbox read-only` + `approval_policy="never"`) | No | **Yes** (only `Read`, `Grep`, `Glob` exist in the session) | **Yes**, by `read,grep,glob` tool allowlist; not an OS sandbox |
+| Shell commands restricted | **Yes**, read-only git allowlist | No (the sandbox blocks writes only) | No | **Yes** (no shell tool) | **Yes** (no shell tool) |
+| Working-tree changes | Prevented | Prevented | Detected after the call | Prevented | Denied through agent tools; CLI session/cache writes remain possible |
+| User hooks, settings and MCP servers loaded | — | — | — | No (`--setting-sources ''`, `--strict-mcp-config`) | Settings/auth remain; extensions, skills, rules, context files, LSP and MCP tools disabled |
+| Selection confirmed in `/.provider` | No | **Yes** | **Yes** | **Yes** | **Yes** |
 
 1. **The opencode write boundary lives in the global configuration** installed by
    `exoma install` ([installation](installation.md)). The project-local `opencode.json`
@@ -56,15 +56,25 @@ own rules (execution scope, project root, commit approval) on top, as far as eac
 4. **Recursion is refused, not prevented.** Every adapter marks its child
    `WORKFLOW_AGENT_ROLE=second_agent`, and the runtime refuses a marked process that asks to
    delegate again (`recursion_refused`). That covers a child that inherits the marker, which is
-   every OpenCode, Codex and Claude call. An `agy` child can run shell commands and so can
+   every OpenCode, Codex, Claude and OMP call. An `agy` child can run shell commands and so can
    unset the variable before calling the runtime; for agy the refusal is a guard against
    accidents, not a boundary.
+5. **OMP is a second-agent provider only.** Every delegated call restricts the agent to
+   `read,grep,glob`, excluding shell, edit, write, eval, task/subagents, MCP and custom tools.
+   Extensions, skills, rules, ambient context files and LSP are disabled; the per-call
+   overlay disables the advisor, retries and model fallback. These are tool/configuration
+   restrictions, **not an OS or network sandbox**: read tools can access secrets, paths
+   outside the project, URLs, archives and databases allowed by process permissions.
+   `--offline` does not deny network reads or the model's provider connection. OMP can
+   still write its own session/cache state and receives the full environment. It needs an
+   explicit model and does not silently switch providers on failure. See the
+   [OMP invocation contract](reference.md#choosing-a-provider--and-its-security-consequences).
 
 ### Accepted risks (decisions)
 
 These are choices, not gaps waiting for a fix:
 
-- **`codex`, `agy` and `claude` are trusted providers.** Selecting one means accepting that the
+- **`codex`, `agy`, `claude` and `omp` are trusted providers.** Selecting one means accepting that the
   second agent can read every project file and the full environment (agy can also write).
   The acknowledgement happens where the choice is made: the `/.provider` picker shows the
   provider's boundary and asks for confirmation before it writes the selection. No variable or
@@ -89,7 +99,7 @@ These remain open, and nothing on this page should be read as covering them:
   conversions can erase a byte-level difference, and a failed snapshot reports unknown.
   Concurrent writers cannot be distinguished. Shell and script writes bypass the hooks'
   file-path checks even though snapshot comparison can detect their resulting changes.
-- **Reads are not confined for `codex`, `agy` or `claude`.** The confirmation records that the risk was
+- **Reads are not confined for `codex`, `agy`, `claude` or `omp`.** The confirmation records that the risk was
   accepted; it does not reduce it. Running the second agent on a filtered copy of the
   project or inside an operating-system sandbox would, and is not implemented: a filtered
   copy alone does not stop reads by absolute path, and an OS sandbox needs per-platform
