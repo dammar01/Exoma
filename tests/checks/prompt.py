@@ -243,8 +243,16 @@ def _test_permitted_tools_line() -> None:
         and "you are the PRIMARY worker" not in fanout_prompt
         and "permitted_tools: read, grep, glob, list, task" in fanout_prompt
         and "fan-out rules in AGENTS.md" not in fanout_prompt
+        and "in AGENTS.md" not in fanout_prompt
+        and "WAJIB" not in fanout_prompt
         and tools_for("analyze", {"command_tools": {"analyze": ["read"]}}, fanout=True) == ["read"],
-        "fan-out prompt must align instructions/tools while respecting explicit command_tools overrides",
+        "fan-out prompt must align instructions/tools, avoid AGENTS.md/WAJIB, and respect command_tools overrides",
+    )
+    verify_prompt = _build(ROLE_VERIFICATION, "verify", runtime_dir="/repo/.workflow/runtime")
+    assert_true(
+        "in AGENTS.md" not in verify_prompt
+        and "global provider instructions ('Verify Routing')" in verify_prompt,
+        "verify prompt must reference global provider instructions rather than AGENTS.md",
     )
 
 

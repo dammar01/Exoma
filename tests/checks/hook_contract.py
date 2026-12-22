@@ -10,6 +10,7 @@ The gate's K5 fixtures (tests/fixtures/hooks/gate_k5.json) assert what the gate 
 and list where the target gate must decide differently; the list is printed, not failed.
 """
 
+import importlib.util
 import json
 import os
 import shutil
@@ -44,6 +45,14 @@ def _flavours(hook: str) -> list[tuple[str, list[str]]]:
     """The one way a hook runs on every OS: its bash launcher."""
     bash = _bash()
     return [("sh", [bash, str(HOOKS / f"{hook}.sh")])] if bash else []
+
+
+def _policy():
+    """The shipped workflow_policy module, loaded from the bundle as the hooks load it."""
+    spec = importlib.util.spec_from_file_location("bundle_workflow_policy", HOOKS / "workflow_policy.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 class _Workspace:
@@ -320,8 +329,215 @@ def _case_execution_gate(ws: _Workspace, run) -> None:
                     "a scope named through an in-root link matches the path the plan wrote")
         alias.unlink()
         execution.write_text(json.dumps({"status": "active", "plan_id": "p1", "scope": ["core/a.py", "tests/"]}), encoding="utf-8")
+    execution.write_text(json.dumps({"status": "active", "plan_id": "p1", "scope": ["core/a.py", "tests/"]}), encoding="utf-8")
+    config = ws.project / ".workflow" / "config.json"
+    config.write_text(json.dumps({"commands": {"verify_test_commands": ["python tests/run.py"]}}), encoding="utf-8")
+    bash_ev = lambda cmd: {"session_id": "c1", "cwd": str(ws.project), "hook_event_name": "PreToolUse",
+                           "tool_name": "Bash", "tool_input": {"command": cmd}}
+    blocked_test_cmds = (
+        "python tests/run.py",
+        "python3 ./tests/run.py --only manifest",
+        "pytest",
+        "pytest tests/a.py",
+        "python -m pytest -k foo",
+        "npm test",
+        "npm run test:unit",
+        "php artisan test",
+        "cargo test",
+        "cd tests && pytest 2>&1",
+        "CI=1 env FOO=2 npx vitest run",
+        "echo x > >(pytest)",
+        "echo $(pytest)",
+        'echo "$(python -m pytest)"',
+        "echo `npm test`",
+        "git status; $(pytest)",
+        "(pytest)",
+        r"vendor\bin\phpunit",
+        r".\venv\Scripts\pytest.exe tests\a.py",
+        "&pytest",
+        "&\tpytest",
+        r"& 'C:\venv\Scripts\pytest.exe'",
+        "pytest > out.txt",
+        # One of each new shape through the launcher; the rest of the matrix runs in process below.
+        "uv run python tests/run.py",
+        "cd web; if ($?) { npm test }",
+        "bash <<'EOF'\npytest\nEOF",
+    )
+    blocked_in_process = (
+        # Launchers and wrappers, with their own options, down to the command they run.
+        "uv run python tests/run.py",
+        "uv run --locked --extra e2e pytest",
+        "uv --directory . run -m pytest",
+        "poetry run python tests/run.py",
+        "npx --yes jest@29",
+        "npm exec -- vitest run",
+        "nohup pytest",
+        "time -p pytest",
+        "timeout -s KILL 60 pytest",
+        "timeout --signal=KILL -k 5 60 uv run pytest",
+        "python -W ignore -X dev -m pytest",
+        "python -u -W ignore tests/run.py",
+        # Shell payloads.
+        "bash -c 'pytest'",
+        "bash -o pipefail -lc 'cd tests && pytest | tail -5'",
+        "nohup sh -c \"bash -c 'npm test'\"",
+        "cmd /c npm test",
+        "pwsh -NoProfile -Command pytest -x",
+        "eval 'pytest'",
+        # A here-document runs when a shell reads it or its delimiter is unquoted.
+        "bash <<'EOF'\npytest\nEOF",
+        "cat <<'EOF' | sh\npytest\nEOF",
+        "cat <<EOF\nresult: $(pytest)\nEOF",
+        "cat <<'EOF'\ndon't\nEOF\npytest",
+        "echo $((1<<2))\npytest",
+        # An informational flag exempts its own command only.
+        "python tests/run.py --list; pytest",
+        "py -3 tests/run.py",
+        "python -mpytest",
+        "py -Bm pytest",
+        # Shell keywords and blocks, PowerShell's included.
+        "cd web; if ($?) { npm test }",
+        "if ($LASTEXITCODE -eq 0) {npm test} else { exit 1 }",
+        "Get-ChildItem | ForEach-Object { pytest $_ }",
+        "if true; then pytest; fi",
+        "for f in a b; do pytest $f; done",
+        "{ pytest; }",
+        "! pytest",
+        "echo ${x}; { echo ${x}; pytest; }",
+        # Package managers and build tools with their own options.
+        "pnpm vitest run",
+        "pnpm -r test",
+        "pnpm --filter web test",
+        "yarn jest",
+        "yarn workspace web test",
+        "npm --prefix web test",
+        "npm run --silent test",
+        "mvn -q clean test",
+        "gradle :app:test",
+        "cargo +nightly test",
+        "go -C sub test ./...",
+        # Text that only looks like data.
+        "x=(a b); pytest",
+        "x=($(pytest))",
+        "$x = @(npm test)",
+        "pip install \\\n  pytest\npytest",
+        "cd C:\\proj\\\npytest",
+        "# note \\\npytest",
+        "cat <<'EOF' \\\n| bash\npytest\nEOF",
+        "bash <<< 'pytest'",
+        "pytest -v",
+        # A comment ends at its line, whatever it holds; `#` inside a word or quotes is text.
+        "# don't run all\npytest",
+        "echo hi # note \\\npytest",
+        "echo a;# it's\nnpm test",
+        "cat <<'EOF' # it's\nx\nEOF\npytest",
+        "bash -c '# x\npytest'",
+        "echo a#b; pytest",
+        "echo ${x#y}; pytest",
+        "echo \"# a\"; pytest",
+        "echo '#'; pytest",
+        "x=$# ; pytest",
+    )
+    for blocked_cmd in blocked_test_cmds:
+        code, _, _ = run(bash_ev(blocked_cmd))
+        assert_true(code == 2 and "Direct project test command blocked" in ws.last_stderr,
+                    f"active execute blocks direct test runner {blocked_cmd!r}: rc={code} {ws.last_stderr[:200]!r}")
+    run_sh = (ws.project / ".workflow" / "run.sh").as_posix()
+    for allowed_cmd in (
+        f"bash '{run_sh}' test --session '{ws.main_id}' --task 'python tests/run.py --only manifest'",
+        f"&'bash' '{run_sh}' test --session '{ws.main_id}' --task 'python tests/run.py --only manifest'",
+        "python tools/maintain/gen_manifest.py",
+        "npm run build",
+        "echo 'pytest'",
+        "echo '$(pytest)'",
+        "echo $(git rev-parse HEAD)",
+        "grep pytest core/a.py",
+        "python -c 'print(\"pytest\")'",
+        "git status",
+        "python tests/run.py --list",
+        "pip install -U \\\n  pytest pytest-cov",
+        "cat > notes.md <<'EOF'\npytest\ndon't run npm test\nEOF",
+    ):
+        code, _, _ = run(bash_ev(allowed_cmd))
+        assert_true(code == 0, f"active execute allows non-test or run.sh test {allowed_cmd!r}: rc={code} {ws.last_stderr[:200]!r}")
+    allowed_in_process = (
+        "uv run python tests/run.py --help",
+        "pytest --version",
+        "pytest --collect-only tests",
+        "command -v pytest",
+        "test -f core/a.py",
+        "uv run --locked python tools/maintain/gen_manifest.py --check",
+        "nohup npm run build",
+        "bash -c 'echo pytest'",
+        "bash scripts/build.sh",
+        "cat > notes.md <<'EOF'\npytest\ndon't run npm test\nEOF",
+        "cat <<-EOF\n\tpytest (npm test)\n\tEOF",
+        "echo \"$(cat <<'EOF'\nrun (pytest), \"npm test\"; don't\npytest\nEOF\n)\"",
+        "python - <<'EOF'\npytest = 1\nEOF",
+        "pip install -U \\\n  pytest pytest-cov",
+        "npm install --save-dev `\n  jest",
+        "deps=(\n  pytest\n  jest\n)",
+        "declare -a deps+=(\npytest\n)\necho done",
+        "$deps = @(\n  'pytest',\n  \"jest\"\n)",
+        "echo { pytest }",
+        "if ($?) { npm run build }",
+        "yarn add jest",
+        "pnpm add -D vitest",
+        "npm --prefix web run build",
+        "mvn -q package",
+        "gradle build -x test",
+        "pytest -h",
+        "pytest -V",
+        "go test -list .",
+        "cat <<< 'pytest'",
+        "# run; pytest later\necho a",
+        "echo a # then pytest; npm test",
+        "# don't\ncat <<'EOF'\npytest\nEOF",
+        "npm run build # pytest | npm test",
+        "echo a \\\n  b # x\necho c",
+    )
+    # The launcher hands the hook a payload whatever the command is, so each further shape is
+    # judged by the function the hook calls, without a bash process per command.
+    policy = _policy()
+    ctx = {"root": str(ws.project), "home": str(ws.home), "is_bash": lambda word: word == "bash"}
+    for command in blocked_in_process:
+        refusal = policy.execute_test_refusal(command, str(ws.runtime), ctx)
+        assert_true(refusal and refusal[0] == "execute_direct_test", f"active execute blocks {command!r}: {refusal}")
+    for command in allowed_in_process:
+        refusal = policy.execute_test_refusal(command, str(ws.runtime), ctx)
+        assert_true(refusal is None, f"active execute allows {command!r}: {refusal}")
+    # A prefix the project lists as a test is refused whatever it is called; the refusal names
+    # the key for commands that are not tests, and that key frees the direct call.
+    manifest_cmd = "python tools/maintain/gen_manifest.py"
+    script_cmd = "./scripts/test.sh"
+    config.write_text(json.dumps({"commands": {"verify_test_commands": [manifest_cmd, script_cmd, "py -3 tools/other.py", "py -3"]}}), encoding="utf-8")
+    listed_as_tests = (manifest_cmd + " --check", script_cmd + " unit", "py -3 tools/other.py", "python tools/other.py -x")
+    for listed in listed_as_tests:
+        code, _, _ = run(bash_ev(listed))
+        assert_true(code == 2 and "commands.verify_untargeted_commands" in ws.last_stderr,
+                    f"a listed test prefix is refused with the way out {listed!r}: rc={code} {ws.last_stderr[:400]!r}")
+    code, _, _ = run(bash_ev("test -f core/a.py"))
+    assert_true(code == 0, f"the shell builtin `test` is not the listed test.sh, got {code}")
+    code, _, _ = run(bash_ev("python tools/build.py"))
+    assert_true(code == 0, f"a bare `py -3` entry does not cover every Python command, got {code}")
+    config.write_text(json.dumps({"commands": {
+        "verify_test_commands": ["python tests/run.py"],
+        "verify_untargeted_commands": [manifest_cmd, manifest_cmd + " --check"]}}), encoding="utf-8")
+    for freed in (manifest_cmd, manifest_cmd + " --check"):
+        code, _, _ = run(bash_ev(freed))
+        assert_true(code == 0, f"an untargeted command runs directly {freed!r}: rc={code} {ws.last_stderr[:200]!r}")
+    direct_refusals = len(blocked_test_cmds) + len(listed_as_tests) + 1  # +1: the warned row below
+    config.write_text(json.dumps({"policies": {"enforcement": "warn"}, "commands": {"verify_test_commands": ["python tests/run.py"]}}), encoding="utf-8")
+    code, out, _ = run(bash_ev("pytest"))
+    assert_true(code == 0 and "EXECUTION GATE: warn" in out and "Direct project test command blocked" in out,
+                f"warn mode reports direct test without blocking: rc={code} {out[:160]!r}")
+    config.write_text(json.dumps({"commands": {"verify_test_commands": ["python tests/run.py"]}}), encoding="utf-8")
+
     execution.write_text(json.dumps({"status": "implemented", "plan_id": "p1", "scope": ["core/a.py"]}), encoding="utf-8")
     assert_true(write(str(ws.project / "docs" / "x.md")) == 0, "a closed execution no longer narrows writes")
+    code, _, _ = run(bash_ev("pytest"))
+    assert_true(code == 0, f"a closed execution no longer blocks direct tests, got {code}")
+    config.unlink()
 
     commit = {"session_id": "c1", "cwd": str(ws.project), "hook_event_name": "PreToolUse",
               "tool_name": "Bash", "tool_input": {"command": "git -C . commit -m 'x'"}}
@@ -355,7 +571,7 @@ def _case_execution_gate(ws: _Workspace, run) -> None:
     rules = [r["rule"] for r in rows]
     assert_true(
         rules.count("commit_unapproved") == 5 and rules.count("outside_scope") == 1
-        and rules.count("outside_root") >= 2,
+        and rules.count("outside_root") >= 2 and rules.count("execute_direct_test") == direct_refusals,
         f"each refusal is one row, under the rule that refused: {rules}",
     )
     scope_row = next(r for r in rows if r["rule"] == "outside_scope")
@@ -378,6 +594,10 @@ def _case_execution_gate(ws: _Workspace, run) -> None:
     code, out, _ = run({"session_id": "c1", "cwd": str(ws.project), "tool_name": "Write",
                         "tool_input": {"file_path": other}})
     assert_true(code == 0 and not out.strip(), "intentional off remains silent and allows")
+    execution.write_text(json.dumps({"status": "active", "plan_id": "p1", "scope": ["core/a.py"]}), encoding="utf-8")
+    code, out, _ = run(bash_ev("pytest"))
+    assert_true(code == 0 and not out.strip(), "intentional off also skips active-execute direct test blocking")
+    execution.write_text(json.dumps({"status": "implemented", "plan_id": "p1", "scope": ["core/a.py"]}), encoding="utf-8")
     skips = ws.runtime / "gate-skips.jsonl"
     off_rows = [json.loads(line) for line in skips.read_text(encoding="utf-8").splitlines()]
     assert_true(off_rows[-1]["reason"] == "enforcement_off", "intentional off has an explicit observation")
@@ -435,9 +655,10 @@ def _case_execution_gate(ws: _Workspace, run) -> None:
     gate_blocks = checks["gate_blocks"]
     assert_true(
         gate_blocks["status"] == "ok" and gate_blocks["total"] == len(rows)
-        and gate_blocks["warned"] == 1 and gate_blocks["blocked"] == len(rows) - 1
+        and gate_blocks["warned"] == 2 and gate_blocks["blocked"] == len(rows) - 2
         and gate_blocks["by_rule"]["commit_unapproved"] == 5
         and gate_blocks["by_rule"]["outside_scope"] == 1
+        and gate_blocks["by_rule"]["execute_direct_test"] == direct_refusals
         and gate_blocks["by_hook"]["execution-gate"] == len(rows),
         f"doctor summarizes gate-blocks.jsonl accurately: {gate_blocks}",
     )

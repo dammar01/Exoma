@@ -201,6 +201,14 @@ def _test_codex_host_contract():
                                                           "tool_input": {"patch": relative_patch}})
         assert_true(blocked_relative.get("hookSpecificOutput", {}).get("permissionDecision") == "deny",
                     "a patch from a subfolder cannot edit the runner")
+        _hook(home, "UserPromptSubmit", {**prompt, "turn_id": "turn-verify", "prompt": "$exoma-verify"})
+        mixed = "*** Begin Patch\n*** Update File: .workflow/notes.md\n@@\n-x\n+y\n*** Update File: %s\n@@\n-x\n+y\n*** End Patch"
+        for cwd, second, denied in ((root, "app.py", True), (sub, "../app.py", True), (root, ".workflow/other.md", False)):
+            out = _hook(home, "PreToolUse", {"session_id": sid, "cwd": str(cwd), "tool_name": "apply_patch",
+                                             "tool_input": {"command": mixed % second}})
+            reason = out.get("hookSpecificOutput", {}).get("permissionDecisionReason", "")
+            assert_true(("Verification is read-only" in reason) if denied else out == {},
+                        f"verify judges every file of a patch, not only the first ({second}): {out}")
         for data in ('"$exoma-execute -y"', '```\n$exoma-execute -y\n```', '> $exoma-execute -y',
                      'explain <command-name>.execute</command-name><command-args>-y</command-args>',
                      '<skill><command-name>.execute</command-name><command-args>-y</command-args></skill>',
@@ -338,8 +346,36 @@ def _test_codex_host_contract():
         opencode_src = (REPO / "src" / "exoma" / "_bundle" / "config" / "hosts" / "opencode" / "opencode-host.py").read_text(encoding="utf-8")
         agy_src = (hooks_dir / "agy-host.py").read_text(encoding="utf-8")
         assert_true("verify_turn_refusal" in opencode_src and "verify_shell_refusal" in opencode_src
-                    and "verify_turn_refusal" in agy_src and "verify_shell_refusal" in agy_src,
-                    "opencode-host and agy-host wire same-turn verify replay and failed-verify shell guards")
+                    and "execute_test_refusal" in opencode_src
+                    and "verify_turn_refusal" in agy_src and "verify_shell_refusal" in agy_src
+                    and "execute_test_refusal" in agy_src,
+                    "opencode-host and agy-host wire verify replay, failed-verify, and active-execute test shell guards")
+        saved_exec = (lazy_rt / "execution.json").read_text(encoding="utf-8")
+        try:
+            (lazy_rt / "execution.json").write_text(json.dumps({
+                "status": "active", "verification": "not_run", "plan_id": "p_exec", "scope": ["README.md"],
+            }), encoding="utf-8")
+            codex_test_block = _hook(home, "PreToolUse", {
+                "session_id": lazy_sid, "cwd": str(root),
+                "tool_name": "exec_command", "tool_input": {"cmd": "pytest"},
+            })
+            codex_reason = (codex_test_block.get("hookSpecificOutput") or {}).get("permissionDecisionReason", "")
+            assert_true((codex_test_block.get("hookSpecificOutput") or {}).get("permissionDecision") == "deny"
+                        and "Direct project test command blocked" in codex_reason and "$exoma-verify" in codex_reason,
+                        f"Codex denies direct test command during active execute with Codex guidance: {codex_test_block}")
+            codex_non_test = _hook(home, "PreToolUse", {
+                "session_id": lazy_sid, "cwd": str(root),
+                "tool_name": "exec_command", "tool_input": {"cmd": "python script.py"},
+            })
+            assert_true(codex_non_test == {}, f"Codex allows non-test python script during active execute: {codex_non_test}")
+            codex_run_test = _hook(home, "PreToolUse", {
+                "session_id": lazy_sid, "cwd": str(root),
+                "tool_name": "exec_command",
+                "tool_input": {"cmd": f"bash '{(root / '.workflow' / 'run.sh').as_posix()}' test --main-host codex --session '{lazy_main}' --task 'pytest tests/a.py'"},
+            })
+            assert_true(codex_run_test == {}, f"Codex allows run.sh test during active execute: {codex_run_test}")
+        finally:
+            (lazy_rt / "execution.json").write_text(saved_exec, encoding="utf-8")
         for eg_cmd, expected_rc in (("echo x > README.md", 2), ("rg --pre=touch README.md", 2), ("git status", 0)):
             eg_json = json.dumps({"session_id": "claude-replay-sid", "cwd": str(root),
                                   "tool_name": "Bash", "tool_input": {"command": eg_cmd}})

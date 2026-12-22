@@ -3,8 +3,8 @@
 ## Setup and runtime errors
 
 Start with `doctor` (`/.doctor`, or the runner call in the [reference](../reference.md#command)) and
-read its recommended fixes. The common cases are in the [README
-troubleshooting table](../../README.md#quick-start); commands and their options are in the
+read its recommended fixes. The common cases are in the [installation
+guide](../installation.md#when-something-is-wrong); commands and their options are in the
 [reference](../reference.md#command).
 
 | Symptom | What to do |

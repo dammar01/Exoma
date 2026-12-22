@@ -13,7 +13,7 @@ authoritative home.
 | **Architecture** | [architecture/](architecture/README.md) — verified request flow, execution governance, browser pipeline, and storage boundaries |
 | **Runtime reference & contracts** | [reference.md](reference.md) (authoritative commands, config, jobs, hosts, sessions) · [runtime-contracts.md](runtime-contracts.md) (enforced vs. non-enforced config keys) |
 | **Known limitations** | [limitations.md](limitations.md) — epistemic, host/provider, security, and operational boundaries |
-| **Evaluation & metrics** | [evaluation/metrics.md](evaluation/metrics.md) — implemented metric categories, versioned registry, and interpretation limits |
+| **Evaluation & metrics** | [evaluation/metrics.md](evaluation/metrics.md) — implemented metric categories, versioned registry, and interpretation limits · [evaluation/verify-followup.md](evaluation/verify-followup.md) — the verification follow-up experiment and its receipts |
 | **Contributing & development** | [CONTRIBUTING.md](../CONTRIBUTING.md) (external contributor guide) · [development.md](development.md) (maintainer workflow, Exoma ↔ agent-workflow relationship, release staging) |
 | **Background & history** | [why-not-subagent.md](why-not-subagent.md) · [CHANGELOG.md](../CHANGELOG.md) · [releases/](releases/) · [roadmap.md](roadmap.md) (deferred backlog, non-binding) |
 

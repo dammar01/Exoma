@@ -5,11 +5,10 @@
 Follow the [installation guide](../installation.md); it also covers upgrading and
 uninstalling, and [installation.md](installation.md) helps you choose a mode. In short:
 
-1. Clone the repository to a permanent location.
+1. Install the `exoma` package with uv, pipx or pip.
 2. Run the global install once per machine. Choose the host whose CLI you use: Claude Code,
-   Agy, Codex, OpenCode, or all four. The install also sets up the secondary agent. Its
-   boundary depends on the provider: `opencode` prevents writes and secret-file reads; `codex`
-   and `claude` prevent writes but do not confine reads; `agy` only detects writes afterwards.
+   Agy, Codex, OpenCode, or all four. The install also sets up the secondary agent; what it
+   can read and write depends on the provider ([security](../security.md)).
 3. Run `/.init` once per project, on your own machine (`/.upgrade` when the project already
    has a `.workflow/`). The generated `.workflow/` contains
    absolute paths from your machine, so it is never committed or shared.

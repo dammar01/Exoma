@@ -310,11 +310,10 @@ def _check_runners() -> list[tuple[str, list[str]]]:
 def _check_verify_lane() -> None:
     """A pending verify opens exactly what skills/verify.md needs before the run.
 
-    The skill has main_agent pick tests from the diff and read the test allowlist before
-    `.workflow/run verify`, while the gate blocks Read and Bash: without this lane the step
-    the skill demands was the one the gate refused. The lane is the diff's file names, the
-    config, and this session's tests.json; a pipe, a patch, or a source file stays blocked,
-    and no other delegated command gets the lane.
+    The skill has main_agent inspect policy via `verify-prepare`, pick tests from file-name
+    diffs, and write this session's `tests.json` before `.workflow/run verify`, while the gate
+    blocks direct Read of `.workflow/config.json`, `tests.json`, or source files, as well as
+    pipes/patches; no other delegated command gets the lane.
     """
     for label, command in _check_runners():
         base = Path(tempfile.mkdtemp(prefix=f"gate-check-{label.replace(':', '-')}-"))
@@ -341,7 +340,10 @@ def _check_verify_lane() -> None:
                     capture_output=True, timeout=60,
                     **no_console(),
                 )
+                stderr[0] = done.stderr
                 return done.returncode
+
+            stderr = [""]
 
             def arm(intent: str) -> None:
                 (session / "runtime" / "delegated.marker").write_text(json.dumps({"command": intent}), encoding="utf-8")
@@ -354,9 +356,6 @@ def _check_verify_lane() -> None:
                 ("Bash", {"command": "git diff --cached --name-status"}),
                 ("Bash", {"command": "bash .workflow/run.sh verify 't' 'm1'"}),
                 ("Bash", {"command": "bash .workflow/run.sh verify-prepare --session 'm1'"}),
-                ("Read", {"file_path": str(config)}),
-                ("Read", {"file_path": ".workflow/config.json"}),
-                ("Read", {"file_path": str(tests_json)}),
                 ("Write", {"file_path": str(tests_json), "content": "{}"}),
                 ("PowerShell", {"command": "git diff --name-only HEAD"}),
             ]
@@ -372,6 +371,9 @@ def _check_verify_lane() -> None:
                 ("Bash", {"command": "git diff HEAD"}),
                 ("Bash", {"command": "git show HEAD"}),
                 ("Bash", {"command": "cat .workflow/config.json"}),
+                ("Read", {"file_path": str(config)}),
+                ("Read", {"file_path": ".workflow/config.json"}),
+                ("Read", {"file_path": str(tests_json)}),
                 ("Read", {"file_path": str(project / "src" / "app.py")}),
                 ("Read", {"file_path": str(other_tests)}),
                 ("Grep", {"pattern": "x"}),
@@ -381,6 +383,9 @@ def _check_verify_lane() -> None:
             for tool, tool_input in blocked:
                 code = exit_code(tool, tool_input)
                 assert_true(code == 2, f"[{label}] verify lane must still block {tool} {tool_input}; exit {code}")
+            code = exit_code("Write", {"file_path": str(project / "src" / "app.py"), "content": "x"})
+            assert_true(code == 2 and "Verification is read-only" in stderr[0],
+                        f"[{label}] a project write under verify is refused with its own reason; exit {code} {stderr[0][:200]!r}")
 
             # Another delegated intent gets no lane.
             arm("plan")

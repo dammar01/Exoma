@@ -394,7 +394,7 @@ def build_prompt(
                 *header,
                 *changed_block,
                 *sidecar_block,
-                "[CONSTRAINTS — full evidence protocol in AGENTS.md (global provider instructions); anchors only here]",
+                "[CONSTRAINTS — full evidence protocol in your global provider instructions; anchors only here]",
                 "- read-only evidence; grounded claims need file:line; unproven numbers/deps → `assumptions`; DB/MCP findings → `external`",
                 worker_constraint,
                 ANCHOR_PATH_RULE,
@@ -435,7 +435,7 @@ def build_prompt(
                 *changed_block,
                 *sidecar_block,
                 *(_e2e_evidence_block(e2e_evidence) if e2e_evidence else []),
-                "[CONSTRAINTS — severity definitions in AGENTS.md 'Verify Routing'; the routing table itself is inline below]",
+                "[CONSTRAINTS — severity definitions in your global provider instructions ('Verify Routing'); the routing table itself is inline below]",
                 "- report only: no file writes, no user questions (main_agent's domain)",
                 "- verify ONLY the changed files above and their consumers (blast radius); no scope expansion",
                 ANCHOR_PATH_RULE,
@@ -734,7 +734,7 @@ def _reasoning_format() -> list[str]:
         # one asked for a bare `claim + file:line` — and the anchor extractor only ever
         # read brackets, so the section the contract defines BY its evidence was the one
         # section whose evidence never reached `meta.claims[].refs`.
-        "- <claim> [file:line] (WAJIB evidence; no file:line → do not put here; put meta/process/sidecar notes in scope_covered)",
+        "- <claim> [file:line] (REQUIRED evidence; no file:line → do not put here; put meta/process/sidecar notes in scope_covered)",
         "",
         "durable_facts:",
         "- [config|pattern|invariant] <fact that persists across code changes> [file:line] | none",

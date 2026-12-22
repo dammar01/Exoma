@@ -14,9 +14,10 @@ proxy fails or for a small slice that needs high precision.
 ### 1. A native subagent spends the primary agent's quota
 
 A native subagent runs on the same Claude account as the primary agent. Everything it reads is
-billed to that quota, even though its context is separate. The second agent runs on another
-provider's subscription (`codex`, `opencode`, or `agy`), so bulk reading does not draw from the
-Claude quota at all.
+billed to that quota, even though its context is separate. With `codex`, `opencode`, or `agy` as
+the second agent, the reading runs on another provider's subscription and does not draw from the
+Claude quota at all. `claude` can also be the second agent; it then draws on whichever Claude
+account its CLI is signed in to, usually the same one, and this reason does not apply.
 
 Measured on the maintainer's machine on 2026-10-25, from local Claude Code transcripts (26
 project folders) and the `usage.jsonl` of 15 projects:
@@ -81,4 +82,7 @@ second agent. Doing the map with native subagents and then verifying it again pa
 
 - One maintainer, one machine, daily work on private projects; not a general result.
 - The proxy rows include calls from earlier releases of the same runtime.
-- No controlled comparison of the same task with and without native subagents exists.
+- No controlled comparison of the same task with and without native subagents exists. The paired
+  runs of plain Claude Code against Claude Code with Exoma do not fill that gap: in the
+  one-turn set the plain runs were allowed subagents and started none
+  ([results](evaluation/metrics.md#companion-evidence-in-agent-workflow)).

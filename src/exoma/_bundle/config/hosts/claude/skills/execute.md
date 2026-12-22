@@ -38,13 +38,13 @@ Use `targeted` for a bounded change, `integration` when a value or action crosse
 boundary, and `full` when affected callers cannot be bounded or project policy requires it.
 The runtime runs only targeted commands (a test file or a selector; exact `untargeted_commands`
 such as typecheck/lint): a whole suite under `full` is an obligation due `release` that the
-user runs manually, never a command `run.sh test` or {{CMD:verify}} executes.
+user runs manually, never a command `run.sh test`, {{CMD:verify}}, or plain shell executes.
 Use `none` with a reason for a change requiring no behavior test. When a behavior needs a
 test and none exists, record that behavior as an open obligation. Identify each obligation
 by a stable ID, the behavior, when it is due (verify or release), and all exact commands
 needed as evidence. Include a known removed assertion until equivalent coverage is established.
-Run the useful early tests now and report what still needs checking at verify.
-Run the project's tests through the runtime, not a plain shell call:
+Early tests during execute are optional — defer them to {{CMD:verify}} unless a targeted early check is needed.
+Never invoke a project test runner or full suite directly via plain shell (the execution gate blocks direct test commands while active). When running an early targeted test, route it through the runtime:
   bash '<work_dir>/.workflow/run.sh' test{{MAIN_HOST_OPTION}} --session '<MAIN_SESSION_ID>' --task '<allowlisted command>'
 (one command, or a JSON list of up to 5; same allowlist as {{CMD:verify}}: `commands.verify_test_commands`).
 The runtime records each pass with a reuse identity: during an execution, the content of the files
@@ -75,4 +75,4 @@ Output `[EXECUTION RESULT] files_changed | confidence | uncertainties | verifica
 `"done"` | `"finished"` | `"working"` | `"succeeded"` | `"fixed"` | `"works now"` | `"safe now"` | `"tests pass"` (when not run) | ✅ as completion marker — in any language. Use `"implemented, not yet verified"`.
 
 ### Enforcement (`policies.enforcement` = hybrid|warn|off)
-Runtime checks proceed plan + user `-y` token (`execute-begin`), host write gate blocks out-of-scope/out-of-root Edit/Write, `git commit` requires explicit commit request, and host completion guard warns on `[EXECUTION RESULT]` fields claiming more than `not_run` (prose wording stays your responsibility).
+Runtime checks proceed plan + user `-y` token (`execute-begin`), host write gate blocks out-of-scope/out-of-root Edit/Write, host shell gate blocks direct project test runners while execution is active (route targeted tests through `run.sh test` or defer to {{CMD:verify}}), `git commit` requires explicit commit request, and host completion guard warns on `[EXECUTION RESULT]` fields claiming more than `not_run` (prose wording stays your responsibility).

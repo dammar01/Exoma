@@ -1,4 +1,4 @@
-# Exoma v1.4.2
+# Exoma v1.4.3
 
 Standalone orchestration runtime for a two-agent workflow, installed as the `exoma` Python
 package and CLI. No third-party dependencies. Forked from agent-workflow 3.9.0.
@@ -11,7 +11,7 @@ the package, `src/exoma/` in the repository.
 Two roles, strictly separated:
 
 - **main_agent** — the agent you use (Claude Code, Agy, Codex CLI, or OpenCode). Orchestrator, user interface, and the **only** one allowed to write files.
-- **second_agent** — the selected provider (OpenCode, Codex, Agy, or Claude Code), a **read-only** evidence gatherer by role. Not the final answer. Only OpenCode enforces that boundary; each provider's write boundary differs, see [Security](security.md).
+- **second_agent** — the selected provider (OpenCode, Codex, Agy, or Claude Code), a **read-only** evidence gatherer by role. Not the final answer. How far that is enforced depends on the provider: OpenCode, Codex and Claude Code calls cannot write, Agy writes are only detected afterwards, and only OpenCode also denies secret-file reads. See [Security](security.md).
 
 Terms: `main_agent` and `second_agent` are the identifiers the runtime, hooks, skills and
 JSON fields use. Prose elsewhere may say *primary agent* and *second agent* (or *secondary
@@ -130,7 +130,7 @@ git --version
 
 ---
 
-## Install (v1.4.2)
+## Install (v1.4.3)
 
 ### New team member — full sequence from scratch
 
@@ -758,11 +758,12 @@ during `/.execute`. A real marker still binds subagents: their gather calls go t
 
 Before agent-workflow 3.8.0, `intent-gate-set` read the prompt from the `user_prompt` field, which Claude Code never
 sends (the field is `prompt`). As a result the runtime gate was never active and only the
-prompt layer worked. Since that fix, in auto-intent mode `intent-gate-check`
+prompt layer worked. Since that fix, in both intent modes, `intent-gate-check`
 actually blocks gather tools after a prompt that names a delegated command until
 the selected result has been acknowledged; the escape is still `WORKFLOW_LOCAL_MODE=1` or `local_mode.flag`.
-Either lifts the gather block only: a Write of the runner scripts or of an escape file is
-refused under both, on every host.
+Either lifts every rule that depends on the marker: the gather block, the `verify_readonly` write
+refusal and, on Claude Code, the `verify_replay` refusal. A Write of the runner scripts or of an
+escape file is still refused under both, on every host, subject to `policies.enforcement` below.
 
 At prompt submission, an explicit command arms the tentative marker: the prefix typed at the start of the prompt
 (`/.analyze ...`, `prefix_regex` in `intent-map.json`) or the slash-command payload
@@ -785,17 +786,23 @@ is judged on its own. A runner path that appears as an argument of another comma
 (`python -c "..." x/.workflow/run.sh`) and `run.ps1` (retired) are still blocked.
 
 The phase and command select the pass rule. During preparation for `verify`, main_agent must select tests
-before delegating, so three things pass: a plain `git diff` or `git -C <dir inside the root> diff` (same word rules as the runner)
+before delegating, so these pass: the plain `verify-prepare` runner call, which returns the effective
+test policy; a plain `git diff` or `git -C <dir inside the root> diff` (same word rules as the runner)
 with `--name-only`, `--name-status`, or `--stat[=N]`, plus optional `--cached`, `--staged`,
 `--relative`, `--no-renames`, `--no-color`, `--`, refs, and paths (other options such as `-p` or
-`--output` are still blocked); Read of `<root>/.workflow/config.json`; Read/Write of
-that session's `sessions/<id>/verify/tests.json`. Dependents can only be inferred from the file
+`--output` are still blocked); Write of that session's `sessions/<id>/verify/tests.json`. A direct
+Read of `<root>/.workflow/config.json` or of `tests.json` is refused until the result is
+acknowledged: `verify-prepare` returns what the selection needs. Dependents can only be inferred from the file
 names in the diff. The `PreToolUse` matcher includes `Write`/`Edit`/`MultiEdit`/`NotebookEdit`:
 writes are not gathering, so they pass the pre-flight gate (the execution gate still judges
-them). The one exception is a write to the `.workflow/{run,check,inspect}` runner scripts (any
-extension), refused **whether or not a marker is pending**: the runner is the one command the
+them), with two exceptions. While a `verify` or `verify-browser` marker is armed, a write inside
+the project root but outside `.workflow/` is refused (`verify_readonly`). A write to an escape
+file or to the `.workflow/{run,check,inspect}` runner scripts (any
+extension) is refused **whether or not a marker is pending**: the runner is the one command the
 gate lets through, so a runner rewritten between delegations would pass the next armed gate as a
-free command. `/.upgrade` regenerates the runner; nothing else writes it.
+free command. `/.upgrade` regenerates the runner; nothing else writes it. On Claude Code this hook
+does not read `policies.enforcement`. On Agy, Codex and OpenCode one hook carries both gates, so
+`warn` only reports these refusals and `off` disables them.
 The hook is tested through the `.sh` launcher that is actually installed, on Windows through Git Bash and on Linux.
 
 For every `command` in the marker, Read of a skill definition also passes: an absolute path with no
@@ -812,7 +819,9 @@ reads are gated again. `cat <file>` (`type`, `Get-Content`, `gc`) of one such fi
 single-quoted with nothing else on the line, passes like the Read.
 
 Current selections defer project evidence reads, including one-line reads, until the
-main host acknowledges the matching result. The historical two-read quota remains
+main host acknowledges the matching result. The delegated result itself is readable before that:
+once the job is no longer running, a Read (or a single-file `cat`) of `result.json` or
+`output.raw.md` under the bound session's own `logs/` passes. The historical two-read quota remains
 available to legacy tentative markers. For running jobs use the native wait, bound
 inspect, and the [collection controls](runtime-contracts.md#delegation-selection-and-collection-v122).
 
@@ -881,7 +890,7 @@ host keeps only its payload parsing — which of its tools is a `write`, `shell`
 format. A Claude hook that cannot import that
 module (a partial install) exits 0 without acting, like every other state it cannot read.
 
-| Capability | Claude Code | Agy (as calibrated, CASE-029) | Codex CLI | OpenCode |
+| Capability | Claude Code | Agy (as calibrated, CASE-030) | Codex CLI | OpenCode |
 |---|---|---|---|---|
 | Instructions | `~/.claude/CLAUDE.md` block | `~/.gemini/GEMINI.md` block `EXOMA-HOST`, pointing to its rendered `CONTRACT.md` | `~/.codex/AGENTS.md` block `EXOMA-CODEX-HOST`, pointing to `~/.codex/exoma/CONTRACT.md`; separate from the Codex provider block | `~/.config/opencode/AGENTS.md` block `EXOMA-OPENCODE-HOST`; the rendered `~/.config/opencode/exoma/CONTRACT.md` is carried in the system prompt by the plugin (no `read` call); separate from the opencode provider block |
 | Commands | skills + slash commands | `/.<name>` skills | `$exoma-<name>` skills under `~/.codex/skills/`, listed by `/skills` (Codex has no custom command files) | `/exoma-<name>` commands under `~/.config/opencode/commands/`, each running the `exoma-<name>` skill under `~/.config/opencode/skills/`; `/.<name>` and `$exoma-<name>` in a prompt map to workflow commands |
@@ -890,7 +899,7 @@ module (a partial install) exits 0 without acting, like every other state it can
 | Tool gate | `PreToolUse`, exit 2 blocks | `PreToolUse`, `decision: deny` | `PreToolUse`, `permissionDecision: deny`; requires hook trust | plugin `tool.execute.before` throws |
 | Session identity | `SessionStart` + `session_registry.json` | `conversationId` + Agy registry | `SessionStart` + per-thread files under `~/.codex/exoma/sessions/` | first prompt of a session + per-session files under `~/.config/opencode/exoma/sessions/` |
 | End of turn | `Stop`: status guard warns | `Stop`: status guard continues once | `Stop`: status guard warns (`systemMessage`); skipped while `stop_hook_active` | not registered |
-| Graph refresh, task telemetry, statusline | Registered | Not registered | Not registered | Not registered |
+| Graph refresh hook, task telemetry, statusline (the [runtime graph refresh](#runtime-graph-refresh) runs on every host) | Registered | Not registered | Not registered | Not registered |
 
 ### Host profiles and rule labels
 
@@ -990,9 +999,10 @@ Codex host + Codex provider is two separate CLI processes and two separate threa
 
 The Codex host shares `workflow_policy.py` with Claude/Agy. Its adapter reads
 `exec_command`, file-read tools, and `apply_patch` calls and delegates the same pre-flight,
-write-scope and commit decisions. A single-file `cat` or `Get-Content` call can use a precision
-read when the file has at most 200 lines; `sed -n '<start>,<end>p'` and
-`Get-Content -TotalCount <n>` can read a bounded slice. The two-read allowance applies only to legacy markers. New selections defer all project evidence reads until collection.
+write-scope and commit decisions. New selections defer all project evidence reads until
+collection. Only under a legacy marker does the two-read allowance apply: a single-file `cat` or
+`Get-Content` call of a file with at most 200 lines, or a bounded slice through
+`sed -n '<start>,<end>p'` or `Get-Content -TotalCount <n>`.
 The `UserPromptSubmit` event does not expose a prompt-source field; Exoma accepts an
 execute or commit approval only when the explicit command begins the submitted prompt.
 This is weaker provenance than Claude's source field. Codex hooks also require trust,
@@ -1077,7 +1087,7 @@ would: the store is listed in `issues`, so the status is `NOT_READY` and doctor 
 block Exoma wrote is missing or drifted is reported by `exoma install --check`, which the
 fix names.
 
-**Agy's hook contract, as measured** (CASE-029, a draft in agent-workflow). Hooks load from
+**Agy's hook contract, as measured** (CASE-030, a local draft in agent-workflow, not published). Hooks load from
 `~/.gemini/config/hooks.json` and the workspace's `.agents/hooks.json`. Every payload carries
 `conversationId`, `workspacePaths`, `transcriptPath`, `modelName` and `lastUserInput` (the
 user's prompt, undocumented). A resume with `--conversation <id>` keeps the id and does not fire
@@ -1096,7 +1106,7 @@ for `PreInvocation`, `PreToolUse` (matcher `*`) and `Stop`:
 - `PreToolUse`: while `delegated.marker` exists, the pre-flight decision is the Claude gate's
   (`preflight_refusal`, "Pre-flight gate" above): `run_command` is `shell`, the write tools are
   `write`, `read_file`/`view_file`/`view_file_outline`/`view_code_item` are `read` (a precision
-  read passes; Agy gives no `limit`, so the file itself must be ≤ 200 lines), and the listing,
+  read passes only under a legacy marker; Agy gives no `limit`, so the file itself must be ≤ 200 lines, unless the call carries a start and an end line, whose key names are not calibrated against a live payload), and the listing,
   search and `mcp_*` tools are `other`. What Agy may always read is an existing `.md` under
   `~/.gemini/antigravity-cli/{skills,exoma}`. `& ` in front of the command (PowerShell's call
   operator) is dropped before the words are read. `<bash>` is the one the installer names in
@@ -1358,7 +1368,7 @@ Auto-intent is a main_agent prompt contract, not a Python parser feature, and ha
 
 After `[PLAN]`, main_agent appends `[OPTIONS]` containing at most three approaches that stay within scope. Each option includes pros, cons, effort, risk, and evidence attribution; exactly one option is recommended. When only one approach is feasible, alternatives must not be invented.
 
-Second_agent only supplies evidence and reasoning. The runtime does not create or validate the `[OPTIONS]` block.
+Second_agent only supplies evidence and reasoning. The runtime does not write the `[OPTIONS]` block or read it from the reply. It does validate the `options` list that main_agent submits to `plan-record`: one to three entries, each with a `name` and a `minus`, and exactly one recommended. Whether the options are real alternatives is not checked.
 
 <a id="kontrak-lapisan-prompt"></a>
 ### Prompt-layer contracts
@@ -1508,7 +1518,7 @@ The following keys actually change the Python runtime's (or a shipped hook's) be
 | Key | Default | Meaning |
 |---|---|---|
 | `commands.verify_mode` | `"delegated"` | `delegated` = full second_agent verification. `syntax` = local parse check only. Unknown values fall back to `delegated` |
-| `commands.verify_test_commands` | `[]` | test command prefixes the runtime may run for `/.verify` (e.g. `["python tests/run.py", "php artisan test"]`). Empty = no tests run; requested tests are reported as not run. A command under a prefix must name a target (see **Tests in `delegated` mode**) |
+| `commands.verify_test_commands` | `[]` | test command prefixes the runtime may run for `/.verify` (e.g. `["python tests/run.py", "php artisan test"]`). Empty = no tests run; requested tests are reported as not run. A command under a prefix must name a target (see **Tests in `delegated` mode**). The host gates refuse these prefixes in a plain shell while an execution is active, so list tests only |
 | `commands.verify_untargeted_commands` | `[]` | exact commands the runtime may run without a target, such as `npm run typecheck` or `ruff check`. Matched token for token, independent of the prefixes; anything else without a target is refused as a whole suite |
 | `commands.verify_test_timeout_seconds` | `900` | time limit per test command |
 | `commands.verify_reuse_env` | `["WORKFLOW_*", "EXOMA_*", "PYTEST_*", "CI", "NODE_ENV", "APP_ENV"]` | environment variable name patterns hashed into the identity a `run.sh test` pass is reused under |
@@ -1606,7 +1616,7 @@ write tool, and nothing of the user's CLAUDE.md or SessionStart hooks was in con
 no model listing, so the picker offers the bundled list (aliases `opus`, `sonnet`, `haiku`, then
 pinned ids) and accepts any other id typed in.
 
-`codex`, `agy` and `claude` are reported by `doctor` as `not_enforceable` with `trusted: true`: each can read every project file and receive the full process environment — their boundary is the agent's obligation, not runtime enforcement. Choosing `codex` or `agy` needs no variable or config key. The `/.provider` catalog gives each provider a `boundary_warning` (null for opencode) — `providers.provider_boundary_warning`, worded from the provider's `boundary`: codex "can read every file", agy "can read AND write every file" — and the picker quotes it in one confirmation question before applying. Every apply of such a provider, including direct mode (`/.provider <provider> ...`) and `exoma install --provider`, which ask nothing, returns the same text first in `meta.warnings` (the installer prints it as a plan warning). Nothing is refused: the acknowledgement is prompt-level, not runtime-enforced.
+`codex`, `agy` and `claude` are reported by `doctor` as `not_enforceable` with `trusted: true`: each can read every project file and receive the full process environment — their boundary is the agent's obligation, not runtime enforcement. Choosing `codex`, `agy` or `claude` needs no variable or config key. The `/.provider` catalog gives each provider a `boundary_warning` (null for opencode) — `providers.provider_boundary_warning`, worded from the provider's `boundary`: codex "can read every file", agy "can read AND write every file" — and the picker quotes it in one confirmation question before applying. Every apply of such a provider, including direct mode (`/.provider <provider> ...`) and `exoma install --provider`, which ask nothing, returns the same text first in `meta.warnings` (the installer prints it as a plan warning). Nothing is refused: the acknowledgement is prompt-level, not runtime-enforced.
 
 The write side is reported separately. `doctor` writes `checks.second_agent_write_boundary` (`{provider, writes}`) and, only for `writes: unbounded` (`agy`), one additional `WARNING: second_agent provider '<p>' can WRITE ...` in `recommended_fixes` — still not an issue. Every delegated result that reaches the provider stage (success or failure) carries `meta.provider_boundary` (`{reads, writes}`), and for `agy` also `meta.provider_write_warning`.
 
@@ -1675,7 +1685,7 @@ gpt-6-luna low`) skips the picker. A payload without `|` is split on spaces — 
 provider, model id, or effort contains a space — and is then validated exactly like the
 `provider|model|effort|routes` payload.
 
-Reliability keys (v1.4.2):
+Reliability keys (v1.4.3):
 
 | Key | Default | Meaning |
 | --- | --- | --- |
@@ -1854,8 +1864,8 @@ uses delegated mode, an empty allowlist, 900 seconds, and auto-verify false. Inv
 timeout, or boolean values use those defaults with diagnostics; auto-verify requires an
 actual boolean (the string `"false"` is not true). A malformed allowlist permits no commands.
 Preparation is a snapshot: actual verification rechecks policy and claims the request as
-usual. Agents need not read config or pending requests directly; old read exemptions remain
-available for compatibility.
+usual. Agents need not read config or pending requests directly, and while a verify is selected
+the gate refuses those reads.
 
 #### Risk-based test selection
 
@@ -2047,7 +2057,10 @@ So `auto_verify_after_execute: false` does not turn off `/.verify`; it only prev
   skill asks for `commands: []` with that reason, rather than skipping `tests.json`. Gaps written by the runtime (prefix `tests:`: no request,
   unused request, rejected command, crash) are of type `runtime_gap` and cause exit 2;
   the exit 0 allowance for `incomplete` applies only to gaps declared by the agent
-  (`verification_gap`). A command containing control characters (C0 other than tab, DEL) is rejected before
+  (`verification_gap`). Any item in `not_verified` keeps the verdict from `pass`. A check that needs
+  something outside the workspace (a real browser, a live database, a production scheduler) belongs
+  in the optional `supporting_gaps` section instead: the runtime counts it in the assessment
+  (`supporting_gaps`), and it does not change the verdict. A command containing control characters (C0 other than tab, DEL) is rejected before
   it runs; a spawn error becomes a blocking finding; any other exception in this step returns the
   review as is plus a `tests: runtime tests crashed: <tipe>` gap (the request is still consumed).
   While runtime tests run, the job heartbeat is written before each command and every 20 s
@@ -2453,9 +2466,22 @@ Hooks, governed by `policies.enforcement`:
    unsupported quoting retain the conservative regex check; text in those forms can still
    produce a false block. Containment is decided on the path after resolving symlinks and
    junctions; scope accepts either spelling. Shell commands are not parsed for file writes.
+  While an execution is active it also refuses a project test command run by shell (rule
+  `execute_direct_test`, the same on all four hosts): one that starts with a
+  `commands.verify_test_commands` prefix, or a known runner (`pytest`, `npm test`, `cargo test`,
+  `npx vitest`, `yarn jest`, ...). It looks through wrappers and launchers with their options (`nohup`,
+  `timeout -s KILL 60`, `uv run --locked`, `npm --prefix web`), shell keywords and blocks
+  (`if ($?) { npm test }`), `bash -c`/`cmd /c`/`pwsh -Command`,
+  command substitutions, and here-documents a shell reads. Run a targeted test with
+  `run.sh test`, or leave it to `/.verify`. `--help`, `-h`, `--version`, `--list`, `--list-tests` and
+  `--collect-only` pass, as does text in arrays and here-documents no shell reads. Every listed prefix counts as a test: put a generator, typecheck or
+  lint in `commands.verify_untargeted_commands`, which this check does not read. It is a
+  heuristic, not a shell parser: see [Known limitations](limitations.md).
   Every refusal, blocked (`hybrid`) or warned (`warn`), appends one JSON line to
   `runtime/gate-blocks.jsonl` of the bound session: `at`, `hook`, `rule` (`commit_unapproved`,
-  `outside_root`, `outside_scope`), `tool`, `mode`, `exit` (2 or 0) and the active `plan_id`.
+  `outside_root`, `outside_scope`, `execute_direct_test`, `verify_failed_readonly`; from the pre-flight
+  gate, `preflight`, `preflight_quota`, `runner_malformed`, `session_binding`, `runner_write`,
+  `escape_write`, `verify_readonly`, `verify_replay`), `tool`, `mode`, `exit` (2 or 0) and the active `plan_id`.
   The path and the command are not recorded. Writing the line is fail-open: a failure never
   changes the decision.
   If its helper, session binding, workspace, or payload is unavailable, or an exception
@@ -2616,7 +2642,7 @@ Mutable state (`state`/`scope`/`cache`/`runtime`/`logs`) lives under `data/sessi
 The agent-workflow 3.5.x workspace layout (layout 1) stored the contents of `data/` directly in the `.workflow/` root; the runtime still reads it until `upgrade` moves it. Post-move steps (rewrite evidence paths, delete old leftovers, strip config, convert `secrets.json`, prune backups) are recorded in `data/.migration-pending.json`; if any of them fails, the next `upgrade` resumes from that step and `doctor` reports it as `migration incomplete`. A leftover `data.migrating/` whose names collide with the root is refused without moving anything.
 
 Async jobs are stored per user under `<data dir>/storage/jobs/`. The default session ID cache is
-in `<data dir>/storage/main-sessions/` and is separated by a hash of the project root; the mapping to OpenCode
+in `<data dir>/storage/main-sessions/` and is separated by a hash of the project root; the mapping to provider
 session IDs is project-local in `.workflow/data/provider-sessions/`, so the same ID on
 two projects cannot resume each other's provider sessions.
 
@@ -2655,7 +2681,7 @@ After an interrupted bound dispatch, keep `meta.generation`. If no response arri
 Use `delegate-result` to poll or collect an admitted job. To retry admission or recover a
 worker, pass `--request` with that generation and the identical session, command, task,
 model and reuse settings. The runtime attaches if the worker is still alive.
-If the worker is already dead, the same job is recovered once through the old provider thread (opencode, codex, or agy)
+If the worker is already dead, the same job is recovered once through the old provider thread (opencode, codex, agy, or claude)
 with a structured continuation prompt. A second death yields
 `recovery_exhausted`, releases the lock, and does not trigger an automatic loop.
 
@@ -2691,7 +2717,7 @@ session's lock is released, and the new request is processed as a new job. A job
 recovering (has no worker PID yet) and a worker that is alive or stalled are never taken over.
 An identical request still uses the recovery path above.
 
-### Liveness worker (v1.4.2)
+### Liveness worker (v1.4.3)
 
 A live PID does **not** mean it is working. The worker therefore reports a heartbeat together with the age of the output stream, and the job is classified into three states:
 
@@ -2701,7 +2727,7 @@ A live PID does **not** mean it is working. The worker therefore reports a heart
 | `alive-stalled` | stream idle > `idle_stall_seconds` or heartbeat stale > `stall_threshold_seconds` | probe a fresh session |
 | `dead` | PID gone | reap → `worker_died` |
 
-When `alive-stalled`, the runtime sends a PING to a **new OpenCode session**, not the session suspected of hanging. The first probe runs as soon as the stalled status is seen, then repeats per `probe_recheck_seconds` while the job is still stalled. The current source default is `120` seconds, not one minute.
+When `alive-stalled`, the runtime sends a PING to a **new session of the selected provider**, not the session suspected of hanging. The first probe runs as soon as the stalled status is seen, then repeats per `probe_recheck_seconds` while the job is still stalled. The current source default is `120` seconds, not one minute.
 
 The normal `await` path reads `stall_threshold_seconds`, `idle_stall_seconds`, and `probe_recheck_seconds` from the project config. The `exoma check --wait` attach path currently uses the tool defaults for all three and a fixed probe cadence of 120 seconds; project tuning is not yet passed to the attach process.
 
@@ -2724,7 +2750,7 @@ returns, so a later attach reads `error_type` and `next_action`, not a bare mess
 
 The JobManager hard ceiling remains as a safety net: default 5400 seconds, changeable via the env `EXOMA_JOB_MAX_RUNTIME_SECONDS`. A job that exceeds it fails as `job_expired` even if the PID appears alive. A project-local key with the same name does not yet change this value.
 
-Every call that reaches `OpenCodeAdapter` writes a redacted `call.meta.json`
+Every call that reaches a provider adapter writes a redacted `call.meta.json`
 (exit code, duration, timeout, kill method, safe stderr tail, and argv aggregates) to
 `.workflow/data/sessions/<id>/logs/<prompt_id>/`. `verify_mode: syntax` does not create this file.
 
@@ -2732,19 +2758,17 @@ Every call that reaches `OpenCodeAdapter` writes a redacted `call.meta.json`
 
 ## Sessions
 
-`--session` is the single authority for session binding. The first call bootstraps an OpenCode session:
+`--session` is the single authority for session binding. The first call opens a provider thread; the
+runtime takes its id from the CLI's own output and stores it, and later calls resume that thread:
 
-```text
-opencode run <prompt> --print-logs --log-level INFO
-```
+| Provider | Where the id comes from | How a later call resumes |
+| --- | --- | --- |
+| `opencode` | `session.id=ses_...` in the log | `-s <id>` |
+| `codex` | the `thread.started` event | `codex exec --sandbox read-only resume <id>` |
+| `agy` | the `init` event, or agy's server log | `--conversation <id>` |
+| `claude` | the CLI's stream-json events | `--resume <id>` |
 
-The runtime parses `session.id=ses_...` from the log and stores it. Subsequent calls reuse that session:
-
-```text
-opencode run <prompt> -s <provider_session_id>
-```
-
-OpenCode log lines and the model banner are stripped from `content`; the assistant's answer is kept intact.
+CLI log lines, event wrappers and model banners are stripped from `content`; the assistant's answer is kept intact.
 
 ---
 

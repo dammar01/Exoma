@@ -49,6 +49,16 @@ guarantees more than it does.
   hook (it deliberately records no Bash edits), so a script can still write into another
   project. The prohibition on that remains a prompt contract (`CLAUDE.md`). Observed in real
   use.
+- **The direct-test gate is a heuristic.** While an execution is active the host hooks refuse
+  project test commands run by shell, including through common wrappers, launchers and nested
+  shells. A test started another way is not recognised: `make test`, a script file that runs
+  tests, `git bisect run`, `find -exec`, a `case` arm, a PowerShell block after an ordinary
+  command (`foreach { pytest }` in a pipeline, `Measure-Command { npm test }`), `iex 'pytest'`,
+  a command kept in a bash array, an unlisted runner, or a launcher option the gate does not
+  know. In the other direction, some commands that run no test are refused: `cargo test --no-run`,
+  `pytest --fixtures`, `gradle tasks --group test`, and text with escaped quotes such as
+  `"run \"a; pytest -q\""`. The rule against full suites remains
+  a prompt contract where the gate does not reach.
 - **Gate availability cannot be inferred from silence.** Claude execution-gate failures report
   warnings and skip observations when Python can run, including a helper/session fallback.
   Doctor distinguishes configuration from recent failures; an empty log does not prove hooks
@@ -99,8 +109,21 @@ guarantees more than it does.
   `Popen` path, persistence, installer, and process lifecycle are still run locally. Use
   `tools/e2e/e2e.py --full --model <id> [--provider ...]` for a quota-consuming smoke test.
 
+- **A Codex second agent on Windows can miss its sidecars without an error.** Its sandbox can
+  refuse the first commands of a session, usually the read of the facts and knowledge sidecars.
+  A turn that exits normally is reported as `sandbox_unavailable` only when no command succeeded,
+  nothing was cited, and the output carries a known shell-launch error; one that exits with an
+  error is reported when its stderr carries a sandbox sign. A turn in which any later command succeeds
+  passes this check, and nothing in the result says the sidecars were not read
+  ([CASE-037](https://github.com/dammar01/agent-workflow/blob/main/docs/research/real-cases/CASE-037-codex-windows-sandbox-confounds-real-project-runs.yaml)).
+
 ## Operational, telemetry, and workspace limits
 
+- **A `pass` verdict is rare, and `incomplete` does not mean the change is wrong.** Any item the
+  reviewer lists in `not_verified` keeps the verdict from `pass`. In recorded use most
+  `incomplete` runs had a reviewer verdict of `DONE`. Read `not_verified` before acting on the
+  verdict; the counts are in
+  [Evaluation & metrics](evaluation/metrics.md#companion-evidence-in-agent-workflow).
 - **Telemetry is still partial.** Duration, exit code, kill result, prompt/output size, and
   estimated tokens are recorded per call in `call.meta.json`; the number of tool calls and the
   provider's actual tokens are not always available.
@@ -119,8 +142,10 @@ guarantees more than it does.
   contents, not from the stamp.
 - **Graph staleness detection follows a fixed source list.** The runtime fingerprint and the
   Graphify Stop hook scan the same twelve extensions and skip directories; a language outside
-  that list does not mark the graph stale. The Stop hook is a separate Claude layer: under Agy
-  it is not registered, so the graph is not refreshed after an implementing turn.
+  that list does not mark the graph stale. The Stop hook is registered only on Claude Code. On
+  the other hosts the graph is refreshed by the runtime alone, after a passing
+  verify, or after an `execute-end` that changed files with auto-verify off ([Runtime graph refresh](reference.md#runtime-graph-refresh)), so an edit made outside
+  that flow waits for the next such point.
 - **Cross-OS graph paths are not fully normalized yet.** A snapshot built on Windows and then
   read from POSIX/WSL can still produce backslashed candidate paths; refresh the graph
   manually from the active environment if this happens.

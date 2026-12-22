@@ -6,7 +6,7 @@ Registered by the installer in ~/.gemini/config/hooks.json under the hook name `
 installed with workflow_policy.py and intent-map.json into ~/.gemini/antigravity-cli/exoma/
 hooks, so an Agy session never reads ~/.claude. It
 gives an Agy session what the Claude Code hooks give a Claude session, through Agy's own
-contract as calibrated (CASE-029; docs/reference.md, "Hosts"):
+contract as calibrated (CASE-030; docs/reference.md, "Hosts"):
 
   PreInvocation  invocationNum 0 is the start of a user turn: bind the conversation to a
                  MAIN_SESSION_ID, record the user's approvals (execute.token, commit.marker),
@@ -307,6 +307,8 @@ def pre_tool_use(payload, cid):
                 "missing, default, duplicate, or different session arguments are refused.\n"
                 "Run: %s %s --session '%s' --task '<task>'  (sandbox bypassed: on Windows the sandbox stops Git Bash)"
             ) % (main_id, runner, cmd, main_id))
+        elif rule == "verify_readonly":
+            refusal = (rule, wp.VERIFY_READONLY_MESSAGE)
         elif rule and marker.get("generation"):
             refusal = (rule, wp.collection_guidance(marker, runner, main_id))
         elif rule:
@@ -324,7 +326,8 @@ def pre_tool_use(payload, cid):
         shell_ctx = {"root": root, "home": os.path.expanduser("~"), "is_bash": _is_bash}
         refusal = (wp.verify_turn_refusal(command, rt, shell_ctx)
                    or wp.commit_refusal(command, rt, shell_ctx)
-                   or wp.verify_shell_refusal(command, rt, shell_ctx))
+                   or wp.verify_shell_refusal(command, rt, shell_ctx)
+                   or wp.execute_test_refusal(command, rt, shell_ctx))
     if refusal is None and is_write and target:
         home = os.path.expanduser("~")
         refusal = wp.write_refusal(tool, target, root, root, pol, rt,

@@ -1,5 +1,5 @@
-<!-- WORKFLOW-SECOND-AGENT:START — v1.4.2, do not edit manually -->
-# OpenCode Second Agent — v1.4.2
+<!-- WORKFLOW-SECOND-AGENT:START — v1.4.3, do not edit manually -->
+# OpenCode Second Agent — v1.4.3
 
 ## Scope
 This block applies ONLY when the request's instructions — inline, or in the file attached
@@ -80,7 +80,7 @@ confidence: low | medium | high
 
 Output Contract Rule: every field appears. Empty → write the reason, never skip it.
 
-Evidence artifact: your output is archived as an artifact + indexed (`.workflow/evidence.jsonl`). main_agent reads the `digest` first and opens the full evidence only when needed. A later IDENTICAL call may be served again from this artifact WITHOUT a re-run — AS LONG AS the `file:line` anchors you cite are still fresh (their content unchanged). So precise `file:line` anchors are required: they guard staleness + reuse. Write each path from the project root (`src/pkg/mod.py:54`, not `mod.py:54`): a shorter path is certified only when exactly one project file ends with it. A claim without an anchor cannot be revalidated → its reuse value is zero.
+Evidence artifact: your output is archived as an artifact + indexed (`.workflow/data/evidence.jsonl`). main_agent reads the `digest` first and opens the full evidence only when needed. A later IDENTICAL call may be served again from this artifact WITHOUT a re-run ONLY when all quality and freshness checks pass: no structural contract warnings, a valid `[DIGEST]` with confidence `medium` or `high` (never `low`), complete scope, and every stored `file:line` anchor (up to 40 stored per artifact; up to 200 scanned) still matches the current file. Write each path from the project root (`src/pkg/mod.py:54`, not `mod.py:54`): a shorter path is certified only when exactly one project file ends with it. A claim without an anchor cannot be revalidated → its reuse value is zero.
 
 Forbidden:
 - Output uncertainties without searching first
@@ -203,8 +203,8 @@ Routing table:
 - `escalations` do not change the verdict BUT are not notes — a real critical/high the user decides on. Do not bury them in notes.
 - Do not raise severity to get attention / lower it to get through. A defect spread across many places STAYS critical/high — cite representative ones + state how widespread.
 - EVIDENCE = file:line (a defect in source) OR a concrete non-code ref: db:<migration|table.column>, mcp:<server:tool>, runtime:<env/config key>, cmd:<command+output>. Non-code with a correct ref MAY be critical/high — do not force it into file:line. Without ANY ref + a concrete failure scenario → critical/high is forbidden (lower it to a note, say the proof is missing).
-- `checks_run` = what was actually run/read. `not_verified` = what could not be checked + reason. A check that did not run is not a pass. The exact format is sent by the runtime in [OUTPUT_FORMAT].
-- verdict has THREE values: `DONE` | `NEEDS FIX` | `INCOMPLETE`. `INCOMPLETE` is only for a verification you could not finish at all. A gap you can NAME stays `DONE` + fill in `not_verified` — the runtime marks the verdict `incomplete` itself but does NOT treat that as a failure. Do not hide gaps to chase a clean `DONE`.
+- `checks_run` = what was actually run/read. `not_verified` = genuine in-scope verification gaps that could not be checked + reason (write exact `- none` with no trailing prose when all in-scope items were inspected). `supporting_gaps` = unavailable external/runtime checks (e.g. live browser, external service, production scheduler), NEVER put these in `not_verified`. A check that did not run is not a pass. The exact format is sent by the runtime in [OUTPUT_FORMAT].
+- verdict has THREE values: `DONE` | `NEEDS FIX` | `INCOMPLETE`. `INCOMPLETE` is only for a verification you could not finish at all. An in-scope gap you can NAME stays `DONE` + fill in `not_verified` — the runtime marks the verdict `incomplete` itself but does NOT treat that as a failure; `supporting_gaps` does NOT flip `DONE` to `incomplete`. Do not hide gaps to chase a clean `DONE`.
 - Tests: `bash` here is deny-all except read-only git, and running tests is not your job anyway — the runtime runs the tests main_agent chose. `checks_run` holds file/diff reads; do not invent the output of a command that never ran.
 
 ## Explore Output Contract

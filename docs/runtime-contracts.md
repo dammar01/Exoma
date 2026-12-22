@@ -403,7 +403,7 @@ nothing in Python. The list is kept explicit so that "configured" is never mista
 [reference.md, "`.workflow/config.json`"](reference.md#workflowconfigjson).
 
 - `commands.verify_mode` (`delegated` | `syntax`; anything else warns and falls back to `delegated`)
-- `commands.verify_test_commands`, `commands.verify_untargeted_commands`, `commands.verify_test_timeout_seconds`, `commands.verify_reuse_env`, `commands.verify_reuse_files` (`core/evidence/verify_tests.py`)
+- `commands.verify_test_commands`, `commands.verify_untargeted_commands`, `commands.verify_test_timeout_seconds`, `commands.verify_reuse_env`, `commands.verify_reuse_files` (`core/evidence/verify_tests.py`; the host shell gates also read `verify_test_commands`, for `execute_direct_test`)
 - `policies.fact_relevant_limit`, `policies.fact_relevant_limits`, `policies.fact_min_relevance`
 - `policies.fact_recurrence_threshold`, `policies.fact_max_claim_chars`, `policies.fact_max_facts`
 - `policies.enforcement`, `policies.write_allowed_outside_root` (read by the `execution-gate` and `status-guard` hooks and the Agy host wrapper `agy-host.py`, not by Python)
@@ -442,7 +442,7 @@ the bytes it would have to check.
 | `/.verify-browser` interview | The questions happen in main_agent's thread, and only after a draft reports the target unconfigured or unreachable. The runtime only sees the request file written afterwards. |
 | Proxy-failure hard gate | Stopping, printing `[PROXY FAILED]`, and waiting for a yes/no before any local fallback is main_agent behavior after it reads `ok:false`. The runtime returns the failure; it cannot stop main_agent from gathering on its own. |
 | Output contracts (RELAY vs SYNTHESIS, mandatory fields) | Output-side, like `[OPTIONS]`. |
-| Main agent leaves `graphify update` to the Stop hook, and reads the graph as stale while `graphify-out/.refresh.lock` is held | Main agent runs graphify and reads graph.json through its own tools. The runtime honours the lock only for its own reads (`core.graph.graph_index.load_graph`). |
+| Main agent leaves `graphify update` to the Stop hook and the runtime, and reads the graph as stale while `graphify-out/.refresh.lock` is held | Main agent runs graphify and reads graph.json through its own tools. The runtime honours the lock only for its own reads (`core.graph.graph_index.load_graph`). |
 
 ### Delegation selection and collection (v1.2.2)
 
@@ -494,7 +494,8 @@ The `execution-gate` hook and the pre-flight gate hooks (`intent-gate-check`, `a
 `codex-host`, `opencode-host`) record their refusals: one line per block or warning in the
 bound session's `runtime/gate-blocks.jsonl` (`at`, `hook`, `rule`, `tool`, `mode`, `exit`,
 `plan_id`; never the path, command, or prompt), fail-open, with best-effort compaction above
-256 KiB. Recognised malformed calls to `.workflow/{run,check,inspect}.sh` (pipes, redirects,
+256 KiB. A project test command run by shell during an active execution is recorded as
+`execute_direct_test` on all four hosts. Recognised malformed calls to `.workflow/{run,check,inspect}.sh` (pipes, redirects,
 chaining, double quotes, or shell expansion outside single quotes) are classified as
 `runner_malformed` rather than generic `preflight` or `session_binding`, while well-formed
 session-scoped calls with a missing, duplicate, or mismatched `--session` report
@@ -1439,7 +1440,7 @@ The provider thread id is persisted or its loss is named. Session records are wr
 `atomic_write_json` (unique temp name; `os.replace` retried on `PermissionError`, which Windows
 raises while any reader holds the target open). Before a provider is spawned the executor
 writes the session record once (`SessionManager.ensure_writable`); failure returns
-`session_capture_failed` with the task not started. codex and agy report their id mid-stream;
+`session_capture_failed` with the task not started. codex, agy and claude report their id mid-stream;
 a write that fails there is retried after the run, and if that fails too the result stays
 `ok` with `meta.session_persisted: false` and `meta.session_persist_error` — no resume and no
 continuation for that thread.
@@ -1550,7 +1551,7 @@ one-byte file carrying an OS byte-range lock, kept between uses:
 | --- | --- | --- | --- |
 | `facts.jsonl.lock`, `e2e-knowledge.jsonl.lock`, `promote.lock` | `OwnedFileLock` | `{pid, token, at}` | Removed on release; a leftover empty one is a writer that crashed between create and write, reclaimed after the TTL |
 | `<data dir>/storage/jobs/locks/<session>.lock` (per user, not the project) | job session lock | job id and token | Removed on release |
-| `graphify-out/.refresh.lock` | graph-refresh Stop hook, then its detached worker | `{pid, token, started, beat, graphify_pid}` | Removed by the worker holding the token. Held while `beat` is younger than 120 s, whatever the lock's age: the worker rewrites it every 15 s and graphify has no time limit. A lock without `beat` keeps the old rule (live pid, younger than 15 minutes). A stale one is removed by the next hook or by `clean`; nothing kills a process |
+| `graphify-out/.refresh.lock` | graph-refresh Stop hook or the runtime's lifecycle refresh, then the detached worker | `{pid, token, started, beat, graphify_pid}` | Removed by the worker holding the token. Held while `beat` is younger than 120 s, whatever the lock's age: the worker rewrites it every 15 s and graphify has no time limit. A lock without `beat` keeps the old rule (live pid, younger than 15 minutes). A stale one is removed by the next hook, the next runtime refresh, or `clean`; nothing kills a process |
 | `evidence.jsonl.lock` | OS lock on byte 0 | one NUL byte | Kept: the lock is the open handle, released by closing it |
 | `<lock>.reclaim` | OS lock on byte 0 | one NUL byte | Kept, one per `OwnedFileLock` that was ever reclaimed |
 | `<data dir>/storage/jobs/.capacity.guard`, `<session>.lock.guard`, `<claim>.guard` | OS lock on byte 0 (`JobManager._exclusive_file_guard`) | one NUL byte | Kept, one per session or claim path; they accumulate |
@@ -1597,10 +1598,10 @@ Usage rows carry contract version 4 (below). Version 3 added six fields, all `No
 - `graph_status` — `used`, `empty`, `absent`, `refreshing`, `disabled`; for `verify-browser`, `available`, `absent` or `refreshing` from `graph_state_for_call`, taken once per command before the browser pipeline: its prompts carry no leads, so only whether a refresh ran beside it is recorded, and `graph_ms` is the cost of that check.
 - `graph_ms` — how long the graph lookup took.
 - `provider_resumed` — whether the provider resumed an existing thread, as the adapter
-  reports it on `last_call_meta` (codex, agy). `None` where the adapter does not say:
+  reports it on `last_call_meta` (codex, agy, claude). `None` where the adapter does not say:
   opencode always runs on a session it opened or resumed and cannot tell the two apart.
 - `provider_thread_changed` — a resumed call answered on a different thread id, so the
-  session lost its state without an error (codex, agy).
+  session lost its state without an error (codex, agy, claude).
 - `effort` — the reasoning effort the adapter passed; `None` means no flag was sent and the
   provider's own default applied.
 

@@ -12,5 +12,5 @@ argument-hint: <explore|analyze|plan> <task>
 3. Do NOT force retries when `second_agent` declines fan-out (`fanout_mode: "declined"` is valid).
 
 ## Run (when enabled)
-Invoke the requested delegated command (`explore`, `analyze`, or `plan`) using the standard 1-call protocol in `CONTRACT.md`, prepending `[FANOUT] ` to `--task` (the runtime strips this marker and enables fan-out mode for this call) and instructing `second_agent` to fan out across `leads.json` clusters (or role slices) and tag merged claims `[cN]` with `subagents: ...`.
+Invoke the requested delegated command (`explore`, `analyze`, or `plan`) using the standard 1-call protocol in the main-agent workflow contract, prepending `[FANOUT] ` to `--task` (the runtime strips this marker and enables fan-out mode for this call) and instructing `second_agent` to fan out across `leads.json` clusters (or role slices) and tag merged claims `[cN]` with `subagents: ...`.
 - Standard {{CMD:explore}} / {{CMD:analyze}} / {{CMD:plan}} calls without `[FANOUT]` stay single-worker even when `policies.subagent_fanout_enabled` is `true`.

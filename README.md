@@ -12,7 +12,7 @@
 [![Python](https://img.shields.io/badge/python-3.11%2B-blue.svg)](https://www.python.org/downloads/)
 [![Dependencies](https://img.shields.io/badge/dependencies-none-brightgreen.svg)](docs/installation.md#requirements)
 [![PyPI](https://img.shields.io/badge/pip-exoma-blue.svg)](docs/installation.md)
-[![Version](https://img.shields.io/badge/version-1.4.2-informational.svg)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-1.4.3-informational.svg)](CHANGELOG.md)
 
 **[Quick start](#quick-start)** · [Philosophy](docs/philosophy.md) · [Architecture](docs/architecture/README.md) · [Contributing](CONTRIBUTING.md) · [Docs](docs/README.md)
 
@@ -174,7 +174,9 @@ Exoma is not free, does not guarantee correctness, and avoids unsubstantiated cl
 - **No unverified token-saving or superiority claims:** delegating to a second agent spends
   secondary-provider tokens; Exoma does not claim net counterfactual token savings or general
   superiority over other harnesses without controlled evidence ([metrics](docs/evaluation/metrics.md),
-  [why a second agent](docs/why-not-subagent.md)).
+  [why a second agent](docs/why-not-subagent.md)). In small paired runs against plain Claude Code,
+  total API-equivalent cost was higher with Exoma in all but one comparison
+  ([results and limits](docs/evaluation/metrics.md#companion-evidence-in-agent-workflow)).
 - **Provenance ≠ semantic truth:** verified `file:line` anchors, passing runtime checks, and
   derived verdicts do not prove an implementation meets all requirements or eliminate model
   hallucinations; developers retain final review and acceptance authority.

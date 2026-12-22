@@ -208,8 +208,9 @@ browser, and an incomplete Stage 2 browser run skips Stage 3 delegated review:
    verify-prepare/delegate-*/cancel/plan-record/execute-*/test) ► main.run  (no provider job)
  verify, verify_mode=syntax                 ► Executor ► quick_verify   (local parse check; no provider, no tests)
  promote-validate ► promote-verify ► promote-write ► docs/project-knowledge   (manual; write gated to production_branch)
- graphify update (external hook, fail-open) ► graphify-out/graph.json
- runtime ► graph-meta.json / graph-stale.json   (runtime only marks staleness)
+ graphify update (Claude Stop hook, or the runtime after a passing verify, or execute-end with auto-verify off;
+   detached, fail-open) ► graphify-out/graph.json
+ runtime ► graph-meta.json / graph-stale.json   (staleness marks)
 ```
 
 ---
@@ -225,7 +226,7 @@ browser, and an incomplete Stage 2 browser run skips Stage 3 delegated review:
 | `.workflow/data/` streams | No | Runtime | Usage, quality, audit, task events, task-hook diagnostics, redactions, graph staleness metadata |
 | `.workflow/current/` | No | Runtime | Live execution progress and browser-run event mirror |
 | `<EXOMA_HOME>/storage/jobs/` | No | JobManager | Per-user async job records, heartbeats, and worker logs |
-| `graphify-out/graph.json` | Project choice | External Graphify hook | Candidate-file graph (read-only leads for the runtime; never authoritative proof) |
+| `graphify-out/graph.json` | Project choice | `graphify update`, started by the Claude Stop hook or the runtime | Candidate-file graph (read-only leads for the runtime; never authoritative proof) |
 | `docs/project-knowledge/` | Yes | `promote-write` only | **Project knowledge:** manually reviewed operational docs, checked for schema, branch applicability, and claim freshness before injection |
 
 **Strict separation between stores:**

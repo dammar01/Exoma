@@ -80,6 +80,8 @@ RULES: tuple[Rule, ...] = (
          hook_symbol="write_refusal"),
     Rule("execute.shell_writes", "shell writes are not blocked; execute-end names those outside scope",
          _every("detected"), runtime=("exoma.core.runtime.execution", "end_execution")),
+    Rule("execute.direct_test", "no project test command by shell while an execution is active",
+         _every("enforced"), hook_symbol="execute_test_refusal"),
     Rule("commit.gate", "git commit only in a turn where the user asked for it", _every("enforced"),
          hook_symbol="commit_refusal"),
     Rule("completion.claim", "no completion claim while verification is not_run",

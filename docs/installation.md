@@ -12,12 +12,14 @@ it again. Every installer flag, target file and hook is listed in the
 >   answers ordinary requests (routing, output format, style). Command-only mode limits it to
 >   `/.<command>` runs.
 > - **`~/.claude/settings.json`** gains the workflow's hooks and status line. Hooks run on
->   every prompt, on several tool calls and at the end of each turn, and in auto-intent mode
->   one of them **blocks** reading tools until a delegated command has run.
+>   every prompt, on several tool calls and at the end of each turn. In either mode, one of them
+>   **blocks** reading tools from the moment a delegated command is typed or selected until its
+>   result has been collected and acknowledged.
 > - **`~/.claude/skills`, `commands`, `hooks`** receive the workflow's files.
 > - **The secondary agent's own configuration** gains a marked block in its `AGENTS.md`
->   (opencode, codex, agy) and, for opencode, a merged permission policy in `opencode.json`.
-> - **Agy, where it is installed** (a `~/.gemini` directory exists): `~/.gemini/GEMINI.md`
+>   (opencode, codex) or its own Exoma file (agy, claude) and, for opencode, a merged permission
+>   policy in `opencode.json`.
+> - **Agy, when you choose it as a host:** `~/.gemini/GEMINI.md`
 >   gains the `EXOMA-HOST` block and `~/.gemini/config/hooks.json` the `exoma` hook, so Agy
 >   can be the primary agent too. Agy loads both on every run, its own sessions included
 >   ([reference, "Hosts"](reference.md#hosts)).
@@ -95,7 +97,7 @@ An install writes; `--dry-run` previews it. Then pick how the workflow switches 
 On a terminal the installer asks once which secondary agent every chosen host should use and
 lists the models that agent's CLI offers now; `--provider`/`--model` skip the question. One
 project can switch later with `/.provider`. If unsure, choose
-opencode, the only provider whose read-only boundary is enforced. The host, the mode and each
+opencode, the only provider that also denies secret-file reads ([Security](security.md)). The host, the mode and each
 host's second agent are remembered for later upgrades; run the other flag to switch. The browser
 extra for `/.verify-browser` is installed only with `--with-e2e`.
 
@@ -109,9 +111,10 @@ Review and trust the installed Codex hooks with `/hooks` before using the host g
 
 After installing for OpenCode, restart it: it loads Exoma's plugin at startup.
 
-> **Do not skip this step.** It installs the permission block for the secondary agent as
-> well as the skills and hooks; without it the secondary agent runs without write
-> restrictions.
+> **Do not skip this step.** It installs the skills, the hooks and the secondary agent's own
+> configuration. For `opencode` that includes the permission block: without it, `opencode` runs
+> without write restrictions. `codex` and `claude` are kept from writing on every call either
+> way (for `codex`, unless you change the sandbox through `CODEX_SANDBOX`), and `agy` is not kept from writing at all ([Security](security.md)).
 
 Pick command-only if you already rely on your own CLAUDE.md, or share the machine's Claude
 Code with work unrelated to this workflow. Either way, the secondary agent's instructions

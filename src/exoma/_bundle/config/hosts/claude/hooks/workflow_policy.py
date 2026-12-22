@@ -445,6 +445,755 @@ def verify_shell_refusal(command, rt_dir, ctx):
     )
 
 
+_GENERIC_INTERPRETERS = frozenset((
+    "python", "node", "php", "ruby", "bash", "sh", "zsh", "dash",
+    "pwsh", "powershell", "cmd", "npx", "pnpx", "bunx", "uv",
+    "poetry", "pipenv", "bundle", "npm", "pnpm", "yarn", "bun",
+    "go", "cargo", "dotnet", "flutter", "dart", "mvn", "mvnw",
+    "gradle", "gradlew", "composer", "mix", "rake", "rails",
+))
+# Commands that run the command after their own options: the options that take a separate
+# value, and how many positional arguments come first (`timeout 60 <command>`).
+_COMMAND_WRAPPERS = {
+    "env": (frozenset(("-u", "--unset", "-C", "--chdir")), 0),
+    "command": (frozenset(), 0),
+    "exec": (frozenset(("-a",)), 0),
+    "nohup": (frozenset(), 0),
+    "setsid": (frozenset(), 0),
+    "time": (frozenset(("-f", "--format", "-o", "--output")), 0),
+    "timeout": (frozenset(("-s", "--signal", "-k", "--kill-after")), 1),
+    "nice": (frozenset(("-n", "--adjustment")), 0),
+    "stdbuf": (frozenset(("-i", "--input", "-o", "--output", "-e", "--error")), 0),
+    "sudo": (frozenset(("-u", "--user", "-g", "--group", "-C", "-D", "--chdir", "-h", "-p")), 0),
+    "xargs": (frozenset(("-a", "-d", "-E", "-I", "-L", "-n", "-P", "-s")), 0),
+}
+_TEST_LAUNCHERS_ONE = frozenset(("npx", "pnpx", "bunx", "uvx"))
+_TEST_LAUNCHERS_TWO = frozenset((
+    ("uv", "run"), ("poetry", "run"), ("pipenv", "run"), ("bundle", "exec"),
+    ("npm", "exec"), ("pnpm", "exec"), ("pnpm", "dlx"), ("yarn", "exec"), ("yarn", "dlx"),
+    ("bun", "x"),
+))
+_LAUNCHER_VALUE_FLAGS = frozenset((
+    "-p", "--package", "--python", "--extra", "--no-extra", "--group", "--no-group",
+    "--only-group", "--with", "--with-editable", "--with-requirements", "--from", "--env-file",
+    "--directory", "--project", "--index", "--default-index", "--index-url", "--extra-index-url",
+    "--find-links", "-f", "--refresh-package", "--upgrade-package", "-P", "--color", "--cache-dir",
+    "--config-file", "-C", "-w", "--workspace", "--gemfile",
+))
+# Options of a package manager or build tool that take a separate value, before its subcommand.
+_MAVEN_VALUE_FLAGS = frozenset(("-f", "--file", "-pl", "--projects", "-P", "-s", "--settings"))
+_GRADLE_VALUE_FLAGS = frozenset(("-p", "--project-dir", "-b", "-c", "-I", "-x", "--exclude-task", "--task"))
+_TOOL_VALUE_FLAGS = {
+    "npm": frozenset(("--prefix", "-C", "-w", "--workspace")),
+    "pnpm": frozenset(("-C", "--dir", "-F", "--filter")),
+    "yarn": frozenset(("--cwd",)),
+    "bun": frozenset(("--cwd", "--filter")),
+    "composer": frozenset(("-d", "--working-dir")),
+    "cargo": frozenset(("--manifest-path", "--config", "--color", "-Z", "-C")),
+    "go": frozenset(("-C",)),
+    "mvn": _MAVEN_VALUE_FLAGS,
+    "mvnw": _MAVEN_VALUE_FLAGS,
+    "gradle": _GRADLE_VALUE_FLAGS,
+    "gradlew": _GRADLE_VALUE_FLAGS,
+}
+# Words the shell reads before a command: `if true; then pytest`, `{ pytest; }`, `! pytest`.
+_SHELL_KEYWORDS = frozenset(("!", "{", "}", "if", "then", "elif", "else", "while", "until", "do"))
+# Words a `{` command block follows, beside a closing `)`: `if ($?) {`, `ForEach-Object {`.
+_BLOCK_OPENERS = _SHELL_KEYWORDS | frozenset((
+    "try", "finally", "begin", "process", "end", "foreach-object", "%", "-process", "-scriptblock",
+))
+_SHELL_EXES = frozenset(("bash", "sh", "zsh", "dash"))
+_POWERSHELL_EXES = frozenset(("pwsh", "powershell"))
+# Arguments that make a runner print and stop instead of running tests.
+_TEST_INFO_FLAGS = frozenset((
+    "--help", "--version", "--list", "--list-tests", "--listtests", "--collect-only", "--co",
+))
+_MAX_COMMAND_LEVELS = 8
+_MAX_SCRIPT_DEPTH = 4
+_DIRECT_TEST_RUNNERS = frozenset((
+    "pytest", "py.test", "phpunit", "pest", "vitest", "jest",
+    "mocha", "ava", "tap", "rspec", "minitest", "nosetests",
+))
+_MULTI_TOKEN_TEST_RUNNERS = (
+    ("python", "-m", "pytest"),
+    ("python", "-m", "unittest"),
+    ("php", "artisan", "test"),
+    ("composer", "test"),
+    ("npm", "test"),
+    ("npm", "t"),
+    ("npm", "run", "test"),
+    ("pnpm", "test"),
+    ("pnpm", "run", "test"),
+    ("yarn", "test"),
+    ("yarn", "run", "test"),
+    ("bun", "test"),
+    ("bun", "run", "test"),
+    ("go", "test"),
+    ("cargo", "test"),
+    ("cargo", "nextest"),
+    ("flutter", "test"),
+    ("dart", "test"),
+    ("dotnet", "test"),
+    ("mvn", "test"),
+    ("mvnw", "test"),
+    ("gradle", "test"),
+    ("gradlew", "test"),
+    ("playwright", "test"),
+    ("mix", "test"),
+    ("rake", "test"),
+    ("rails", "test"),
+)
+_EXECUTE_TEST_SKIP_VERBS = frozenset((
+    "echo", "printf", "grep", "rg", "cat", "head", "tail", "type",
+    "get-content", "gc", "ls", "dir", "get-childitem", "select-string",
+    "wc", "pwd", "which", "where", "git", "cd", "set-location", "sl",
+))
+_ENV_ASSIGN_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=.*$")
+_PYTHON_EXE_RE = re.compile(r"^python(?:3(?:\.\d+)?)?$")
+_PY_VER_FLAG_RE = re.compile(r"^-\d+(?:\.\d+)?$")
+_PY_NOARG_FLAGS = frozenset(("-u", "-B", "-s", "-S", "-E", "-I", "-O", "-OO", "-b", "-q", "-v", "-P"))
+_PY_VALUE_FLAGS = frozenset(("-W", "-X"))
+_REDIR_ONLY_RE = re.compile(r"^(?:\d*>>?|\d*<)$")
+_REDIR_INLINE_RE = re.compile(r"^(?:\d*>&\d*|\d*<&?\d*|\d*>>?.+|\d*<.+)$")
+
+
+def _active_execution(rt_dir):
+    execution = read_json(os.path.join(rt_dir, "execution.json"))
+    if execution and execution.get("status") == "active":
+        return execution
+    return None
+
+
+def _normalize_exe(token):
+    base = re.split(r"[/\\]", (token or "").strip())[-1].lower()
+    for suffix in (".exe", ".cmd", ".bat", ".ps1", ".sh"):
+        if base.endswith(suffix):
+            base = base[:-len(suffix)]
+            break
+    if _PYTHON_EXE_RE.fullmatch(base):
+        return "python"
+    return base
+
+
+def _normalize_arg(token):
+    normed = (token or "").strip().replace("\\", "/")
+    while normed.startswith("./"):
+        normed = normed[2:]
+    return normed.lower() if os.name == "nt" else normed
+
+
+def _tokenize_simple(text):
+    """Split a command string into words keeping quotes and Windows backslashes intact."""
+    words, word, in_word, quote = [], [], False, None
+    for ch in text or "":
+        if quote:
+            if ch == quote:
+                quote = None
+            else:
+                word.append(ch)
+            continue
+        if ch in "'\"":
+            quote, in_word = ch, True
+            continue
+        if ch in " \t\r\n":
+            if in_word:
+                words.append("".join(word))
+                word, in_word = [], False
+            continue
+        word.append(ch)
+        in_word = True
+    if in_word:
+        words.append("".join(word))
+    return words
+
+
+def _shell_segments_loose(command):
+    """Split shell command into per-segment word lists, preserving Windows backslashes.
+
+    A `{` that opens a command block and its `}` end a segment too; one inside a word
+    (`${x}`, `{a,b}`) or after an ordinary word (`echo { x }`) is text."""
+    text = command or ""
+    segments, words, word, in_word, quote = [], [], [], False, None
+    blocks = 0
+    n = len(text)
+    i = 0
+    while i < n:
+        ch = text[i]
+        if quote:
+            if ch == quote:
+                quote = None
+            else:
+                word.append(ch)
+            i += 1
+            continue
+        if ch in "'\"":
+            quote, in_word = ch, True
+            i += 1
+            continue
+        # Keep redirections like `2>&1` or `<&0` attached instead of splitting on `&`.
+        if ch == "&" and word and word[-1] in "><":
+            word.append(ch)
+            in_word = True
+            i += 1
+            continue
+        block = False
+        if ch == "{" and not in_word:
+            block = not words or words[-1].endswith(")") or words[-1].lower() in _BLOCK_OPENERS
+            blocks += block
+        elif ch == "}" and blocks and word.count("{") <= word.count("}"):
+            block = True
+            blocks -= 1
+        if block or ch in ";|&\n\r":
+            if in_word:
+                words.append("".join(word))
+                word, in_word = [], False
+            if words:
+                segments.append(words)
+                words = []
+            i += 1
+            continue
+        if ch in " \t":
+            if in_word:
+                words.append("".join(word))
+                word, in_word = [], False
+            i += 1
+            continue
+        word.append(ch)
+        in_word = True
+        i += 1
+    if in_word:
+        words.append("".join(word))
+    if words:
+        segments.append(words)
+    return segments
+
+
+def _strip_redirections(words):
+    cleaned = []
+    skip_next = False
+    for tok in words:
+        if skip_next:
+            skip_next = False
+            continue
+        if _REDIR_ONLY_RE.fullmatch(tok):
+            skip_next = True
+            continue
+        if _REDIR_INLINE_RE.fullmatch(tok):
+            continue
+        cleaned.append(tok)
+    return cleaned
+
+
+def _skip_options(words, value_flags):
+    """`words` after its leading options, the values in `value_flags` and one `--`."""
+    i = 0
+    while i < len(words) and words[i].startswith("-"):
+        if words[i] == "--":
+            return words[i + 1:]
+        i += 2 if words[i] in value_flags else 1
+    return words[i:]
+
+
+def _skip_python_flags(args):
+    i = 0
+    while i < len(args):
+        if args[i] in _PY_VALUE_FLAGS:
+            i += 2
+        elif args[i] in _PY_NOARG_FLAGS or args[i][:2] in _PY_VALUE_FLAGS:
+            i += 1
+        else:
+            break
+    return args[i:]
+
+
+def _command_head(tokens):
+    """(executable, arguments) with every spelling of a Python call made one: `py -3 x`,
+    `python -B x` and `python x` agree, and `-mpytest` reads as `-m pytest`."""
+    head, rest = _normalize_exe(tokens[0]), list(tokens[1:])
+    if head == "py":
+        head = "python"
+        if rest and _PY_VER_FLAG_RE.fullmatch(rest[0]):
+            rest = rest[1:]
+    if head == "python":
+        rest = _skip_python_flags(rest)  # case matters here; _normalize_arg lowers it on Windows
+        module = re.fullmatch(r"-[uBsSEIObqvPd]*m(.*)", rest[0]) if rest else None
+        if module:
+            rest = ["-m"] + ([module.group(1)] if module.group(1) else []) + rest[1:]
+    return head, rest
+
+
+def _unwrap_command(words):
+    """The command a wrapper (`nohup`, `timeout 60`) or launcher (`uv run`, `npx`) runs, or
+    None when words[0] is neither."""
+    exe, rest = _normalize_exe(words[0]), words[1:]
+    if exe in _COMMAND_WRAPPERS:
+        if exe == "command" and rest and rest[0] in ("-v", "-V"):
+            return None  # a lookup, nothing runs
+        value_flags, positionals = _COMMAND_WRAPPERS[exe]
+        return _skip_options(rest, value_flags)[positionals:]
+    if exe not in _TEST_LAUNCHERS_ONE:
+        flags = _LAUNCHER_VALUE_FLAGS | _TOOL_VALUE_FLAGS.get(exe, frozenset())
+        rest = _skip_options(rest, flags - {"-w"} if exe == "pnpm" else flags)  # `pnpm -w` takes no value
+        if not rest:
+            return None
+        if exe in ("pnpm", "yarn", "bun"):
+            if exe == "yarn" and rest[0] == "workspace":
+                return ["yarn"] + rest[2:]
+            # These run a package binary by its bare name: `yarn jest`.
+            if _normalize_exe(rest[0]) in _DIRECT_TEST_RUNNERS or rest[0] == "playwright":
+                return rest
+        if (exe, rest[0].lower()) not in _TEST_LAUNCHERS_TWO:
+            return None
+        rest = rest[1:]
+        if exe == "uv":
+            for i, tok in enumerate(rest):
+                if tok in ("-m", "--module") and not _skip_options(rest[:i], _LAUNCHER_VALUE_FLAGS):
+                    return ["python", "-m"] + rest[i + 1:]
+    rest = _skip_options(rest, _LAUNCHER_VALUE_FLAGS)
+    if rest and rest[0].find("@") > 0:  # `npx jest@29`
+        rest = [rest[0].split("@", 1)[0]] + rest[1:]
+    return rest
+
+
+def _command_levels(words):
+    """`words`, then each command its wrappers and launchers run, outermost first."""
+    levels = []
+    while words and len(levels) < _MAX_COMMAND_LEVELS:
+        while words and (words[0].lower() in _SHELL_KEYWORDS or _ENV_ASSIGN_RE.fullmatch(words[0])):
+            words = words[1:]
+        if not words:
+            break
+        levels.append(words)
+        words = _unwrap_command(words)
+    return levels
+
+
+def _inline_script(words):
+    """The command text a shell call carries (`bash -c`, `cmd /c`, `pwsh -Command`, `eval`)."""
+    exe, rest = _normalize_exe(words[0]), words[1:]
+    if exe == "eval":
+        return " ".join(rest)
+    if exe in _SHELL_EXES:
+        i = 0
+        while i < len(rest) and rest[i][:1] in ("-", "+"):
+            if re.fullmatch(r"-[A-Za-z]*c[A-Za-z]*", rest[i]):
+                script = _skip_options(rest[i + 1:], frozenset(("-o", "-O")))
+                return script[0] if script else None
+            i += 2 if rest[i] in ("-o", "+o", "-O", "+O", "--rcfile", "--init-file") else 1
+        return None
+    for i, tok in enumerate(rest):
+        low = tok.lower()
+        if exe == "cmd" and low.lstrip("/") in ("c", "k") and low.startswith("/"):
+            return " ".join(rest[i + 1:])
+        if exe in _POWERSHELL_EXES and len(low) > 1 and "-command".startswith(low):
+            return " ".join(rest[i + 1:])
+    return None
+
+
+def _configured_test_prefixes(root):
+    cfg = read_json(os.path.join(root, ".workflow", "config.json")) or {}
+    commands = cfg.get("commands") if isinstance(cfg.get("commands"), dict) else {}
+    raw = commands.get("verify_test_commands")
+    if not isinstance(raw, list):
+        return []
+    prefixes = []
+    for item in raw:
+        if not isinstance(item, str) or not item.strip():
+            continue
+        toks = _tokenize_simple(item)
+        if not toks:
+            continue
+        exe, rest = _command_head(toks)
+        if not rest and exe in _GENERIC_INTERPRETERS:
+            continue
+        prefixes.append((item.strip(), exe, [_normalize_arg(t) for t in rest]))
+    return prefixes
+
+
+def _match_test_command(words, configured_prefixes):
+    """(label, arguments after the match) when `words` itself is a test command, else None."""
+    head, rest = _command_head(words)
+    args = [_normalize_arg(t) for t in rest]
+
+    # 1. Configured `commands.verify_test_commands` prefixes.
+    for label, pref_exe, pref_rest in configured_prefixes:
+        if head != pref_exe:
+            continue
+        if args[:len(pref_rest)] == pref_rest:
+            return label, rest[len(pref_rest):]
+
+    # 2. Unambiguous single-verb test runners.
+    if head in _DIRECT_TEST_RUNNERS:
+        return head, rest
+
+    # 3. Unambiguous multi-token test commands, after the tool's own options.
+    if head in _TOOL_VALUE_FLAGS:
+        if head == "cargo" and rest and rest[0].startswith("+"):
+            rest = rest[1:]
+        rest = _skip_options(rest, _TOOL_VALUE_FLAGS[head])
+        if rest and rest[0] == "run":
+            rest = ["run"] + _skip_options(rest[1:], frozenset())
+        if head in ("mvn", "mvnw", "gradle", "gradlew"):  # goals in any order: `mvn clean test`
+            while rest and not (rest[0] == "test" or rest[0].endswith(":test")):
+                rest = _skip_options(rest[1:], _TOOL_VALUE_FLAGS[head])
+            return ("%s test" % head, rest[1:]) if rest else None
+    cand = [head] + [_normalize_arg(t) for t in rest]
+    for pattern in _MULTI_TOKEN_TEST_RUNNERS:
+        if tuple(cand[:len(pattern)]) == pattern:
+            return " ".join(pattern), rest[len(pattern) - 1:]
+    if (len(cand) >= 3 and cand[0] in ("npm", "pnpm", "yarn", "bun")
+            and cand[1] == "run" and cand[2].startswith("test:")):
+        return " ".join(cand[:3]), rest[2:]
+    return None
+
+
+def _prints_only(label, args):
+    """Whether `args` make the matched runner print information instead of running tests.
+    `-V` keeps its case: `pytest -v` runs the tests."""
+    return any(a.lower() in _TEST_INFO_FLAGS or a == "-h"
+               or (a == "-V" and label.endswith("pytest"))
+               or (a.split("=", 1)[0] == "-list" and label == "go test") for a in args)
+
+
+def _match_test_segment(levels, configured_prefixes):
+    """The test command one shell segment runs, directly or through a wrapper, else None."""
+    for words in levels:
+        head = _normalize_exe(words[0])
+        # `test`/`[` is the shell builtin; a listed `./scripts/test.sh` normalizes to the same name.
+        if head in _EXECUTE_TEST_SKIP_VERBS or words[0] in ("test", "["):
+            return None
+        if head == "gh" and len(words) > 1 and words[1].lower() in _GH_TEXT_SUBCOMMANDS:
+            return None
+        matched = _match_test_command(words, configured_prefixes)
+        if matched:
+            label, args = matched
+            return None if _prints_only(label, args) else label
+    return None
+
+
+_HEREDOC_RE = re.compile(r"<<(-?)[ \t]*((?:'[^'\n]*'|\"[^\"\n]*\"|\\.|[^\s'\"\\;|&<>()`])+)")
+
+
+def _split_heredocs(text):
+    """(text without comments and here-document bodies, body text that the shell would run).
+
+    A body is data unless a shell on the same line reads it; `$(...)` and backticks in a body
+    whose delimiter is unquoted run either way. A `<<` with no closing delimiter line (an
+    arithmetic shift) is not a here-document and leaves the text as it is."""
+    kept, executed, pending = [], [], []
+    stack = []  # '"' and '(' as nested: a here-document may sit in "$(cat <<'EOF' ...)"
+    i = line_start = copied = 0
+    n = len(text)
+    while i < n:
+        ch = text[i]
+        in_quotes = bool(stack) and stack[-1] == '"'
+        if ch == "\\":
+            # A backslash hides the next character. A continued line is one line here, so
+            # `cat <<EOF \` and `| bash` below it are read together.
+            i += 2
+            continue
+        if ch == "'" and not in_quotes:
+            end = text.find("'", i + 1)
+            i = n if end < 0 else end + 1
+            continue
+        if ch == "#" and not in_quotes and (i == 0 or text[i - 1] in " \t\r\n;|&()"):
+            # A comment: its quotes, separators and trailing backslash mean nothing.
+            kept.append(text[copied:i])
+            end = text.find("\n", i)
+            copied = i = n if end < 0 else end
+            continue
+        if ch == '"':
+            if in_quotes:
+                stack.pop()
+            else:
+                stack.append('"')
+        elif ch == "(" and (not in_quotes or text[i - 1:i] == "$"):
+            stack.append("(")
+        elif ch == ")" and stack and stack[-1] == "(":
+            stack.pop()
+        elif ch == "<" and not in_quotes and text.startswith("<<", i):
+            if text.startswith("<<<", i):
+                i += 3
+                continue
+            found = _HEREDOC_RE.match(text, i)
+            if found:
+                raw = found.group(2)
+                pending.append((bool(found.group(1)), re.sub(r"['\"\\]", "", raw),
+                                raw != re.sub(r"['\"\\]", "", raw)))
+                i = found.end()
+                continue
+        elif ch == "\n":
+            body_start = i + 1
+            if pending:
+                feeds_shell = _line_feeds_shell(text[line_start:i])
+                at = body_start
+                for dash, delimiter, quoted in pending:
+                    end = _heredoc_end(text, at, delimiter, dash)
+                    if end is None:
+                        break
+                    body = text[at:end[0]]
+                    if feeds_shell:
+                        executed.append(body)
+                    elif not quoted:
+                        executed.extend(_body_substitutions(body))
+                    at = end[1]
+                pending = []
+                if at > body_start:
+                    kept.append(text[copied:body_start])
+                    copied = i = line_start = at
+                    continue
+            line_start = body_start
+        i += 1
+    kept.append(text[copied:])
+    return "".join(kept), executed
+
+
+def _heredoc_end(text, start, delimiter, dash):
+    """(body end, next line start) for a here-document body at `start`, or None if unclosed."""
+    at = start
+    while at < len(text):
+        stop = text.find("\n", at)
+        stop = len(text) if stop < 0 else stop
+        line = text[at:stop].rstrip("\r")
+        if (line.lstrip("\t") if dash else line) == delimiter:
+            return at, min(stop + 1, len(text))
+        at = stop + 1
+    return None
+
+
+def _line_feeds_shell(line):
+    for seg in _shell_segments_loose(line):
+        for words in _command_levels(_strip_redirections(seg)):
+            exe = _normalize_exe(words[0])
+            if exe in _SHELL_EXES or exe in _POWERSHELL_EXES or exe in ("cmd", "eval", "source", "."):
+                return True
+    return False
+
+
+def _body_substitutions(body):
+    """Bodies of `$(...)` and backticks in here-document text, where quotes are plain characters."""
+    found, i = [], 0
+    while i < len(body):
+        if body[i] == "\\":
+            i += 2
+            continue
+        if body.startswith("$(", i):
+            inner, i = _scan_balanced_paren(body, i + 2)
+            found.append(inner)
+            continue
+        if body[i] == "`":
+            end = body.find("`", i + 1)
+            if end > 0:
+                found.append(body[i + 1:end])
+                i = end
+        i += 1
+    return found
+
+
+def _scan_balanced_paren(text, start):
+    """Return (inner, next_index) starting right after an opening `(` at `start - 1`."""
+    depth = 1
+    quote = None
+    i = start
+    n = len(text)
+    while i < n and depth > 0:
+        ch = text[i]
+        if quote:
+            if quote == '"' and ch == "\\" and i + 1 < n:
+                i += 2
+                continue
+            if ch == quote:
+                quote = None
+            i += 1
+            continue
+        if ch in "'\"":
+            quote = ch
+            i += 1
+            continue
+        if ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+            if depth == 0:
+                return text[start:i], i + 1
+        i += 1
+    return text[start:], n
+
+
+def _extract_nested_substitutions(command, max_items=64):
+    """Extract executable command/process substitution and subshell bodies outside single quotes."""
+    results = []
+    pending = [command or ""]
+    while pending and len(results) < max_items:
+        text = pending.pop(0)
+        quote = None
+        i = 0
+        n = len(text)
+        while i < n and len(results) < max_items:
+            ch = text[i]
+            if quote == "'":
+                if ch == "'":
+                    quote = None
+                i += 1
+                continue
+            if quote == '"':
+                if ch == "\\" and i + 1 < n:
+                    i += 2
+                    continue
+                if ch == '"':
+                    quote = None
+                    i += 1
+                    continue
+                if ch == "$" and i + 1 < n and text[i + 1] == "(":
+                    inner, nxt = _scan_balanced_paren(text, i + 2)
+                    if inner.strip():
+                        results.append(inner)
+                        pending.append(inner)
+                    i = nxt
+                    continue
+                if ch == "`":
+                    j = i + 1
+                    while j < n:
+                        if text[j] == "\\" and j + 1 < n:
+                            j += 2
+                            continue
+                        if text[j] == "`":
+                            break
+                        j += 1
+                    inner = text[i + 1:j]
+                    if inner.strip():
+                        results.append(inner)
+                        pending.append(inner)
+                    i = j + 1 if j < n else n
+                    continue
+                i += 1
+                continue
+            if ch in "'\"":
+                quote = ch
+                i += 1
+                continue
+            if ch in "$><" and i + 1 < n and text[i + 1] == "(":
+                inner, nxt = _scan_balanced_paren(text, i + 2)
+                if inner.strip():
+                    results.append(inner)
+                    pending.append(inner)
+                i = nxt
+                continue
+            if ch == "(":
+                inner, nxt = _scan_balanced_paren(text, i + 1)
+                if inner.strip():
+                    results.append(inner)
+                    pending.append(inner)
+                i = nxt
+                continue
+            if ch == "`":
+                j = i + 1
+                while j < n:
+                    if text[j] == "\\" and j + 1 < n:
+                        j += 2
+                        continue
+                    if text[j] == "`":
+                        break
+                    j += 1
+                inner = text[i + 1:j]
+                if inner.strip():
+                    results.append(inner)
+                    pending.append(inner)
+                i = j + 1 if j < n else n
+                continue
+            i += 1
+    return results
+
+
+def _join_continuations(text):
+    """`text` with continued lines joined. The space before the mark tells a continuation from a
+    PowerShell path that ends a line (`cd C:\\x\\`)."""
+    marks = [r"\\"]
+    if text.count("`") == len(re.findall(r"[ \t]`\r?\n", text)):
+        marks.append("`")  # PowerShell's mark, when no backtick here is a substitution
+    return re.sub(r"(?m)^(.*[ \t])(?:%s)\r?\n" % "|".join(marks), r"\1", text) \
+        if "\n" in text else text
+
+
+_ARRAY_OPEN_RE = re.compile(r"(?:(?<![^\s;&|(])[A-Za-z_]\w*\+?=|@)\Z")
+_ARRAY_LITERAL_RE = re.compile(r"(^|[,;\n])[ \t]*(?:'[^'\n]*'|\"[^\"\n$`]*\")[ \t\r]*(?=[,;\n]|\Z)")
+
+
+def _drop_array_data(text):
+    """`text` without array elements, which are data: all of a bash `name=(...)` except its
+    substitutions, and the quoted elements of a PowerShell `@(...)`, whose bare words run."""
+    out, quote, i, copied = [], None, 0, 0
+    while i < len(text):
+        ch = text[i]
+        if quote:
+            quote = None if ch == quote else quote
+        elif ch in "'\"":
+            quote = ch
+        elif ch == "(" and _ARRAY_OPEN_RE.search(text[max(0, i - 80):i]):
+            inner, end = _scan_balanced_paren(text, i + 1)
+            if text[end - 1] == ")" and end - 1 == i + 1 + len(inner):
+                if text[i - 1] == "@":
+                    data = "(" + _ARRAY_LITERAL_RE.sub(r"\1", inner) + ")"
+                else:
+                    data = " ".join("$(%s)" % body for body in _body_substitutions(inner))
+                out += [text[copied:i], data]
+                copied = i = end
+                continue
+        i += 1
+    return "".join(out) + text[copied:]
+
+
+def _find_direct_test_in_text(text, configured, root, home, is_bash, depth=0):
+    """The first test command `text` would run, through substitutions, here-documents and
+    nested shells up to _MAX_SCRIPT_DEPTH, else None."""
+    if depth > _MAX_SCRIPT_DEPTH:
+        return None
+    outer, nested = _split_heredocs(text)
+    outer = _drop_array_data(_join_continuations(outer))
+    for fragment in _extract_nested_substitutions(outer) + [outer]:
+        for seg in _shell_segments_loose(fragment):
+            words = _strip_redirections(seg)
+            levels = _command_levels(words)
+            matched = _match_test_segment(levels, configured)
+            if matched and not runner_call(words, root, home, is_bash):
+                return matched
+            nested.extend(script for script in map(_inline_script, levels) if script)
+            for i, tok in enumerate(seg):  # `bash <<< 'pytest'`
+                if tok.startswith("<<<") and levels and _normalize_exe(levels[-1][0]) in _SHELL_EXES:
+                    nested.append(tok[3:] or " ".join(seg[i + 1:i + 2]))
+    for script in nested:
+        matched = _find_direct_test_in_text(script, configured, root, home, is_bash, depth + 1)
+        if matched:
+            return matched
+    return None
+
+
+def execute_test_refusal(command, rt_dir, ctx):
+    """(rule, message) blocking direct shell test runners during active execution."""
+    if not rt_dir or not ctx or not _active_execution(rt_dir):
+        return None
+    raw = (command or "").strip()
+    if not raw or literal_print_call(raw):
+        return None
+    root, home, is_bash = ctx["root"], ctx["home"], ctx["is_bash"]
+    runner_raw = raw[1:].lstrip() if raw.startswith("&") and not raw.startswith("&&") else raw
+    inv = runner_invocation(runner_raw, root, home, is_bash)
+    if inv and not inv.get("invalid") and not inv.get("malformed"):
+        return None
+    configured = _configured_test_prefixes(root)
+    matched = _find_direct_test_in_text(raw, configured, root, home, is_bash)
+    if matched:
+        return "execute_direct_test", (
+            "Direct project test command blocked during active execution (%s).\n"
+            "Run targeted tests through the runtime so whole-suite checks and verify reuse apply:\n"
+            "  .workflow/run.sh test --session '<MAIN_SESSION_ID>' --task '<targeted allowlisted command>'\n"
+            "Or skip early tests and run /.verify after execute-end. Full test suites belong to the user manually.\n"
+            "Not a test (generator, typecheck, lint)? It is listed in commands.verify_test_commands: ask the user "
+            "to move the exact command to commands.verify_untargeted_commands in .workflow/config.json."
+        ) % matched
+    return None
+
+
 def write_refusal(tool, target, cwd, root, pol, rt_dir, host_dirs=()):
     """(rule, message) when a write to `target` breaks the root or scope rule, else None.
 
@@ -502,9 +1251,10 @@ def write_refusal(tool, target, cwd, root, pol, rt_dir, host_dirs=()):
 #   write  passes, except a write that lands on a runner script (runner_file);
 #   shell  passes only as one plain runner call; under verify, also a file-name `git diff`;
 #          a `cat <file>` of something the host may always read passes like that Read;
-#   read   passes for what the host may always read (its skills, its task output), under
-#          verify for .workflow/config.json and this session's verify/tests.json, and as a
-#          precision read: a project file outside .workflow, small, two per marker;
+#   read   passes for what the host may always read (its skills, its task output, delegated
+#          output `result.json`), and for precision reads only on legacy markers without a
+#          `generation`; under verify, direct reads of .workflow/config.json and
+#          verify/tests.json are blocked (use `verify-prepare`);
 #   other  (search, listing, MCP) never passes.
 # Writes are not gathering: they are judged by the execution gate (write_refusal), as for a
 # turn with no marker at all.
@@ -1173,12 +1923,6 @@ def preflight_refusal(kind, target, command, marker, ctx):
         target = target or ""
         if ctx["host_read"](target) or delegated_output_read(target, home, rt_dir, root, marker):
             return None
-        if cmd == "verify" and marker.get("phase") in {None, "armed", "selected"}:
-            tests_json = os.path.join(os.path.dirname(rt_dir), "verify", "tests.json")
-            if same_path(target, tests_json, root):
-                return None
-            if same_path(target, os.path.join(root, ".workflow", "config.json"), root):
-                return None
         marker_key = (marker or {}).get("set_at")
         if marker_key and not marker.get("generation"):
             allowed, quota_used = precision_read(target, ctx.get("limit"), root, rt_dir, str(marker_key))
@@ -1574,6 +2318,11 @@ def _replace_marker(staged, marker):
         except PermissionError:
             time.sleep(delay)
     os.replace(staged, marker)
+
+
+VERIFY_READONLY_MESSAGE = (
+    "Verification is read-only: project files cannot be changed from the moment verify is requested until its "
+    "result is acknowledged (delegate-ack). Writes under .workflow/, such as verify/tests.json, pass.")
 
 
 def collection_guidance(marker, runner, session):

@@ -45,12 +45,15 @@ which cannot read these paths.
 - The pre-flight gate and the execution gate answer every tool call with `allow` or `deny`;
   a deny's reason is the gate's message — act on it, do not retry the same call.
 - While a delegated command is armed, the same rule as under Claude Code holds
-  (`workflow_policy.preflight_refusal`): the runner call above passes; writes pass; reads of
-  the contract and skill definitions pass, and so do two small precision reads (a project
-  file outside `.workflow/`, at most 200 lines); under `/.verify`, also `git diff --name-only`
-  and reads of `.workflow/config.json` and this session's `verify/tests.json`. Everything
-  else is gathering: delegate.
+  (`workflow_policy.preflight_refusal`): the runner call above passes; writes pass (except
+  in-project source writes under `/.verify`); reads of the contract, skill definitions, and
+  delegated outputs pass; under `/.verify`, `verify-prepare` and file-name `git diff`
+  (`--name-only`/`--name-status`/`--stat`) also pass, while project reads and direct reads
+  of `.workflow/config.json` or `verify/tests.json` wait until after collection (`delegate-ack`).
+  Everything else is gathering: delegate.
 - The runner scripts are never written by hand, marker or not; `/.upgrade` regenerates them.
+- While an execution is active, direct project test commands in shell (including full suites)
+  are refused: run targeted tests through `.workflow/run.sh test` or defer to `/.verify`.
 - At the end of a turn, an `[EXECUTION RESULT]` that claims more than `verification: not_run`
   is sent back once for correction.
 

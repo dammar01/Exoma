@@ -115,7 +115,9 @@ These remain open, and nothing on this page should be read as covering them:
   against an agent that works around it.** While a delegation is armed in a bound session,
   the hooks refuse gathering tools, and in any bound session they refuse a Write of the
   runner scripts or of an escape file (`local_mode.flag`, `delegated.marker`,
-  `delegated.reads`). They do not parse shell commands for writes, so a shell command run
+  `delegated.reads`, `delegation.json`, `delegation-host.v1`). On Agy, Codex and OpenCode,
+  `policies.enforcement` set to `warn` turns these refusals into warnings and `off` disables
+  them. They do not parse shell commands for writes, so a shell command run
   while the gate is not armed can still create `local_mode.flag`; that, and every escape
   used while armed, is only recorded in `gate-skips.jsonl` and reported by `doctor`. A
   session the hooks cannot resolve gets no gate at all (fail-open). See

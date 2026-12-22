@@ -23,9 +23,7 @@ CLI offers right now. The answer applies to every host you install. A project st
 when `/.init` runs; `/.provider` changes it for one project later, for example to let one
 project delegate to Claude Code while the rest use Codex.
 
-If unsure, choose opencode: it is the only second agent that cannot read the project's secret
-files. Codex, Agy and Claude Code can read every file in the project; Claude Code and Codex
-cannot write, Agy can.
+If unsure, choose opencode; [Which secondary agent](#which-secondary-agent) says why.
 
 The browser extra for `/.verify-browser` is never installed unless you ask for it
 ([reference, Installer details](../reference.md#installer-details)).
@@ -62,7 +60,6 @@ The secondary agent's instructions apply only to delegated calls Exoma makes; us
 
 ## Which secondary agent
 
-`opencode` is the only provider whose secret-file read boundary is enforced; `codex`, `agy`,
-and `claude` are trusted providers that can read every file in the project, `.env` included.
-If unsure, choose `opencode`.
-Details: [security](../security.md).
+If unsure, choose `opencode`: it is the only provider kept from reading the project's secret
+files. The others are trusted with everything in the project. What each one can read and write
+is in [security](../security.md); check it before you choose `agy`.

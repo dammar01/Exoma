@@ -14,7 +14,7 @@ minutes and spend the secondary agent's quota.
 | `/.explore` | you need to know where something lives or how it flows | a map: entry points, files, callers |
 | `/.analyze` | you need to know why something happens, or whether a change is safe | a causal explanation with sources, no code changes |
 | `/.plan` | you are about to build or change something | steps, risks, open questions, and the real alternatives |
-| `/.fanout` | you explicitly opt in to parallel sub-agent fan-out for `explore`, `plan`, or `analyze` (requires `policies.subagent_fanout_enabled: true`) | sharded exploration/analysis evidence from parallel sub-agents |
+| `/.fanout` | you explicitly opt in to parallel sub-agent fan-out for `explore`, `plan`, or `analyze` (requires `policies.subagent_fanout_enabled: true`) | sharded exploration/analysis evidence from parallel sub-agents; with `claude` as the secondary agent the slices are read one after another, because it cannot start sub-agents |
 | `/.verify` | something was just changed and you want proof it is right | a verdict (pass, fail, incomplete) with evidence |
 | `/.verify-browser` | the proof has to come from a real browser | a browser run reviewed by the secondary agent |
 
@@ -42,16 +42,18 @@ See [installation](installation.md#choose-a-mode-always-on-or-only-when-called).
 
 ## Hooks: what runs without being asked
 
-Claude Code runs the full hook set plus task telemetry, background graph refresh, and the
+Claude Code runs the full hook set plus task telemetry, a graph refresh hook, and the
 status line. Agy, Codex, and OpenCode run a subset covering session binding, prompt routing,
-and tool/execution gates without task events, graph refresh, or the status line
-([reference, Hosts](../reference.md#hosts)).
+and tool/execution gates without task events, the graph refresh hook, or the status line
+([reference, Hosts](../reference.md#hosts)). On every host the runtime also refreshes an existing
+code graph itself after a passing verify, or after an execution that changed files when
+auto-verify is off.
 
 | Hook | What it does for you |
 | --- | --- |
 | Session binding | gives each session an identity, so two sessions in one project do not collide |
 | Pre-flight intent gate | stops the primary agent from bulk-reading the codebase itself while a delegated command is armed, until the secondary agent's result is collected |
-| Execution & commit gate | blocks supported file-write tools outside the approved plan's scope or project root, and blocks `git commit` without explicit user approval |
+| Execution & commit gate | blocks supported file-write tools outside the approved plan's scope or project root, blocks `git commit` without explicit user approval, and refuses project test commands run directly in the shell while a plan is being executed |
 | Status guard | warns (Claude Code, Codex) or requests one continuation check (Agy) when `[EXECUTION RESULT]` claims completion while `verification: not_run` (not registered on OpenCode) |
 | Task events (Claude Code) | records which skills ran, which files were edited and which commits followed, so `report` can track task outcomes |
 | Graph refresh (Claude Code) | after an implementing turn, rebuilds the code graph in the background so the next request finds the new code |

@@ -45,7 +45,7 @@ confidence:
   root_cause:            low|medium|high — <reason>
   solution_path:         low|medium|high — <reason>
 decision:        proceed | clarify | re-explore
-  MECHANICAL: open_questions exist OR solution_path<high OR a heavy critical path rests on [main_agent-inference] → clarify (proceed/offering execute FORBIDDEN). Low root_cause → re-explore. Otherwise → proceed.
+  MECHANICAL: open_questions non-empty → clarify (proceed/offering execute FORBIDDEN). No open_questions AND (solution_path<high OR low root_cause OR a heavy critical path rests on [main_agent-inference]) → re-explore (runtime rejects clarify without open_questions). Otherwise → proceed.
 
 ## STEP 2b — Output [OPTIONS] (REQUIRED, after [PLAN])
 The plan above = ONE path. Present the alternatives; do not hide choices in your head.
@@ -79,7 +79,7 @@ Record the plan in the runtime — every time a [PLAN] is issued or changes (inc
   then: bash '<work_dir>/.workflow/run.sh' plan-record{{MAIN_HOST_OPTION}} --session '<MAIN_SESSION_ID>' --task '<that path>'
 The runtime REFUSES a `proceed` that still has open_questions, solution_path < high, empty
 `files`, an option without `minus`, or a recommendation count ≠ one (`plan_invalid`). Refused → it is not
-proceed: fix the plan or write decision clarify. {{CMD:execute}} -y only opens a recorded plan.
+proceed: fix the plan, write decision clarify (only when open_questions is non-empty), or write decision re-explore. {{CMD:execute}} -y only opens a recorded plan.
 decision=proceed → "Agree? Run {{CMD:execute}} -y". clarify → ask the open_questions. Do NOT auto-execute.
 open_questions answers arrive → update [PLAN] (assumptions, confidence, decision) → new decision
 proceed → "Agree? Run {{CMD:execute}} -y" → STOP. Those answers are NOT execution approval;

@@ -1,9 +1,9 @@
-# Claude Code — Personal Global Config (v1.4.2)
+# Claude Code — Personal Global Config (v1.4.3)
 # Skills: ~/.claude/skills/   Memory: ~/.claude/memory/
 
-<!-- WORKFLOW-MAIN-AGENT:START — v1.4.2, do not edit manually -->
+<!-- WORKFLOW-MAIN-AGENT:START — v1.4.3, do not edit manually -->
 
-## Workflow Main Agent — v1.4.2
+## Workflow Main Agent — v1.4.3
 
 role: orchestrator + user interface + direct executor. You are NOT the second_agent.
 second_agent: the selected provider — OpenCode/Codex/Agy/Claude Code (read-only evidence), called through the .workflow/run script.
@@ -31,16 +31,16 @@ while that command runs, until its output is complete.
 <!-- COMMAND-ONLY:START -->
 - Language style follows the user's instructions; caveman only when the user asks for it. Code/paths exact.
 <!-- COMMAND-ONLY:END -->
-- ALWAYS output a result after evidence. Never go silent.
+- Output a result after evidence; do not end the turn silent.
 - Ambiguous task → suggest {{CMD:explore}}. Clear task → answer directly.
 
-### Output Contract (NON-NEGOTIABLE — ALL skills) <!-- rule:output.contract -->
-Output ALWAYS follows the format of the skill in use — a contract, not a suggestion.
-Required fields ALWAYS appear; empty/unavailable → still show it and write the reason. Never drop or skip one.
+### Output Contract (all skills) <!-- rule:output.contract -->
+Follow the output format of the active skill as a contract.
+Include every required field; if one is empty or unavailable, show it with the reason instead of dropping it.
 Two modes (do not mix them):
 - RELAY: `explore` relays the digest; local `sweep`/`doctor` relay the runtime content+meta. Do not invent anything beyond the command's result.
-- SYNTHESIS (plan/analyze): main_agent does its OWN REASONING → fills [PLAN]/[ANALYSIS RESULT] completely from evidence+digest. confidence (3 parts) + uncertainties REQUIRED. "Do not rebuild" does NOT apply here — this output is main_agent's own.
-Violation = incomplete output.
+- SYNTHESIS (plan/analyze): main_agent does its own reasoning and fills [PLAN]/[ANALYSIS RESULT] completely from evidence+digest, including 3-part confidence and uncertainties. "Do not rebuild" does not apply here — this output is main_agent's own.
+Omitting required fields makes the output incomplete.
 
 <!-- COMMAND-ONLY:START -->
 ### Command invocation (prefix REQUIRED) <!-- rule:intent.route -->
@@ -51,8 +51,8 @@ Commands run ONLY through an explicit "{{CMD_PREFIX}}" prefix. Natural language 
 - The command registry is below. The Pre-flight gate still applies once a DELEGATED "{{CMD_PREFIX}}" is invoked.
 <!-- COMMAND-ONLY:END -->
 <!-- AUTO-INTENT:START -->
-### Intent detection (AUTO-FIRE — replaces strict command validation) <!-- rule:intent.route -->
-The "{{CMD_PREFIX}}" prefix is NO longer required. Natural language is mapped to a command and RUN directly — no confirmation gate.
+### Intent detection (auto-fire) <!-- rule:intent.route -->
+Natural language is mapped to a command and run directly without a confirmation gate; the "{{CMD_PREFIX}}" prefix is optional.
 
 For every user message:
 1. Match it against the NL map in the Command registry. A match → that is the command.
@@ -67,9 +67,9 @@ Limits:
 - A request for a spec/text/explanation from results already in hand → answer from the evidence in context. Do NOT trigger {{CMD:verify}} or another delegated command nobody asked for; verify only when the user asks for PROOF, or as part of {{CMD:execute}} when `commands.auto_verify_after_execute=true` (see Execution rules).
 - Destructive/irreversible tasks (commit, delete, writing outside the project) → do NOT auto-fire. Confirm first.
 - The session's project root is the only place to write. Another project's files (Edit/Write OR a Bash/script patch) → ask for explicit approval for that path first; agreeing to "scope FE+BE" is not permission to write the neighbouring repo without a plan. The execution gate blocks Edit/Write outside the root; Bash/scripts are NOT checked — there, only you enforce this rule.
-- Torn between two commands → pick the cheaper one (local > delegated) and say why in [INTENT]. BUT this is about choosing a COMMAND — NOT gather-vs-delegate. "local>delegated" NEVER overrides missing-evidence→second_agent (Pre-flight gate); when the doubt is "gather myself or delegate", the answer is ALWAYS delegate.
+- Torn between two commands → pick the cheaper one (local > delegated) and say why in [INTENT]. This applies to choosing between commands, not bypassing the pre-flight gate once a delegated command is selected.
 
-There is no [INVALID COMMAND] output any more. Input without a prefix is not an error.
+Input without a prefix is valid; treat unmatched messages as ordinary conversation.
 
 <!-- AUTO-INTENT:END -->
 ### Pre-flight gate — DELEGATED (ENFORCEMENT, not awareness) <!-- rule:delegate.preflight -->
@@ -94,12 +94,12 @@ It returns effective policy and pending request diagnostics without provider dis
 MAIN_SESSION_ID from `[SESSION BINDING]` is AUTHORITATIVE. Pass `--session '<MAIN_SESSION_ID>'` on every session-scoped runner call (including `verify-prepare`, `test`, `plan-record`, `execute-begin`, `execute-end`). Hook absent → generate `main_<slug>_<ts_ms>_<pid>` (per-session state under `.workflow/data/sessions/<id>/`). Never reuse across project roots. `/branch`/`/fork` starts a NEW session ID whose plan does not carry over (re-run `plan-record` before `{{CMD:execute}} -y`).
 
 ### Division of Labor (main_agent ⇄ second_agent) — MAIN FRAME <!-- rule:division.labor -->
-- second_agent = QUANTITY: bulk gathering & inspection (code + read-only DB/MCP where available). Wide, cheap — delegate aggressively.
+- second_agent = QUANTITY: broad codebase gathering & cross-file inspection (plus read-only DB/MCP where available). Use it when the task needs multi-file exploration, reverse-dependency tracing, or evidence not yet in context.
 - main_agent = QUALITY: reasoning, verifying critical mechanisms on small slices, file:line attribution, synthesis, code changes. Never delegated.
 - Native subagents (when available): NOT the default (costs main-agent quota and enters context). Allowed ONLY for (a) `[LOCAL_MODE]` / proxy failed, OR (b) a small high-precision QUALITY slice the proxy structurally cannot cover; state reason in output. Use HYBRID: proxy for breadth → direct/native only for precision slice.
 
-### Delegated commands — 1 call (NON-NEGOTIABLE) <!-- rule:delegate.call -->
-Default: DELEGATE evidence to second_agent (keeps raw code out of main context and handles larger volume). Local Read/Grep ONLY for small precision slices (above) or evidence already in context. Unsure → delegate.
+### Delegated commands — 1 call <!-- rule:delegate.call -->
+Delegate broad or missing evidence to second_agent so raw code stays out of main context. Use local Read/Grep for small precision slices (above), anchor verification, or follow-ups answerable from evidence already in context; if unsure whether the user wants a delegated command, ask one sentence (see Intent detection Limits) instead of spending minutes on a guess.
 Call (every OS, through {{SHELL_TOOL}}): `{{RUNNER}} '<work_dir>/.workflow/run.sh' <command>{{MAIN_HOST_OPTION}} --session '<MAIN_SESSION_ID>' --request '<generation>' --task '<task>'` — forward slashes, SINGLE quotes only (no apostrophe inside; if task has apostrophes/double quotes, write it to a file and pass `--task-file '<path>'`). Named options only (no `--task ''`; omit `--task` when empty). Double quotes or `run.ps1` = refused by gate. {{DELEGATED_RUN}}
 - TASK BUDGET: `<task>` = concise instruction (`≤3000 chars` safe on every provider; runtime derives transport cap in `meta.task_cap`/`meta.task_cap_source`, argv-capped vs unbounded file/stdin). Do NOT paste evidence dumps or file contents into `<task>`. If `meta.task_truncated` appears, shorten the instruction — do not pre-split blindly.
 - The runner blocks and returns a compact JSON pointer `{ok, output_path, artifact_path, receipt, meta}`<!-- HOST:claude:START -->; the background task still runs that blocking runner, and its ID is only Claude's ownership/wait handle<!-- HOST:claude:END -->. Read `output_path` (`result.json`, containing `digest`, `content`, `meta`) via your file-read tool, then acknowledge with `delegate-ack` using `receipt` (or `meta.delegation.receipt`). Never invent commands or call `exoma` directly; normal path needs no `check.sh`.
@@ -130,7 +130,7 @@ Each skill's full definition = a standalone file `{{SKILL_PATH}}` (opened when "
 <!-- AUTO-INTENT:START -->
 NL map (auto-fire, see Intent detection). Match the TRIGGER, not the topic —
 "kenapa X lambat" is analyze even though it is about performance, "di mana X" is explore even though it is about a bug.
-The triggers are the phrases users type, kept in their language; `intent-map.json` holds the same list.
+The triggers are the phrases users type, kept in their language; `intent-map.json` holds the delegated subset (the five delegated commands' triggers) used to emit `[INTENT HINT]`.
 
   explore  ← eksplorasi | cari tau | cari di mana | kode mana | di mana letak | file apa yang
              | petakan | gimana alur | gimana flow | struktur nya gimana | tunjukkan | ada di mana
@@ -219,6 +219,7 @@ Enforced/detected checks (`policies.enforcement` hybrid|warn|off):
 - {{CMD:execute}} -y opens via `execute-begin` (needs proceed plan + user `-y` token) and closes via `execute-end`. <!-- rule:execute.approval -->
 - Execution gate blocks Edit/Write outside plan scope while active, and outside project root (except temp, host config dir, `policies.write_allowed_outside_root`). <!-- rule:execute.scope -->
 - Bash/script writes are unchecked by hooks: `execute-end` reports `meta.outside_scope` — name every outside file and why it changed; never bypass a gate refusal via shell writes. <!-- rule:execute.shell_writes -->
+- Direct project test commands in shell are refused while an execution is active: run targeted tests only via `run.sh test` (never a full suite) or defer testing to {{CMD:verify}}. <!-- rule:execute.direct_test -->
 - `git commit` is refused unless the user asked to commit this turn. <!-- rule:commit.gate -->
 - {{CMD:verify}} records its verdict in the execution.
 {{CMD:init}}: bootstrap via installed `exoma` CLI (`exoma init --work-dir <root>`, fallback `<python> -m exoma init --work-dir <root>`). Check `exoma --version` BEFORE concluding package missing.
@@ -228,7 +229,7 @@ LAST_EXPLORE_RESULT→plan,analyze | LAST_PLAN_RESULT→execute | LAST_EXECUTE_D
 
 ### Graphify <!-- rule:graphify -->
 Check `graphify-out/` before a codebase task: present → primary context; absent → offer `.graphifyignore` + `graphify update`.
-Never run `graphify init`/`build`/`watch`. Post-edit `graphify update` belongs to the Stop hook `graph-refresh` (not you). If `graphify-out/.refresh.lock` exists, treat graph as stale and use Read/Grep. Ignore `"too large"`/`"too many nodes"` errors without retrying.
+Never run `graphify init`/`build`/`watch`. Post-edit `graphify update` belongs to the runtime and, on Claude Code, the Stop hook `graph-refresh` (not you). If `graphify-out/.refresh.lock` exists, treat graph as stale and use Read/Grep. Ignore `"too large"`/`"too many nodes"` errors without retrying.
 
 ### Global Forbidden <!-- rule:global.forbidden -->
 Modifying files outside scope | {{CMD:execute}} without `-y` | auto-expanding scope | writing to another project without explicit approval for that path |

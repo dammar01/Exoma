@@ -36,14 +36,6 @@ Use the tools available in this session:
   `write_stdin`; follow the tool response and keep the two IDs separate. On return, read
   `output_path` (`result.json`, containing `digest` and `content`) before acknowledging with `delegate-ack`.
 
-Current runner examples include `--main-host codex` for presentation only. Before using
-that option in an older workspace, run `exoma upgrade --work-dir <root>` through the
-installed package; upgrade bootstrap does not require the new runner option.
-If a delegated command has already armed the gate and the runner rejects `--main-host`,
-stop that command and ask the user to invoke `$exoma-upgrade` before retrying it. The new
-explicit user command releases the old delegation gate. Do not run a direct upgrade
-through the armed gate, edit its marker, or bypass a refusal.
-
 Pass the `[SESSION BINDING]` `MAIN_SESSION_ID` to every stateful `.workflow/run.sh` call.
 The Exoma `UserPromptSubmit` hook records an explicit `$exoma-execute -y` approval and arms
 delegation for explicit `$exoma-explore`, `$exoma-plan`, `$exoma-analyze`, and `$exoma-verify`.

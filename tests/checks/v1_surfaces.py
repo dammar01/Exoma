@@ -170,6 +170,14 @@ def _test_opencode_host_contract() -> None:
         _opencode_hook(home, "UserPromptSubmit", {"session_id": sid, "cwd": str(project), "prompt": "hello"})
         assert_true(not marker.exists(), "normal prompts leave delegation unarmed")
         assert_true((marker.parent / "delegation-host.v1").is_file(), "OpenCode registers bound first dispatch")
+        _opencode_hook(home, "UserPromptSubmit", {"session_id": sid, "cwd": str(project), "prompt": "/.verify"})
+        mixed = "*** Begin Patch\n*** Update File: .workflow/notes.md\n@@\n-x\n+y\n*** Update File: %s\n@@\n-x\n+y\n*** End Patch"
+        for second, denied in (("app.py", True), (".workflow/other.md", False)):
+            out = _opencode_hook(home, "PreToolUse", {"session_id": sid, "cwd": str(project), "tool_name": "apply_patch",
+                                                      "tool_input": {"patchText": mixed % second}})
+            assert_true(("Verification is read-only" in out.get("deny", "")) if denied else out == {},
+                        f"verify judges every file of a patch, not only the first ({second}): {out}")
+        _opencode_hook(home, "UserPromptSubmit", {"session_id": sid, "cwd": str(project), "prompt": "hello"})
         check_runner_sessions(False)
         dq_cmd = f'"{project.resolve().as_posix()}/.workflow/run.sh" verify-prepare --session \'{main_id}\''
         dq_unarmed = _opencode_hook(home, "PreToolUse", {
@@ -181,6 +189,23 @@ def _test_opencode_host_contract() -> None:
             "session_id": sid, "cwd": str(project), "tool_name": "bash", "tool_input": {"command": "python --version"},
         })
         assert_true(ordinary == {}, "session binding does not restrict ordinary shell commands")
+        exec_state = marker.parent / "execution.json"
+        exec_state.write_text(json.dumps({
+            "status": "active", "verification": "not_run", "plan_id": "p1", "scope": ["app.py"],
+        }), encoding="utf-8")
+        try:
+            oc_test_block = _opencode_hook(home, "PreToolUse", {
+                "session_id": sid, "cwd": str(project), "tool_name": "bash", "tool_input": {"command": "pytest"},
+            })
+            assert_true("deny" in oc_test_block and "Direct project test command blocked" in oc_test_block["deny"],
+                        f"OpenCode denies direct test runner during active execute: {oc_test_block}")
+            oc_run_test = _opencode_hook(home, "PreToolUse", {
+                "session_id": sid, "cwd": str(project), "tool_name": "bash",
+                "tool_input": {"command": f"'{project.resolve().as_posix()}/.workflow/run.sh' test --session '{main_id}' --task 'pytest tests/a.py'"},
+            })
+            assert_true(oc_run_test == {}, f"OpenCode allows run.sh test during active execute: {oc_run_test}")
+        finally:
+            exec_state.unlink()
         _opencode_hook(home, "UserPromptSubmit", {"session_id": sid, "cwd": str(project), "prompt": "/.verify"})
         assert_true(marker.is_file(), "verify arms the delegated marker")
         check_runner_sessions(True)

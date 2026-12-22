@@ -448,6 +448,7 @@ _GATE_BLOCK_HOOKS = frozenset({
 _GATE_BLOCK_RULES = frozenset({
     "preflight", "preflight_quota", "runner_malformed", "session_binding",
     "runner_write", "escape_write", "commit_unapproved", "outside_root", "outside_scope",
+    "execute_direct_test", "verify_failed_readonly", "verify_readonly", "verify_replay",
 })
 
 
