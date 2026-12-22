@@ -225,21 +225,61 @@ def _test_omp_host_contract():
         hook("UserPromptSubmit", prompt="ordinary question")
         assert_true(hook("PreToolUse", tool_name="read", tool_input={"path": str(target)}) == {},
                     "ordinary turns clear the explicit delegation marker")
+        _check_omp_execution(root, main, prefix, gate, hook)
+        ordinary_context = hook("System")["context"]
         hook("UserPromptSubmit", prompt="di mana letak entry point")
-        assert_true("[INTENT HINT]" in hook("System")["context"], "natural-language intent reaches model context")
+        hinted_context = hook("System")["context"]
+        assert_true(hinted_context.startswith(ordinary_context + "\n\n[INTENT HINT]")
+                    and "/skill:exoma-explore" in hinted_context[len(ordinary_context):],
+                    "natural-language exploration adds a command hint beyond the static contract")
         profile = agent / "exoma" / "hooks" / "host-profile.json"
         original_profile = profile.read_bytes()
         data = json.loads(original_profile)
         data["auto_intent"] = False
         profile.write_text(json.dumps(data), encoding="utf-8")
         hook("UserPromptSubmit", prompt="di mana letak entry point")
-        assert_true("[INTENT HINT]" not in hook("System")["context"], "command-only mode emits no natural-language hint")
+        assert_true(hook("System")["context"] == ordinary_context, "command-only mode emits no natural-language hint")
         profile.write_bytes(original_profile)
         install("--uninstall", "--apply")
         assert_true(not script.exists() and not (agent / "extensions" / "exoma.js").exists(),
                     "uninstall removes the managed OMP hook and extension")
         _check_omp_audit(home, env, install)
         _check_omp_lifecycle(home, env, install)
+
+
+def _check_omp_execution(root, main, prefix, gate, hook):
+    from concurrent.futures import ThreadPoolExecutor
+    from exoma._bundle.config.hosts.claude.hooks import workflow_policy as wp
+
+    execution = Path(wp.runtime_dir(root, main)) / "execution.json"
+    execution.write_text('{"status":"active","plan_id":"omp-test"}', encoding="utf-8")
+    direct = "pytest test_app.py"
+    denied = gate("bash", command=direct).get("deny", "")
+    assert_true("Direct project test command blocked" in denied and "/skill:exoma-verify" in denied,
+                f"active execution directs shell tests to OMP verification: {denied}")
+    assert_true(gate("shell", command="npm test").get("deny"), "the shell alias also checks direct tests")
+    assert_true(gate("bash", command=f"{prefix} test --session '{main}' --task '{direct}'") == {},
+                "the bound runner can request a targeted test during execution")
+    assert_true(gate("bash", command="python script.py") == {}, "ordinary shell commands remain available")
+
+    other = root.parent / "other-project"
+    (other / ".workflow").mkdir(parents=True)
+
+    def parallel_session(project):
+        binding = {"session_id": "omp-parallel-" + project.name, "cwd": str(project)}
+        context = hook("SessionStart", **binding)["context"]
+        session = context.split("MAIN_SESSION_ID=")[1].splitlines()[0]
+        assert_true(str(project.resolve()) in context, "each parallel session binds to its own project")
+        assert_true(hook("PreToolUse", **binding, tool_name="bash", tool_input={"command": direct}) == {},
+                    "execution in another session does not block direct tests")
+        return session
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        sessions = set(pool.map(parallel_session, (root, other)))
+    assert_true(len(sessions) == 2 and main not in sessions, "concurrent sessions have separate identities")
+    assert_true(gate("bash", command=direct).get("deny"), "another session cannot clear the active gate")
+    execution.unlink()
+    assert_true(gate("bash", command=direct) == {}, "direct tests are allowed outside execution")
 
 
 def _check_omp_audit(home, env, install):

@@ -131,6 +131,9 @@ the host's init skill:
 
 In Codex, invoke `$exoma-init` instead; in OpenCode, `/exoma-init`. The readiness check below is
 `$exoma-doctor` in Codex and `/exoma-doctor` in OpenCode.
+For [OMP](reference.md#omp-host), restart the profile where you installed Exoma, then use
+`/skill:exoma-init` and `/skill:exoma-doctor`. The extension must be loaded for host gates to run.
+Use `/skill:exoma-provider` to change the project's second agent without reinstalling.
 
 It creates `.workflow/` in the project: config overrides, the provider selection, the entry
 scripts (`run`, `inspect`, `check`), live progress in `current/` and internal data in

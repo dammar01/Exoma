@@ -213,7 +213,7 @@ def pre_tool_use(payload):
                     break
     if refusal is None and kind == "shell":
         refusal = (wp.verify_turn_refusal(command, rt, ctx) or wp.commit_refusal(command, rt, ctx)
-                   or wp.verify_shell_refusal(command, rt, ctx))
+                   or wp.verify_shell_refusal(command, rt, ctx) or wp.execute_test_refusal(command, rt, ctx))
     if refusal is None:
         for path in paths:
             refusal = wp.write_refusal(tool, path, cwd, root, policy, rt, host_dirs=(str(AGENT),))
@@ -222,6 +222,7 @@ def pre_tool_use(payload):
     if refusal is None:
         return {}
     rule, message = refusal
+    message = wp.format_guidance(message, _profile())
     blocked = mode != "warn"
     execution = wp.read_json(os.path.join(rt, "execution.json")) or {}
     wp.log_refusal(rt, "omp-host", rule, tool, mode, blocked, execution.get("plan_id"))

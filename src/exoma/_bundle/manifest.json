@@ -427,8 +427,8 @@
     },
     {
       "path": "hosts/claude/hooks/workflow_policy.py",
-      "sha256": "cb4bf235c1b5c9699d92f946906b11721d2dda7f9ad46c497816ea6b45002658",
-      "bytes": 106419,
+      "sha256": "f23a36a6245a26f4ef5537bd6a72cbbfd5b2a469a081803fe92c2c4112c5da2f",
+      "bytes": 106433,
       "merge": "replace",
       "component": "runtime"
     },
@@ -588,8 +588,8 @@
     },
     {
       "path": "hosts/omp/omp-host.py",
-      "sha256": "45fd51a598c4373261acf74871389eff947fd1dc1cc77a5ed90b2f1ab4e2935e",
-      "bytes": 10998,
+      "sha256": "23ad21a35c31fd319dd0d8863794a512d73660dd338a4113e3a51623a3e129a2",
+      "bytes": 11097,
       "merge": "replace",
       "component": "runtime"
     },

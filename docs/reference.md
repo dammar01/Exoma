@@ -11,7 +11,7 @@ the package, `src/exoma/` in the repository.
 
 Two roles, strictly separated:
 
-- **main_agent** — the agent you use (Claude Code, Agy, Codex CLI, or OpenCode). Orchestrator, user interface, and the **only** one allowed to write files.
+- **main_agent** — the agent you use (Claude Code, Agy, Codex CLI, OpenCode, or OMP). Orchestrator, user interface, and the **only** one allowed to write files.
 - **second_agent** — the selected provider (OpenCode, Codex, Agy, or Claude Code), a **read-only** evidence gatherer by role. Not the final answer. How far that is enforced depends on the provider: OpenCode, Codex and Claude Code calls cannot write, Agy writes are only detected afterwards, and only OpenCode also denies secret-file reads. See [Security](security.md).
 
 Terms: `main_agent` and `second_agent` are the identifiers the runtime, hooks, skills and
@@ -2498,7 +2498,7 @@ Hooks, governed by `policies.enforcement`:
    produce a false block. Containment is decided on the path after resolving symlinks and
    junctions; scope accepts either spelling. Shell commands are not parsed for file writes.
   While an execution is active it also refuses a project test command run by shell (rule
-  `execute_direct_test`, the same on all four hosts): one that starts with a
+  `execute_direct_test`, the same on every host): one that starts with a
   `commands.verify_test_commands` prefix, or a known runner (`pytest`, `npm test`, `cargo test`,
   `npx vitest`, `yarn jest`, ...). It looks through wrappers and launchers with their options (`nohup`,
   `timeout -s KILL 60`, `uv run --locked`, `npm --prefix web`), shell keywords and blocks
