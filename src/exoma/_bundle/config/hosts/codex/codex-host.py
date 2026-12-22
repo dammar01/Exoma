@@ -243,8 +243,11 @@ def pre_tool_use(payload):
                 ctx["limit"] = precision[1]
         if kind == "read" and read_target and not os.path.isabs(read_target):
             read_target = os.path.join(str(payload.get("cwd") or root), read_target)
-        refusal_key = wp.preflight_refusal(kind, read_target if kind == "read" else paths[0] if paths else "",
-                                           line, marker, ctx)
+        # A patch names several files; each is judged, from the directory the patch runs in.
+        targets = ([read_target] if kind == "read" else
+                   [os.path.join(str(payload.get("cwd") or root), path) for path in paths] or [""])
+        refusal_key = next(filter(None, (wp.preflight_refusal(kind, target, line, marker, ctx)
+                                         for target in targets)), None)
         if refusal_key == "runner_malformed":
             refusal = (refusal_key,
                        "Call %s plainly as one standalone command without pipes, redirects, chaining, or double quotes; "
@@ -254,7 +257,7 @@ def pre_tool_use(payload):
             refusal = (refusal_key, "Use exactly --session '%s' from the authoritative binding; "
                        "missing, default, duplicate or different session arguments are refused." % main_id)
         elif refusal_key == "verify_readonly":
-            refusal = (refusal_key, "Verification is read-only: repository writes are blocked while verify is active.")
+            refusal = (refusal_key, wp.VERIFY_READONLY_MESSAGE)
         elif refusal_key and marker.get("generation"):
             refusal = (refusal_key, wp.collection_guidance(marker, wp.runner_command(root, _profile()), main_id))
         elif refusal_key:
@@ -267,6 +270,8 @@ def pre_tool_use(payload):
         refusal = wp.commit_refusal(command, rt, {"root": root, "home": str(Path.home()), "is_bash": _is_bash})
     if refusal is None and tool in {"Bash", "exec_command", "functions.exec_command"}:
         refusal = wp.verify_shell_refusal(command, rt, {"root": root, "home": str(Path.home()), "is_bash": _is_bash})
+    if refusal is None and tool in {"Bash", "exec_command", "functions.exec_command"}:
+        refusal = wp.execute_test_refusal(command, rt, {"root": root, "home": str(Path.home()), "is_bash": _is_bash})
     if refusal is None:
         for target in paths:
             refusal = wp.write_refusal(tool, target, str(payload.get("cwd") or root), root, policy, rt,

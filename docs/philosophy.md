@@ -1,11 +1,15 @@
 # Exoma Philosophy
 
-Exoma is an **evidence-governed problem-solving environment** built around a straightforward
-premise: how well an AI agent solves a problem depends not only on the model, but on the
-repository context it inspects, the evidence backing its claims, the deterministic boundaries
-governing its actions, and how responsibility is allocated between human, agent, and runtime.
-Its goal is to make coding agents **accountable, not just capable** — without claiming that
-governance alone guarantees correct code.
+Exoma is open-source infrastructure designed to make AI coding workflows more
+effective through persistent knowledge, governed execution, and evidence-backed verification.
+It starts from a straightforward premise: how well an AI agent solves a problem depends not only
+on the model, but on the repository context it inspects, the evidence backing its claims, the
+deterministic boundaries governing its actions, and how responsibility is allocated between
+human, agent, and runtime. More effective work is the goal, not a proven result: what has been
+measured so far, and its limits, is in [Evaluation & metrics](evaluation/metrics.md). Governance
+alone does not guarantee correct code.
+
+> **Give agents the context to solve, not the answer to repeat.**
 
 This document explains the principles behind Exoma as it exists today. For exact runtime
 behavior and contracts, see [docs/architecture](architecture/README.md),

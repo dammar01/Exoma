@@ -2,13 +2,13 @@
 name = "exoma"
 # Stamped from TOOL_VERSION in src/exoma/config/settings.py by tools/maintain/stamp_version.py.
 # uv_build reads only a static version, so this line is a copy, never the source.
-version = "1.4.2"
-description = "Evidence-governed problem-solving environment for AI coding agents: deterministic scope, delegation, and verification governance around probabilistic agents."
+version = "1.4.3"
+description = "Open-source infrastructure designed to make AI coding workflows more effective through persistent knowledge, governed execution, and evidence-backed verification."
 readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE"]
 requires-python = ">=3.11"
-keywords = ["ai-agents", "coding-agents", "claude-code", "delegation", "evidence", "context-management", "llm"]
+keywords = ["ai-agents", "coding-agents", "ai-coding", "claude-code", "codex", "opencode", "developer-tools", "agent-workflows", "knowledge-management", "verification", "llm"]
 # The runtime is stdlib-only (tests/checks/deps.py); anything third-party is an extra.
 dependencies = []
 classifiers = [

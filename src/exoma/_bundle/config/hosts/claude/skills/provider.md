@@ -14,7 +14,7 @@ The runtime splits and validates (known provider, the model's own effort, agy va
 from the effort). `<routes>` is optional: `same` or `explore=A,plan=B`.
 `ok:false` → relay `content` + `meta.next_action`, status REFUSED; do NOT silently fall back to
 the picker. The output is still the [PROVIDER] block below.
-Direct mode asks nothing, so for codex/agy the acknowledgement IS the result: relay the
+Direct mode asks nothing, so for any provider with a boundary warning (codex, agy, claude) the acknowledgement IS the result: relay the
 provider's boundary line from `meta.warnings` in full, never summarized away.
 
 ## Limits
@@ -36,7 +36,7 @@ The reply carries `meta.providers[]` (`name`, `installed`, `detail`, `models[] {
 
 1. **Provider** — options from `providers[]`. `installed:false` → still show it, say in the `description`
    that its CLI is not on PATH; do not make it the first option.
-   A provider with a `boundary_warning` (codex, agy) → its `description` MUST carry that warning's
+   A provider with a `boundary_warning` (e.g. codex, agy, claude) → its `description` MUST carry that warning's
    substance: no read boundary (it can read every project file, `.env` included; agy can also
    write) and it receives the full environment — treated as a trusted provider. The only
    enforced read boundary is `opencode`'s. This is a warning, not a refusal of the menu: the
@@ -73,7 +73,7 @@ drops it for a model that takes none.
 Follow the current user-input tool schema and limits.
 Do not add an "other" option yourself — "Other" is automatic.
 
-## STEP 2c — Confirm a provider without a read boundary (codex, agy)
+## STEP 2c — Confirm a provider without a read boundary (codex, agy, claude)
 The chosen provider has a `boundary_warning` → ONE {{QUESTION_TOOL}} before STEP 3, its
 `question` quoting that warning: "Use <provider> as the second agent?" with two options:
 **Use <provider>** (description: it can read every project file and the environment; agy can
@@ -113,7 +113,7 @@ config_hint: <updated true|false + reason>
 foreign_values: <meta.foreign_values, or "empty">  — NOT empty = the config names another provider
   in `provider_command`/`provider_agent`/model; show it in full, never summarize it away.
 warnings: <meta.warnings, or "none">
-read_boundary: <opencode → "enforced (opencode.json)" | codex/agy → "NONE — the second_agent can read every file including `.env` and receives the full environment (trusted provider)">
+read_boundary: <opencode → "enforced (opencode.json)" | any provider with boundary_warning (codex/agy/claude) → "NONE — the second_agent can read every file including `.env` and receives the full environment (trusted provider; agy can also write)">
 status: APPLIED | REFUSED
 
 REFUSED → name the reason + next_action; do not offer to continue with another command.

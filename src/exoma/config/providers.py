@@ -195,7 +195,7 @@ PROVIDER_BUNDLES: dict[str, dict] = {
         # point at files that are deliberately absent.
         #
         # Agy keeps all its config under ~/.gemini (GEMINI.md, skills, config/hooks.json),
-        # measured on agy 1.4.7 (CASE-029, a draft in agent-workflow). GEMINI.md belongs to
+        # measured on agy 1.4.7 (CASE-030, a draft in agent-workflow). GEMINI.md belongs to
         # Agy as a HOST (hosts/agy/, installed by installer/base.py) and reaches every run,
         # a second-agent call included — which is why the adapter marks its process with
         # WORKFLOW_AGENT_ROLE. The second agent's own contract is a custom agent instead,
@@ -295,10 +295,13 @@ PROVIDER_BUNDLES: dict[str, dict] = {
         "models": (
             {"id": "opus", "efforts": ("low", "medium", "high", "xhigh", "max")},
             {"id": "sonnet", "efforts": ("low", "medium", "high", "xhigh", "max")},
-            {"id": "haiku", "efforts": ()},
+            {"id": "haiku", "efforts": ("low", "medium", "high", "xhigh", "max")},
+            {"id": "claude-opus-5-6", "efforts": ("low", "medium", "high", "xhigh", "max")},
+            {"id": "claude-sonnet-5-6", "efforts": ("low", "medium", "high", "xhigh", "max")},
+            {"id": "claude-fable-5-2", "efforts": ("low", "medium", "high", "xhigh", "max")},
             {"id": "claude-opus-5-5", "efforts": ("low", "medium", "high", "xhigh", "max")},
             {"id": "claude-sonnet-5-5", "efforts": ("low", "medium", "high", "xhigh", "max")},
-            {"id": "claude-haiku-5-5", "efforts": ()},
+            {"id": "claude-haiku-5-5", "efforts": ("low", "medium", "high", "xhigh", "max")},
             {"id": "claude-fable-5-1", "efforts": ("low", "medium", "high", "xhigh", "max")},
         ),
         "install_module": "exoma.adapters.providers.claude_adapter",

@@ -93,9 +93,9 @@ def skip(reason, *, intentional=False):
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 try:
     from workflow_policy import (  # noqa: E402
-        commit_refusal, log_refusal as _log_refusal, log_gate_skip as _log_gate_skip,
-        read_json, runtime_dir as _runtime_dir, verify_shell_refusal, write_refusal,
-        claude_is_bash, load_host_profile,
+        commit_refusal, execute_test_refusal, log_refusal as _log_refusal,
+        log_gate_skip as _log_gate_skip, read_json, runtime_dir as _runtime_dir,
+        verify_shell_refusal, write_refusal, claude_is_bash, load_host_profile,
     )
 except Exception:
     # A partial install without the shared helper: fail open like every other state this
@@ -155,8 +155,10 @@ try:
     if tool_name in ("Bash", "PowerShell"):
         profile = load_host_profile(os.path.dirname(os.path.abspath(__file__)))
         ctx = {"root": root, "home": home, "is_bash": lambda word: claude_is_bash(word, profile)}
-        refusal = (commit_refusal(str(ti.get("command") or ""), runtime_dir, ctx)
-                   or verify_shell_refusal(str(ti.get("command") or ""), runtime_dir, ctx))
+        cmd_str = str(ti.get("command") or "")
+        refusal = (commit_refusal(cmd_str, runtime_dir, ctx)
+                   or verify_shell_refusal(cmd_str, runtime_dir, ctx)
+                   or execute_test_refusal(cmd_str, runtime_dir, ctx))
         if refusal:
             refuse(mode, *refusal)
         sys.exit(0)

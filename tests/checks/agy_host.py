@@ -1,4 +1,4 @@
-"""The Agy host wrapper keeps Agy's hook contract as measured on agy 1.4.7 (CASE-029).
+"""The Agy host wrapper keeps Agy's hook contract as measured on agy 1.4.7 (CASE-030).
 
 agy-host.py is run the way Agy runs it: the event name on argv, the payload on stdin, one
 JSON object on stdout. The payloads carry the fields the calibration logged (conversationId,
@@ -166,7 +166,7 @@ def _test_agy_host_contract() -> None:
         assert_true(out.get("decision") == "deny" and "runner script" in out.get("reason", ""),
                     f"a write of the runner is refused: {out}")
 
-        # Under verify: the test request, the config and a file-name diff, as skills/verify.md asks.
+        # Under verify: verify-prepare, writing tests.json, and a file-name diff pass; direct reads of config/tests.json are blocked.
         _run(home, "PreInvocation", _payload(root, cid, "/.verify hasil tadi", invocationNum=0))
         prepare = f"{runner_prefix()} '{root.as_posix()}/.workflow/run.sh' verify-prepare --session '{main_id}'"
         out = _run(home, "PreToolUse", _tool(root, cid, "x", "run_command", CommandLine=prepare))
@@ -175,11 +175,14 @@ def _test_agy_host_contract() -> None:
         tests_json = rt.parent / "verify" / "tests.json"
         out = _run(home, "PreToolUse", _tool(root, cid, "x", "write_to_file", TargetFile=str(tests_json)))
         assert_true(out == {"decision": "allow"}, f"verify: writing this session's tests.json passes: {out}")
+        out = _run(home, "PreToolUse", _tool(root, cid, "x", "write_to_file", TargetFile=str(root / "app.py")))
+        assert_true(out.get("decision") == "deny" and "Verification is read-only" in out.get("reason", ""),
+                    f"verify: a project write is refused with its own reason: {out}")
         tests_json.parent.mkdir(parents=True, exist_ok=True)
         tests_json.write_text("{}", encoding="utf-8")
         for path in (tests_json, root / ".workflow" / "config.json"):
             out = _run(home, "PreToolUse", _tool(root, cid, "x", "read_file", Path=str(path)))
-            assert_true(out == {"decision": "allow"}, f"verify: reading {path.name} passes: {out}")
+            assert_true(out.get("decision") == "deny", f"verify: direct read of {path.name} is blocked (use verify-prepare): {out}")
         out = _run(home, "PreToolUse", _tool(root, cid, "x", "run_command", CommandLine="git diff --name-only"))
         assert_true(out == {"decision": "allow"}, f"verify: a file-name diff passes: {out}")
         out = _run(home, "PreToolUse", _tool(root, cid, "x", "run_command", CommandLine="git diff"))
@@ -233,6 +236,15 @@ def _test_agy_host_contract() -> None:
                     f"a write outside the plan's scope is denied: {out}")
         out = _run(home, "PreToolUse", _tool(root, cid, "x", "run_command", CommandLine="git commit -m x"))
         assert_true(out.get("decision") == "deny", f"a commit the user did not ask for is denied: {out}")
+        for direct_test in ("pytest", "npm test"):
+            out = _run(home, "PreToolUse", _tool(root, cid, "x", "run_command", CommandLine=direct_test))
+            assert_true(out.get("decision") == "deny" and "Direct project test command blocked" in out.get("reason", ""),
+                        f"Agy denies direct test command during active execute ({direct_test}): {out}")
+        out = _run(home, "PreToolUse", _tool(root, cid, "x", "run_command", CommandLine="python script.py"))
+        assert_true(out == {"decision": "allow"}, f"Agy allows non-test python script during active execute: {out}")
+        via_runner = f"{runner_prefix()} '{root.as_posix()}/.workflow/run.sh' test --session '{main_id}' --task 'pytest tests/a.py'"
+        out = _run(home, "PreToolUse", _tool(root, cid, "x", "run_command", CommandLine=via_runner))
+        assert_true(out == {"decision": "allow"}, f"Agy allows run.sh test during active execute: {out}")
         blocks = (rt / "gate-blocks.jsonl").read_text(encoding="utf-8")
         assert_true('"hook": "agy-host"' in blocks and str(other) not in blocks,
                     "refusals are logged without their paths")

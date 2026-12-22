@@ -8,17 +8,20 @@
 #     themselves or of an escape file (local_mode.flag, delegated.marker, delegated.reads).
 #     Both are refused whether or not a marker is pending: the runner is the one command the
 #     gate lets through, and an escape file is the user's switch that turns the gate off.
+#     Under verify and verify-browser, a write inside the root but outside .workflow/ is
+#     refused too (verify_readonly).
 #   Bash/PowerShell -> shell: one tokeniser for both, one plain call `[bash] <root>/.workflow/
 #     {run,check,inspect}.sh ...` whose every word is bare or '...' (single quotes: literal in
 #     both shells), so `$`, backtick, ; | & < > and newline pass only inside single quotes. A
 #     command may open with `cd <dir inside the root> && `. Under verify, a clean
 #     `git [-C <root>] diff --name-only|--name-status|--stat ...` passes too.
 #   Read -> read: a skill definition (an existing .md whose real path lies inside
-#     ~/.claude/skills) or a background task's output (<temp>/claude.../tasks/<id>.output);
-#     under verify, .workflow/config.json and this session's verify/tests.json; and a
-#     precision read: a project file outside .workflow, at most 200 lines (`limit`, or a file
-#     that short), two per marker, counted in runtime/delegated.reads. `cat <file>`
-#     (Get-Content) of a skill or task output passes like its Read; `~` or /c/... spellings
+#     ~/.claude/skills), a delegated result file (`result.json`), or a background task's
+#     output (<temp>/claude.../tasks/<id>.output); under verify, direct reads of
+#     .workflow/config.json and verify/tests.json are blocked (use `verify-prepare`); and
+#     precision reads apply only to legacy markers without a `generation` (a project file
+#     outside .workflow, at most 200 lines, two per marker, counted in runtime/delegated.reads).
+#     `cat <file>` (Get-Content) of a skill or task output passes like its Read; `~` or /c/... spellings
 #     of a path are read the way the shell reads them.
 #   anything else (Grep, Glob, mcp__*) -> other: blocked while armed.
 # Escapes (the user's, never the agent's): WORKFLOW_LOCAL_MODE=1 / local_mode.flag. An escape
@@ -255,6 +258,8 @@ try:
             "Do this instead: %s %s --session '%s' --task '<task>'\n"
             "%s"
         ) % (main_id, runner, cmd, main_id, user_escapes(local_flag, marker))
+    elif rule == "verify_readonly":
+        reason = "[PRE-FLIGHT GATE] %s\n%s" % (wp.VERIFY_READONLY_MESSAGE, user_escapes(local_flag, marker))
     elif marker_obj.get("generation"):
         reason = "[PRE-FLIGHT GATE] " + wp.collection_guidance(marker_obj, runner, main_id)
     else:

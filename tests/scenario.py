@@ -272,10 +272,11 @@ def _test_scenario_prompt_constraints(temp_root):
     )
     assert_true("[WORKFLOW_AGENT]" in prompt, "prompt must tag workflow-agent context")
     # The prompt stays within the Windows argv limit by anchoring the full protocol
-    # in AGENTS.md.
+    # in the provider's global instruction file (provider-neutral, never hardcoded to AGENTS.md).
     assert_true(
-        "full evidence protocol in AGENTS.md" in prompt,
-        "evidence prompt must anchor the full protocol (graphify-first) to AGENTS.md",
+        "full evidence protocol in your global provider instructions" in prompt
+        and "in AGENTS.md" not in prompt,
+        "evidence prompt must anchor the full protocol (graphify-first) to global provider instructions without hardcoding AGENTS.md",
     )
     # The contract as an install writes it for Claude: its mechanics come from the host
     # profile (config/hosts.py), not from the shared source text.

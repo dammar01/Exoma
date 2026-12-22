@@ -10,7 +10,7 @@ For delegated work, select `explore` using the session-bound `delegate-select` c
 ## Run (1-call)
 Every OS ({{SHELL_TOOL}}): bash '<work_dir>/.workflow/run.sh' explore{{MAIN_HOST_OPTION}} --session '<MAIN_SESSION_ID>' --request '<generation>' --task '<hint>'
 - <MAIN_SESSION_ID> = the value from the [SESSION BINDING] block. REQUIRED (`--session`) — concurrent sessions on the same project need per-session isolation. Absent → the run script's fallback (fine for a single agent).
-- Blocks until done. Returns JSON {ok, content, meta, digest}.
+- Blocks until done. Returns a compact JSON pointer `{ok, output_path, artifact_path, receipt, meta}` — open `output_path` (`result.json`, holding `digest`, `content`, `meta`) via your file-read tool, then acknowledge with `delegate-ack` using `receipt`.
 - Do not invent commands, do not use check.sh, do not call `exoma` directly.
 - No .workflow yet / run script missing → {{CMD:init}} first.
 - FAILED (ok:false | invalid_evidence | content is a menu/refusal, no [EVIDENCE]/[DIGEST]) → STOP rule (yours to hold, no hook blocks it):

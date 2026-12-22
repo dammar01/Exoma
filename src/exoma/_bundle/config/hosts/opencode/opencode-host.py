@@ -237,8 +237,10 @@ def pre_tool_use(payload):
         line = command.strip()
         if line.startswith("& "):
             line = line[2:].lstrip()  # PowerShell's call operator in front of the quoted bash
-        refusal_key = wp.preflight_refusal(kind, read_target if kind == "read" else paths[0] if paths else "",
-                                           line, marker, ctx)
+        # A patch names several files; each is judged.
+        targets = [read_target] if kind == "read" else [os.path.join(cwd, path) for path in paths] or [""]
+        refusal_key = next(filter(None, (wp.preflight_refusal(kind, target, line, marker, ctx)
+                                         for target in targets)), None)
         if refusal_key == "runner_malformed":
             refusal = (refusal_key,
                        "Call %s plainly as one standalone command without pipes, redirects, chaining, or double quotes; "
@@ -247,6 +249,8 @@ def pre_tool_use(payload):
         elif refusal_key == "session_binding":
             refusal = (refusal_key, "Use exactly --session '%s' from the authoritative binding; "
                        "missing, default, duplicate or different session arguments are refused." % main_id)
+        elif refusal_key == "verify_readonly":
+            refusal = (refusal_key, wp.VERIFY_READONLY_MESSAGE)
         elif refusal_key and marker.get("generation"):
             refusal = (refusal_key, wp.collection_guidance(marker, wp.runner_command(root, profile), main_id))
         elif refusal_key:
@@ -256,7 +260,8 @@ def pre_tool_use(payload):
         shell_ctx = {"root": root, "home": str(Path.home()), "is_bash": _is_bash}
         refusal = (wp.verify_turn_refusal(command, rt, shell_ctx)
                    or wp.commit_refusal(command, rt, shell_ctx)
-                   or wp.verify_shell_refusal(command, rt, shell_ctx))
+                   or wp.verify_shell_refusal(command, rt, shell_ctx)
+                   or wp.execute_test_refusal(command, rt, shell_ctx))
     if refusal is None:
         for target in paths:
             refusal = wp.write_refusal(tool, target, cwd, root, policy, rt, host_dirs=(str(_home()),))

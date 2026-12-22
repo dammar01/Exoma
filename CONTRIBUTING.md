@@ -1,7 +1,8 @@
 # Contributing to Exoma
 
-Welcome! Exoma is an open-source, Python standard-library runtime that supports
-evidence-governed problem solving for AI coding agents. You do not need to know the project's
+Welcome! Exoma is open-source infrastructure designed to make AI coding workflows more
+effective through persistent knowledge, governed execution, and evidence-backed verification.
+Its runtime uses only the Python standard library. You do not need to know the project's
 entire research history to make a meaningful contribution.
 
 Before diving in, skim [README.md](README.md), [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md), and

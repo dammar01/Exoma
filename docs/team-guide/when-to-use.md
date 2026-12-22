@@ -51,5 +51,25 @@ subagents: [why-not-subagent.md](../why-not-subagent.md).
 If you can already write the list of files you are going to change, go direct. If you
 cannot, start with the workflow.
 
-These are heuristics, not measured thresholds. Known limitations of the runtime:
+## What has been measured
+
+Small paired runs compared plain Claude Code with Claude Code plus Exoma on Exoma's own
+repository, three runs per case:
+
+- **Analysis questions:** fewer primary-model tokens with Exoma, but a higher total cost once the
+  second agent is counted.
+- **Well-scoped edit plans that one prompt can finish:** more tokens, more cost and more waiting
+  with Exoma, and blind quality scores within one point of each other. Go direct.
+- **Multi-turn implementation:** Exoma finished in about a third of the wall time, at a higher
+  cost. Both sides passed every acceptance check.
+- **A staged session (analyse, plan, approve, verify, extend):** answer Exoma's clarifying
+  questions. Unanswered, only one of three runs was accepted; answered, all three were, faster
+  than plain Claude Code and at a higher cost.
+- **Short requests:** mixed token and cost results. Exoma finished in about a third of the time
+  and added fewer lines.
+
+One repository and few runs, so treat these as hints. Figures and limits:
+[Evaluation & metrics](../evaluation/metrics.md#companion-evidence-in-agent-workflow).
+
+The advice on this page remains a set of heuristics, not measured thresholds. Known limitations of the runtime:
 [limitations.md](../limitations.md).
