@@ -980,7 +980,7 @@ def runner_invocation(command, root, home, is_bash):
                 options[key] = value
             result["invalid"] |= ("--task" in options and "--task-file" in options)
             result["invalid"] |= ("--main-host" in options and options["--main-host"] not in
-                                  {"claude", "codex", "agy", "opencode"})
+                                  {"claude", "codex", "agy", "opencode", "omp"})
         result.update(session=options.get("--session"), request=options.get("--request"), task=options.get("--task"))
     else:
         result["invalid"] = len(args) > 2
@@ -1074,7 +1074,7 @@ def evidence_runner_call(command, ctx):
                 return False
             options[key] = value
         return ("--session" in options and (("--task" in options) != ("--task-file" in options))
-                and ("--main-host" not in options or options["--main-host"] in {"claude", "codex", "agy", "opencode"}))
+                and ("--main-host" not in options or options["--main-host"] in {"claude", "codex", "agy", "opencode", "omp"}))
     except Exception:
         return False  # uncertainty never exempts a command from the commit check
 

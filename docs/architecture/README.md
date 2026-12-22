@@ -49,9 +49,9 @@ governance; the secondary agent gathers bounded repository evidence.
 
 ### Hosts and boundary enforcement
 
-The primary agent runs inside one of four supported host CLIs — **Claude Code**, **Agy**,
-**Codex**, or **OpenCode** (`src/exoma/installer/base.py`, `src/exoma/_bundle/config/hosts/`).
-All four host integrations delegate policy decisions to one shared module, `workflow_policy.py`
+The primary agent runs inside **Claude Code**, **Agy**, **Codex**, **OpenCode**, or **OMP**
+(`src/exoma/installer/base.py`, `src/exoma/_bundle/config/hosts/`).
+All host integrations delegate policy decisions to one shared module, `workflow_policy.py`
 (what each host can actually enforce is listed in [reference.md — Hosts](../reference.md#hosts)).
 
 Agy, Codex, Claude, and OpenCode also have separate secondary-provider bundles
@@ -113,7 +113,7 @@ contract validation are produced by the runtime after the adapter returns.
 
 | Step | Component | Source |
 | --- | --- | --- |
-| 2 | Host intent-gate & policy hooks (Claude Code, Agy, Codex, OpenCode) | `src/exoma/_bundle/config/hosts/{claude,agy,codex,opencode}/`, `workflow_policy.py` |
+| 2 | Host intent-gate & policy hooks (Claude Code, Agy, Codex, OpenCode, OMP) | `src/exoma/_bundle/config/hosts/{claude,agy,codex,opencode,omp}/`, `workflow_policy.py` |
 | 4 | Generated runner (`run.sh` / `check.sh` / `inspect.sh`) | `core/runtime/scripts.py` |
 | 5 | Job submit, detached worker, heartbeat, recovery, await | `core/jobs/job_lifecycle.py`, `core/jobs/job_manager.py` |
 | 6 | Session isolation and runtime lock | `core/workspace/session_manager.py`, `core/workspace/runtime_lock.py` |

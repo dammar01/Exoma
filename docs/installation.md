@@ -37,7 +37,7 @@ it again. Every installer flag, target file and hook is listed in the
 | **A secondary-agent CLI** | Yes | `codex` (reference setup), `opencode` (default with a stricter read boundary), `agy`, or `claude` (Claude Code), on `PATH`. Each workflow release is tested on one release of each CLI; `/.doctor` names it when yours differs ([provider releases](reference.md#provider-releases)) |
 | **git** | Recommended | Used by `sweep`, `syntax` verify mode, and the workspace guard |
 | **bash** | Yes | Hooks and the `.workflow/` runner are bash scripts on every OS. On Windows that is Git Bash, from Git for Windows; the installer finds it next to `git.exe` and refuses to install without it |
-| **Claude Code**, **Agy**, **Codex**, or **OpenCode** | Recommended | The primary agent's host; name it with `exoma install <host>` ([hosts](reference.md#hosts)) |
+| **Claude Code**, **Agy**, **Codex**, **OpenCode**, or **OMP** | Recommended | The primary agent's host; name it with `exoma install <host>` ([hosts](reference.md#hosts)) |
 
 The reference setup uses Claude Code as host and Codex as second agent. Choose OpenCode
 when the second agent must be prevented from reading project secret files. Host and
@@ -82,7 +82,7 @@ use `exoma install --with-e2e` to restore Exoma's pinned package and Chromium.
 
 ```bash
 exoma install claude --dry-run      # optional: prints every change, writes nothing
-exoma install claude                 # or agy, codex, opencode, all
+exoma install claude                 # or agy, codex, opencode, omp, all
 ```
 
 An install writes; `--dry-run` previews it. Then pick how the workflow switches on:
@@ -119,14 +119,16 @@ apply only to calls the workflow makes; using codex or opencode directly is unaf
 
 ## Enable it in a project (once per project, per person)
 
-Open the primary agent you installed (Claude Code, Agy, Codex, or OpenCode) in the project and run
+Open the primary agent you installed in the project and run
 the host's init skill:
 
 ```text
 /.init
 ```
 
-In Codex, invoke `$exoma-init` instead.
+In Codex, invoke `$exoma-init` instead. For [OMP](reference.md#omp-host), restart the profile
+where you installed Exoma, then invoke `/skill:exoma-init`. The extension must be loaded for
+host gates to run.
 
 It creates `.workflow/` in the project: config overrides, the provider selection, the entry
 scripts (`run`, `inspect`, `check`), live progress in `current/` and internal data in

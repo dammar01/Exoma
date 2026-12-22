@@ -1046,7 +1046,8 @@ def _test_installer_asks_every_choice() -> None:
     for answer, default, expected in (
         ("1,3\n", ("claude",), ("claude", "codex")),
         ("codex opencode\n", ("claude",), ("codex", "opencode")),
-        ("5\n", ("claude",), install_mod.HOSTS),
+        ("5\n", ("claude",), ("omp",)),
+        ("6\n", ("claude",), install_mod.HOSTS),
         ("\n", ("claude", "codex"), ("claude", "codex")),
         ("9\n", ("agy",), ("agy",)),
     ):

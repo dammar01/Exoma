@@ -33,7 +33,7 @@ _SECOND_AGENT_MARKERS = ("WORKFLOW-SECOND-AGENT:START", "WORKFLOW-SECOND-AGENT:E
 # The main-agent hosts an install can target, chosen with --host (docs/reference.md,
 # "Installer details"). Second-agent provider bundles are not a host choice: they install
 # whichever host is picked.
-HOSTS = ("claude", "agy", "codex", "opencode")
+HOSTS = host_profiles.HOSTS
 
 # Bundle folders and keys (config/bundle_keys.py): hosts/<name>/ for a host, providers/<name>/
 # for a second-agent provider.
@@ -41,6 +41,11 @@ CLAUDE_HOST = host_dir("claude")
 AGY_HOST = host_dir("agy")
 CODEX_HOST = host_dir("codex")
 OPENCODE_HOST = host_dir("opencode")
+OMP_HOST = host_dir("omp")
+OMP_EXTENSION = f"{OMP_HOST}/exoma.js"
+OMP_CONTRACT = f"{OMP_HOST}/exoma/CONTRACT.md"
+OMP_HOOKS_PREFIX = f"{OMP_HOST}/exoma/hooks/"
+OMP_SKILLS_PREFIX = f"{OMP_HOST}/skills/"
 CLAUDE_INSTRUCTIONS = f"{CLAUDE_HOST}/CLAUDE.md"
 CLAUDE_SETTINGS = f"{CLAUDE_HOST}/settings.template.json"
 CLAUDE_HOOKS_PREFIX = f"{CLAUDE_HOST}/hooks/"
@@ -936,6 +941,17 @@ def _codex_text(text: str, key: str) -> str:
     return text
 
 
+def omp_home(home: Path | None = None) -> Path:
+    """Active native omp agent directory, isolated by PI_CONFIG_DIR/OMP_PROFILE."""
+    root = Path(os.environ.get("PI_CONFIG_DIR") or ((home if home is not None else HOME) / ".omp"))
+    profile = os.environ.get("OMP_PROFILE")
+    if profile and profile != "default":
+        if profile in (".", "..") or not re.fullmatch(r"[A-Za-z0-9_-]+", profile):
+            raise ValueError("invalid OMP_PROFILE name")
+        return root / "profiles" / profile / "agent"
+    return Path(os.environ.get("PI_CODING_AGENT_DIR") or root / "agent")
+
+
 def opencode_home() -> Path:
     return HOME / ".config" / "opencode"
 
@@ -1002,18 +1018,30 @@ def _opencode_command(text: str, name: str) -> str:
     )
 
 
+def _omp_text(text: str, key: str) -> str:
+    if key == OMP_EXTENSION:
+        return (text.replace("{{PYTHON_JSON}}", json.dumps(Path(sys.executable).as_posix()))
+                .replace("{{HOOK_JSON}}", json.dumps((omp_home() / "exoma" / "hooks" / "omp-host.py").as_posix())))
+    if key == OMP_CONTRACT:
+        return _host_contract(text, "omp")
+    if key.startswith(OMP_SKILLS_PREFIX):
+        text = _host_skill(text, "omp")
+        if _is_skill_entry(key):
+            name = key[len(OMP_SKILLS_PREFIX):].split("/", 1)[0]
+            text = _skill_md(text, name).replace("name: ." + name + "\n", "name: " + name + "\n", 1)
+            text = text.replace("---\n\n", "---\n\nomp host: use `/skill:" + name + "`. Follow the native Exoma extension's contract; "
+                                "skills alone do not grant approval.\n\n", 1)
+    return text
+
+
 def _render_text(src: Path, key: str, project_root: Path | None, only_command: bool = False) -> str:
-    """The text an install writes for `key` from `src`. One function for the install and
-    for --check, so the check compares against exactly what an install would write."""
+    """The text an install writes for `key` from `src`. One function for install and check."""
     host = key.split("/", 2)[1] if key.startswith("hosts/") else "claude"
     if key.endswith("/hooks/" + host_profiles.HOST_PROFILE_FILE) and host in host_profiles.PROFILES:
-        # What this host's hooks read: written from the profile, not copied from the source.
         return host_profiles.hook_profile_text(host, auto_intent=not only_command)
     text = _resolve_placeholders(src.read_text(encoding="utf-8"), project_root)
-    text = render_verification_guidance(text)
-    # The host a skill is installed for, so /.init can name it (`exoma init --host`).
-    text = text.replace("{{HOST}}", host)
-    if key in (CLAUDE_INSTRUCTIONS, AGY_CONTRACT, CODEX_CONTRACT, OPENCODE_CONTRACT) or "/skills/" in key:
+    text = render_verification_guidance(text).replace("{{HOST}}", host)
+    if key in (CLAUDE_INSTRUCTIONS, AGY_CONTRACT, CODEX_CONTRACT, OPENCODE_CONTRACT, OMP_CONTRACT) or "/skills/" in key:
         text = _apply_intent_mode(text, only_command)
     if key.startswith(CLAUDE_HOST + "/skills/"):
         text = _host_skill(text, "claude")
@@ -1025,6 +1053,8 @@ def _render_text(src: Path, key: str, project_root: Path | None, only_command: b
         text = _codex_text(text, key)
     if key.startswith(OPENCODE_HOST + "/"):
         text = _opencode_text(text, key, project_root, only_command)
+    if key.startswith(OMP_HOST + "/"):
+        text = _omp_text(text, key)
     return text
 
 
@@ -1539,7 +1569,7 @@ def deselect_hint(host: str, chosen) -> str:
     """
     keep = [h for h in chosen if h != host]
     if not keep:
-        others = "|".join(h for h in ("claude", "agy", "codex", "opencode") if h != host)
+        others = "|".join(h for h in HOSTS if h != host)
         return (f"switch host with `exoma install <{others}>`, or remove Exoma with "
                 "`exoma install --uninstall --apply`")
     if len(keep) == 1:
@@ -1856,6 +1886,26 @@ def _opencode_targets() -> list[tuple[Path, Path, str]]:
     return mapping
 
 
+def _omp_targets() -> list[tuple[Path, Path, str]]:
+    """Native extension lands last, after its policy, contract and skills."""
+    claude = DIST_CONFIG / CLAUDE_HOST
+    source = DIST_CONFIG / OMP_HOST
+    dest = omp_home()
+    mapping = [(claude / "CLAUDE.md", dest / "exoma" / "CONTRACT.md", OMP_CONTRACT),
+               (source / "omp-host.py", dest / "exoma" / "hooks" / "omp-host.py", OMP_HOOKS_PREFIX + "omp-host.py")]
+    mapping += [(claude / "hooks" / name, dest / "exoma" / "hooks" / name, OMP_HOOKS_PREFIX + name)
+                for name in host_profiles.HOOK_DATA_FILES]
+    for skill in sorted((claude / "skills").glob("*.md")):
+        name = "exoma-" + skill.stem
+        mapping.append((skill, dest / "skills" / name / "SKILL.md", f"{OMP_SKILLS_PREFIX}{name}/SKILL.md"))
+    for path, skill, filename in _claude_skill_references():
+        name = "exoma-" + skill
+        mapping.append((path, dest / "skills" / name / "references" / filename,
+                        f"{OMP_SKILLS_PREFIX}{name}/references/{filename}"))
+    mapping.append((source / "exoma.js", dest / "extensions" / "exoma.js", OMP_EXTENSION))
+    return mapping
+
+
 def _targets(hosts=HOSTS) -> list[tuple[Path, Path, str]]:
     """(source, destination, key) for everything in dist/config that the given hosts take.
 
@@ -1912,6 +1962,8 @@ def _targets(hosts=HOSTS) -> list[tuple[Path, Path, str]]:
         mapping += _codex_targets()
     if "opencode" in hosts:
         mapping += _opencode_targets()
+    if "omp" in hosts:
+        mapping += _omp_targets()
     # One set of files for every OS: hooks are bash launchers (Git Bash on Windows) beside
     # the .py they run.
     for family, sub, dest_dir in dir_families:

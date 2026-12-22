@@ -31,12 +31,15 @@ from exoma.installer.base import (
     CODEX_HOST_INSTRUCTIONS,
     OPENCODE_HOOKS_PREFIX,
     OPENCODE_HOST_INSTRUCTIONS,
-    opencode_home,
-    CLAUDE_HOOKS_PREFIX,
+    OMP_EXTENSION,
+    OMP_HOOKS_PREFIX,
     CLAUDE_HOST,
     CLAUDE_INSTRUCTIONS,
-    AGY_HOST_HOOK_NAME,
+    CLAUDE_HOOKS_PREFIX,
+    opencode_home,
+    omp_home,
     AGY_HOST_HOOKS,
+    AGY_HOST_HOOK_NAME,
     AGY_HOST_INSTRUCTIONS,
     HOME,
     MARKERS,
@@ -65,11 +68,13 @@ from exoma.installer.base import (
 from exoma.installer.settings import _hook_script_ids
 from exoma.installer.stale import (
     LEDGER,
+    _other_omp_files,
     managed_prefixes,
     previously_installed,
     remove_empty_skill_dir,
     retired_hook_stems,
     shipped_hook_stems,
+    write_ledger,
 )
 
 MODE_FILE = HOME / ".claude" / ".workflow-install-mode.json"
@@ -143,20 +148,27 @@ def _uninstall_text(
 HOOKS_PREFIX = CLAUDE_HOOKS_PREFIX
 
 
-def _uninstall_files(plan: Plan, apply: bool, backup_root: Path, keep_hooks: bool = False) -> None:
+def _uninstall_files(
+    plan: Plan, apply: bool, backup_root: Path, keep_hooks: bool = False,
+    keep_prefixes: tuple[str, ...] = (),
+) -> None:
     """Remove the managed files an install wrote. `keep_hooks` keeps every hook script:
     settings.json could not be cleaned, so it still runs them, and a deleted script would
-    turn each event it is wired to into a hook error."""
+    turn each event it is wired to into a hook error. `keep_prefixes` limits preservation
+    to a native extension's own supporting hook family."""
     prefixes = managed_prefixes()
     known = previously_installed()
     candidates = {str(dest): key for _src, dest, key in _targets() if key.startswith(prefixes)}
     candidates.update({dest: entry["key"] for dest, entry in known.items()})
     kept_hooks = 0
-    for dest, key in sorted(candidates.items()):
+    # A removal failure must leave a still-loadable native extension's hooks intact.
+    for dest, key in sorted(candidates.items(), key=lambda item: (item[1] != OMP_EXTENSION, item[0])):
         path = Path(dest)
         if not path.is_file():
             continue
-        if keep_hooks and key.startswith((HOOKS_PREFIX, AGY_HOOKS_PREFIX, CODEX_HOOKS_PREFIX, OPENCODE_HOOKS_PREFIX)):
+        if (keep_hooks and key.startswith((HOOKS_PREFIX, AGY_HOOKS_PREFIX, CODEX_HOOKS_PREFIX,
+                                           OPENCODE_HOOKS_PREFIX, OMP_HOOKS_PREFIX))
+                or keep_prefixes and key.startswith(keep_prefixes)):
             kept_hooks += 1
             continue
         hashes = (known.get(dest) or {}).get("hashes") or set()
@@ -360,16 +372,12 @@ def retire_agy_dot_dir(plan: Plan, apply: bool, backup_root: Path) -> None:
                     markers=("WORKFLOW-SECOND-AGENT:START", "WORKFLOW-SECOND-AGENT:END"))
 
 
-def _opencode_plugin_removable(plan: Plan) -> bool:
-    """False while plugins/exoma.js is there but is not a file an install wrote.
+def _extension_removable(plugin: Path, plan: Plan) -> bool:
+    """Keep the supporting hooks while an edited native plugin or extension still calls them.
 
-    The prune keeps an edited file, and that plugin would still call opencode-host.py: the
-    hook scripts must then stay too (the caller keeps that family), or the plugin's every
-    call fails open and the gates are silently gone.
+    Both withdrawal and uninstall leave user edits alone. Removing only the supporting
+    scripts would make the surviving entry point fail open and silently lose its gates.
     """
-    from exoma.installer.stale import previously_installed
-
-    plugin = opencode_home() / "plugins" / "exoma.js"
     if not plugin.is_file():
         return True
     hashes = (previously_installed().get(str(plugin)) or {}).get("hashes") or set()
@@ -389,7 +397,8 @@ def withdraw_host(
 
     Returns (hooks unregistered, Agy rules still owned). False while a registration could not
     be read: its hook scripts must then survive the prune, as --uninstall keeps them, or every
-    event the host still sends them fails."""
+    event the host still sends them fails.
+    """
     if host == "claude":
         _uninstall_text(HOME / ".claude" / "CLAUDE.md", CLAUDE_INSTRUCTIONS, plan, apply, backup_root)
         return _uninstall_settings(plan, apply, backup_root), agy_rules
@@ -398,10 +407,10 @@ def withdraw_host(
         _uninstall_codex_grant(plan, apply, backup_root)
         return _uninstall_codex_hooks(plan, apply, backup_root), agy_rules
     if host == "opencode":
-        # Nothing merged but the block: the plugin is a whole file OpenCode finds by itself,
-        # so the stale prune that follows removes it with the hook it calls.
         _uninstall_text(opencode_home() / "AGENTS.md", OPENCODE_HOST_INSTRUCTIONS, plan, apply, backup_root)
-        return _opencode_plugin_removable(plan), agy_rules
+        return _extension_removable(opencode_home() / "plugins" / "exoma.js", plan), agy_rules
+    if host == "omp":
+        return _extension_removable(omp_home() / "extensions" / "exoma.js", plan), agy_rules
     _uninstall_text(HOME / ".gemini" / "GEMINI.md", AGY_HOST_INSTRUCTIONS, plan, apply, backup_root)
     clean = _uninstall_agy_hooks(plan, apply, backup_root)
     return clean, _install_agy_permissions(False, agy_rules, plan, apply, backup_root)
@@ -431,17 +440,27 @@ def run_uninstall(apply: bool) -> int:
     agy_clean = _uninstall_agy_hooks(plan, apply, backup_root)
     codex_clean = _uninstall_codex_hooks(plan, apply, backup_root)
     _uninstall_codex_grant(plan, apply, backup_root)
-    opencode_clean = _opencode_plugin_removable(plan)
+    opencode_clean = _extension_removable(opencode_home() / "plugins" / "exoma.js", plan)
+    omp_clean = _extension_removable(omp_home() / "extensions" / "exoma.js", plan)
     # Read before the mode file goes below: it names the rules Exoma added.
     from exoma.installer.rollback import _stored_agy_permissions
 
     rules_left = _install_agy_permissions(False, _stored_agy_permissions()[1], plan, apply, backup_root)
     _uninstall_files(plan, apply, backup_root,
-                     keep_hooks=not (settings_clean and agy_clean and codex_clean and opencode_clean))
+                     keep_hooks=not (settings_clean and agy_clean and codex_clean and opencode_clean),
+                     keep_prefixes=() if omp_clean else (OMP_HOOKS_PREFIX,))
     # Receipted like everything else: a rollback that restored the files but not the mode
     # would reinstall the other intent mode, and one without the ledger could no longer tell
     # the workflow's files from the user's.
     for path, key in ((LEDGER, f"{CLAUDE_HOST}/.workflow-installed.json"), (MODE_FILE, f"{CLAUDE_HOST}/.workflow-install-mode.json")):
+        if path == LEDGER and _other_omp_files():
+            pre_sha256 = _file_sha256(path)
+            saved = _backup(path, backup_root, plan, apply, f"uninstall/{key}")
+            plan.add("merge", path, "kept only ownership evidence for other OMP profiles")
+            if apply:
+                write_ledger([], True)
+                _record("merge", path, f"uninstall/{key}", saved, pre_sha256)
+            continue
         if path == MODE_FILE and rules_left:
             # It is the only record of which Agy rules are Exoma's: kept until they are out.
             plan.warn(f"kept {path}: it names the Agy permission rules still in place; fix Agy's "

@@ -1,0 +1,71 @@
+// Native omp host extension for Exoma. Managed by Exoma; do not edit by hand.
+// Unlike the skill files, this extension is the enforcement boundary: omp's tool_call
+// event can block a model-issued native tool call before execution.
+import { spawnSync } from "node:child_process";
+
+const PYTHON = {{PYTHON_JSON}};
+const HOOK = {{HOOK_JSON}};
+
+function call(event, payload) {
+  try {
+    const run = spawnSync(PYTHON, [HOOK, event], {
+      input: JSON.stringify(payload), encoding: "utf8", timeout: 30000, windowsHide: true,
+    });
+    if (run.status !== 0 || !run.stdout) return {};
+    const parsed = JSON.parse(run.stdout);
+    return parsed && typeof parsed === "object" ? parsed : {};
+  } catch {
+    // A broken extension cannot safely invent a refusal; omp remains usable and the
+    // contract tells the operator that native enforcement is unavailable.
+    return {};
+  }
+}
+
+function sessionId(ctx) {
+  try { return ctx.sessionManager?.getSessionId?.(); } catch { return undefined; }
+}
+
+function cwd(ctx) {
+  return ctx.cwd || process.cwd();
+}
+
+export default function exoma(pi) {
+  pi.setLabel("Exoma host gates");
+
+  pi.on("session_start", (_event, ctx) => {
+    const sid = sessionId(ctx);
+    if (!sid || process.env.WORKFLOW_AGENT_ROLE === "second_agent") return;
+    call("SessionStart", { session_id: sid, cwd: cwd(ctx) });
+  });
+
+  pi.on("input", (event, ctx) => {
+    if (process.env.WORKFLOW_AGENT_ROLE === "second_agent") return;
+    const sid = sessionId(ctx);
+    if (!sid || !event || typeof event.text !== "string") return;
+    call("UserPromptSubmit", { session_id: sid, cwd: cwd(ctx), prompt: event.text });
+  });
+
+  pi.on("before_agent_start", (event, ctx) => {
+    if (process.env.WORKFLOW_AGENT_ROLE === "second_agent") return;
+    const sid = sessionId(ctx);
+    if (!sid) return;
+    const result = call("System", { session_id: sid, cwd: cwd(ctx) });
+    if (!result.context) return;
+    const base = typeof event.systemPrompt === "string" ? event.systemPrompt : "";
+    return { systemPrompt: base ? base + "\n\n" + result.context : result.context };
+  });
+
+  pi.on("tool_call", (event, ctx) => {
+    if (process.env.WORKFLOW_AGENT_ROLE === "second_agent") return;
+    const sid = sessionId(ctx);
+    if (!sid || !event || typeof event.toolName !== "string") return;
+    const result = call("PreToolUse", {
+      session_id: sid,
+      cwd: cwd(ctx),
+      tool_name: event.toolName,
+      tool_input: event.input && typeof event.input === "object" ? event.input : {},
+    });
+    if (result.deny) return { block: true, reason: String(result.deny) };
+    if (result.warn) return { additionalContext: String(result.warn) };
+  });
+}

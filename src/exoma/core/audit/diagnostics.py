@@ -443,7 +443,7 @@ GATE_BLOCKS_MAX_FILES = 64
 GATE_BLOCKS_MAX_BYTES_PER_FILE = 256 * 1024
 GATE_BLOCKS_MAX_LINES = 5000
 _GATE_BLOCK_HOOKS = frozenset({
-    "intent-gate-check", "execution-gate", "agy-host", "codex-host", "opencode-host",
+    "intent-gate-check", "execution-gate", "agy-host", "codex-host", "opencode-host", "omp-host",
 })
 _GATE_BLOCK_RULES = frozenset({
     "preflight", "preflight_quota", "runner_malformed", "session_binding",

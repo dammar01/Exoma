@@ -4,7 +4,7 @@ The steps (requirements, install, per-project setup, updating, uninstalling) are
 [installation guide](../installation.md), which also lists what the installer changes on
 your machine. This page covers the decisions it asks of you.
 
-## Choose the host: Claude Code, Agy, Codex, OpenCode, or all
+## Choose the host: Claude Code, Agy, Codex, OpenCode, OMP, or all
 
 The host is the CLI you talk to. Name it when you install — `exoma install claude`,
 `exoma install opencode`, and so on — or run plain `exoma install` from a terminal and it asks.
@@ -15,6 +15,8 @@ side. Dropping one later takes Exoma's files back out of it
 ([reference, Host choice](../reference.md#detail-host-choice)).
 
 After installing for OpenCode, restart it: it loads Exoma's plugin only when it starts.
+For [OMP](../reference.md#omp-host), restart the same profile and run `/skill:exoma-init`
+in the project. The extension runs the checks; the skills alone do not.
 
 ## Choose the second agent
 
@@ -41,13 +43,13 @@ Agy to do that for the runner call alone. After installing for Agy, open it in a
 
 ## Choose a mode: always on, or only when called
 
-This setting applies across all four hosts (`claude`, `agy`, `codex`, and `opencode`): it
+This setting applies across all hosts: it
 controls whether Exoma's rules and intent gating are active on every turn or only when you
 invoke a workflow command ([reference, Hosts](../reference.md#hosts)).
 
 | | Auto-intent (default) | Command-only |
 | --- | --- | --- |
-| How you start a workflow command | Plain language ("where is…", "why does…") or `/.<command>` | `/.<command>` only (`$exoma-<command>` in Codex, `/exoma-<command>` in OpenCode) |
+| How you start a workflow command | Plain language ("where is…", "why does…") or `/.<command>` | `/.<command>` only (`$exoma-<command>` in Codex, `/exoma-<command>` in OpenCode, `/skill:exoma-<command>` in OMP) |
 | Ordinary chat | Follows the workflow's rules (style, output format, next-step hints) | Follows **your own** instructions; the workflow stays out of it |
 | Evidence gate | Enforced by a hook as well as by the instructions | Enforced the same way once you call a delegated command |
 | Good for | People who use the workflow for most coding work | People with their own host setup who want the workflow as a tool they pick up |

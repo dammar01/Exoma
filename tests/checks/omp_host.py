@@ -1,0 +1,384 @@
+"""OMP native command gates through an isolated real installer and standalone hook."""
+
+import json
+import os
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+from tests.checks.support import assert_true, no_console
+
+REPO = Path(__file__).resolve().parents[2]
+
+
+def _check_omp_lifecycle(home, env, install):
+    """Native files and their removal evidence belong to one active OMP profile."""
+    original_profile = env.get("OMP_PROFILE")
+    config = Path(env["PI_CONFIG_DIR"])
+
+    def snapshot(root):
+        return {path.relative_to(root): path.read_bytes() for path in root.rglob("*") if path.is_file()}
+
+    def assert_untouched(root, expected, reason):
+        assert_true(snapshot(root) == expected, reason)
+
+    try:
+        env["OMP_PROFILE"] = "exoma-lifecycle-alpha"
+        alpha = config / "profiles" / env["OMP_PROFILE"] / "agent"
+        install("omp", "--provider", "codex")
+        alpha_files = snapshot(alpha)
+        alpha_extension = alpha / "extensions" / "exoma.js"
+
+        env["OMP_PROFILE"] = "exoma-lifecycle-beta"
+        beta = config / "profiles" / env["OMP_PROFILE"] / "agent"
+        extension = beta / "extensions" / "exoma.js"
+        hooks = beta / "exoma" / "hooks"
+        install("omp", "--provider", "codex")
+        assert_untouched(alpha, alpha_files, "installing a second named profile does not prune the first")
+        beta_files = snapshot(beta)
+        install("--uninstall")
+        assert_untouched(beta, beta_files, "a profile uninstall dry run changes no native files")
+        assert_untouched(alpha, alpha_files, "a profile uninstall dry run leaves the other profile alone")
+
+        install("--uninstall", "--apply")
+        assert_true(not extension.exists() and not (hooks / "omp-host.py").exists(),
+                    "uninstall removes only the active named profile's native files")
+        assert_untouched(alpha, alpha_files, "uninstall never claims another profile's native files")
+        install("--rollback", "--apply")
+        assert_untouched(beta, beta_files, "rollback restores the removed profile's native files")
+        assert_untouched(alpha, alpha_files, "rollback of a scoped uninstall leaves the other profile alone")
+
+        original_extension = extension.read_bytes()
+        edited_extension = original_extension + b"\n// user lifecycle edit\n"
+        extension.write_bytes(edited_extension)
+        hook_files = snapshot(hooks)
+        report = install("--uninstall")
+        assert_true(str(extension) in report and "was edited since Exoma installed it" in report,
+                    "the uninstall dry run clearly names an edited native extension")
+        assert_true(extension.read_bytes() == edited_extension,
+                    "a dry-run uninstall preserves an edited extension")
+        assert_untouched(hooks, hook_files, "a dry-run uninstall preserves the edited extension's hooks")
+
+        report = install("--uninstall", "--apply")
+        assert_true(extension.read_bytes() == edited_extension and "was edited since Exoma installed it" in report,
+                    "uninstall preserves and reports an edited native extension")
+        assert_untouched(hooks, hook_files, "uninstall preserves every hook supporting an edited native extension")
+        assert_untouched(alpha, alpha_files, "edited-extension uninstall still leaves the other profile alone")
+
+        report = install("claude", "--provider", "codex")
+        assert_true(extension.read_bytes() == edited_extension and "was edited since Exoma installed it" in report,
+                    "deselecting OMP preserves and reports its edited extension")
+        assert_untouched(hooks, hook_files, "deselecting OMP preserves the hooks its edited extension still calls")
+        assert_untouched(alpha, alpha_files, "withdrawing one named profile never withdraws another")
+
+        extension.write_bytes(original_extension)
+        install("claude", "--provider", "codex")
+        assert_true(not extension.exists() and not (hooks / "omp-host.py").exists(),
+                    "restoring the extension lets deselection remove it and its supporting hook")
+        assert_true(not list((beta / "skills").glob("exoma-*")),
+                    "withdrawal removes empty managed native skill directories")
+        assert_untouched(alpha, alpha_files, "clean withdrawal still leaves the other named profile intact")
+
+        env["OMP_PROFILE"] = "exoma-lifecycle-alpha"
+        install("--uninstall", "--apply")
+        assert_true(not alpha_extension.exists() and not (alpha / "exoma" / "hooks" / "omp-host.py").exists(),
+                    "the first named profile remains independently uninstallable from its ownership history")
+    finally:
+        if original_profile is None:
+            env.pop("OMP_PROFILE", None)
+        else:
+            env["OMP_PROFILE"] = original_profile
+
+
+def _test_omp_host_contract():
+    with tempfile.TemporaryDirectory(prefix="exoma-omp-host-") as tmp:
+        home = Path(tmp)
+        root = home / "project"
+        (root / ".workflow").mkdir(parents=True)
+        env = {**os.environ, "HOME": tmp, "USERPROFILE": tmp, "AGENT_HOME": tmp,
+               "EXOMA_HOME": str(home / "data"), "PI_CONFIG_DIR": str(home / ".omp"),
+               "PI_CODING_AGENT_DIR": str(home / ".omp" / "agent"), "PYTHONPATH": str(REPO / "src")}
+        for name in ("OMP_PROFILE", "WORKFLOW_AGENT_ROLE", "WORKFLOW_LOCAL_MODE"):
+            env.pop(name, None)
+
+        env["EXOMA_MODEL_CATALOG"] = "static"
+
+        def install(*args, expected=0):
+            proc = subprocess.run([sys.executable, "-m", "exoma.install", *args, "--no-input"],
+                                  cwd=home, env=env, text=True, capture_output=True,
+                                  timeout=30, **no_console())
+            assert_true(expected is None or proc.returncode == expected, f"OMP installer {args}: {proc.stdout} {proc.stderr}")
+            return proc.stdout + proc.stderr
+
+        install("omp", "--provider", "codex")
+        agent = home / ".omp" / "agent"
+        script = agent / "exoma" / "hooks" / "omp-host.py"
+        assert_true(script.is_file() and (agent / "extensions" / "exoma.js").is_file(),
+                    "OMP installation reaches its standalone hook and native extension")
+        assert_true("READY" in install("--check"), "the isolated installation is drift-free")
+        sid = "omp-host-test"
+
+        def hook(event, role=None, **payload):
+            proc = subprocess.run([sys.executable, str(script), event], input=json.dumps(
+                {"session_id": sid, "cwd": str(root), **payload}), text=True, capture_output=True,
+                env={**env, **({"WORKFLOW_AGENT_ROLE": role} if role else {})}, cwd=root,
+                timeout=10, **no_console())
+            assert_true(proc.returncode == 0, f"OMP hook {event}: {proc.stderr}")
+            return json.loads(proc.stdout)
+
+        # The installed extension pins this hook even if launched from a conflicting environment.
+        env["OMP_PROFILE"] = "other"
+        env["PI_CODING_AGENT_DIR"] = str(home / "different-agent")
+        first = hook("SessionStart")["context"]
+        main = first.split("MAIN_SESSION_ID=")[1].splitlines()[0]
+        assert_true(main in hook("SessionStart")["context"], "resume retains the main session")
+        assert_true("Workflow Main Agent" in hook("System")["context"], "system context loads the installed contract")
+        target = root / "app.py"
+        assert_true((agent / "exoma/sessions" / f"{sid}.json").is_file(), "binding stays beside the installed hook")
+        env.pop("OMP_PROFILE")
+        env["PI_CODING_AGENT_DIR"] = str(agent)
+        from exoma.cli import _is_registered_session
+        from unittest.mock import patch
+        with patch.dict(os.environ, env, clear=True):
+            assert_true(_is_registered_session(root, main) and not _is_registered_session(home, main),
+                        "the CLI recognizes a fresh OMP binding only in its own workspace")
+        sub = root / "src"
+        sub.mkdir()
+
+        def gate(tool, **args):
+            return hook("PreToolUse", tool_name=tool, tool_input=args, cwd=str(sub))
+
+        for name in ("run.sh", "check.sh", "inspect.sh", "local_mode.flag", "delegation.json", "delegated.marker"):
+            assert_true(gate("write", path="../.workflow/" + name).get("deny"), f"protect {name} without a marker")
+        edit = "@@:open app.py\n@@:find\nx\n@@:rep\ny\n@@:open ../.workflow/run.sh\n@@:find\nx\n@@:rep\ny"
+        assert_true(gate("edit", input=edit).get("deny"), "check every native edit header, including the second file")
+        assert_true(gate("apply_patch", patch="*** Update File: app.py\n*** Move to: ../.workflow/local_mode.flag").get("deny"),
+                    "protect patch destinations outside delegation")
+        assert_true(gate("edit", path="app.py") == {}, "ordinary edits remain available")
+        for command in ("explore", "verify-browser", "verify"):
+            hook("UserPromptSubmit", prompt=f"/skill:exoma-{command} inspect entry point")
+            denied = hook("PreToolUse", tool_name="read", tool_input={"path": str(target)})
+            assert_true(bool(denied.get("deny")), f"native {command} arms the project-read gate: {denied}")
+            denied = hook("PreToolUse", tool_name="edit", tool_input={"path": str(target)})
+            assert_true(bool(denied.get("deny")) == (command != "explore"),
+                        f"native {command} preserves shared verification-only write protection: {denied}")
+        assert_true(gate("edit", input="@@:open ../.workflow/note\n@@:open app.py").get("deny"),
+                    "a later relative source edit is still read-only during verify")
+        hook("UserPromptSubmit", prompt="/skill:exoma-explore inspect entry point")
+        prefix = f"bash '{(root / '.workflow' / 'run.sh').as_posix()}'"
+        runner = f"{prefix} explore --main-host omp --session '{main}' --task 'entry point'"
+        assert_true(hook("PreToolUse", tool_name="bash", tool_input={"command": runner}) == {},
+                    "the correctly bound runner passes the native command gate")
+        assert_true(bool(hook("PreToolUse", tool_name="bash", tool_input={"command": "rg main ."}).get("deny")),
+                    "native shell gathering waits for delegation")
+        assert_true(hook("PreToolUse", role="second_agent", tool_name="read", tool_input={"path": str(target)}) == {},
+                    "the secondary provider does not inherit host gates")
+        assert_true(gate("read", path="skill://exoma-explore") == {}, "the native skill can be read before gathering")
+        assert_true("delegate-select" in gate("wait").get("deny", ""), "arming alone is not a running job")
+        env["WORKFLOW_LOCAL_MODE"] = "1"
+        assert_true(gate("read", path="app.py") == {}, "user-selected local mode skips the preflight")
+        assert_true(gate("bash", command=runner.replace(main, "other")).get("deny"), "local mode keeps session checks")
+        env.pop("WORKFLOW_LOCAL_MODE")
+        flag = root / ".workflow/local_mode.flag"
+        flag.touch()
+        assert_true(gate("read", path="app.py") == {}, "the local mode flag skips preflight")
+        assert_true(gate("write", path=str(flag)).get("deny"), "an agent cannot write the user's switch in local mode")
+        flag.unlink()
+        _check_omp_collection(root, main, prefix, gate)
+        hook("UserPromptSubmit", prompt="/skill:exoma-explore inspect entry point")
+        hook("UserPromptSubmit", prompt="ordinary question")
+        assert_true(hook("PreToolUse", tool_name="read", tool_input={"path": str(target)}) == {},
+                    "ordinary turns clear the explicit delegation marker")
+        hook("UserPromptSubmit", prompt="di mana letak entry point")
+        assert_true("[INTENT HINT]" in hook("System")["context"], "natural-language intent reaches model context")
+        profile = agent / "exoma" / "hooks" / "host-profile.json"
+        original_profile = profile.read_bytes()
+        data = json.loads(original_profile)
+        data["auto_intent"] = False
+        profile.write_text(json.dumps(data), encoding="utf-8")
+        hook("UserPromptSubmit", prompt="di mana letak entry point")
+        assert_true("[INTENT HINT]" not in hook("System")["context"], "command-only mode emits no natural-language hint")
+        profile.write_bytes(original_profile)
+        install("--uninstall", "--apply")
+        assert_true(not script.exists() and not (agent / "extensions" / "exoma.js").exists(),
+                    "uninstall removes the managed OMP hook and extension")
+        _check_omp_audit(home, env, install)
+        _check_omp_lifecycle(home, env, install)
+
+
+def _check_omp_audit(home, env, install):
+    saved_env = dict(env)
+    config = home / "audit-omp-config"
+    agent_home = home / "audit-agent-home"
+    explicit = home / "audit-explicit-agent"
+    agent = config / "profiles" / "audit-named" / "agent"
+    project = home / "audit-project"
+    project.mkdir()
+    profile_env = {"AGENT_HOME": str(agent_home), "PI_CONFIG_DIR": str(config),
+                   "PI_CODING_AGENT_DIR": str(explicit), "OMP_PROFILE": "audit-named"}
+    audit_code = """
+import json
+import sys
+from pathlib import Path
+from exoma.config.settings import BUNDLE_CONFIG_DIR, BUNDLE_MANIFEST
+from exoma.core.audit.bundle_integrity import _bundle_integrity, _host_status, _installed_path_for
+from exoma.core.audit.diagnostics import _gate_blocks
+project = Path(sys.argv[1])
+manifest = json.loads(BUNDLE_MANIFEST.read_text(encoding="utf-8"))
+hosts = _host_status()
+print(json.dumps({
+    "integrity": _bundle_integrity(BUNDLE_CONFIG_DIR, BUNDLE_MANIFEST, project),
+    "hosts": hosts,
+    "extension": str(_installed_path_for("hosts/omp/exoma.js", manifest["targets"]))
+                 if "omp" in hosts["chosen"] else None,
+    "blocks": _gate_blocks(project, project / ".workflow" / "data"),
+}))
+"""
+
+    def audit():
+        proc = subprocess.run([sys.executable, "-c", audit_code, str(project)],
+                              cwd=home, env=env, text=True, capture_output=True,
+                              timeout=10, **no_console())
+        assert_true(proc.returncode == 0, f"OMP profile audit runs: {proc.stdout} {proc.stderr}")
+        return json.loads(proc.stdout)
+
+    try:
+        env.update(profile_env)
+        install("omp", "--provider", "codex")
+        init = subprocess.run([sys.executable, "-m", "exoma", "init", "--host", "omp", "--work-dir", str(project)],
+                              cwd=project, env=env, text=True, capture_output=True, timeout=30, **no_console())
+        assert_true(init.returncode == 0, f"OMP workspace init: {init.stdout} {init.stderr}")
+        seed = json.loads((project / ".workflow/second_agent.json").read_text(encoding="utf-8"))
+        assert_true(seed["provider"] == "codex", "init picks the second agent configured for the OMP host")
+        extension = agent / "extensions" / "exoma.js"
+        assert_true(extension.is_file() and not (explicit / "extensions" / "exoma.js").exists(),
+                    "a named profile takes priority over the explicit OMP agent directory")
+        report = audit()
+        integrity = report["integrity"]
+        assert_true(Path(report["extension"]) == extension,
+                    "manifest OMP targets resolve the active named profile")
+        assert_true(integrity["checked"] > 0 and integrity["drift"] == []
+                    and integrity["missing"] == [] and integrity["mismatched"] == [],
+                    f"a rendered named-profile installation has clean bundle integrity: {integrity}")
+        assert_true(integrity["hooks_installed"] is None
+                    and any(row["path"].startswith("hosts/claude/")
+                            and row["reason"] == "host_not_chosen" for row in integrity["skipped"])
+                    and not any(row["path"].startswith("hosts/omp/") for row in integrity["skipped"]),
+                    "OMP-only integrity skips unchosen host files, not the active OMP host")
+        host = report["hosts"]["hosts"]["omp"]
+        assert_true(report["hosts"]["chosen"] == ["omp"] and host["missing"] == []
+                    and host["registration_status"] == "complete"
+                    and host["trust_status"] == "unknown" and host["observation_status"] == "unconfirmed",
+                    f"doctor finds the active profile without claiming observed extension activity: {report['hosts']}")
+
+        script = agent / "exoma" / "hooks" / "omp-host.py"
+        for event, payload in (
+            ("SessionStart", {}),
+            ("UserPromptSubmit", {"prompt": "/skill:exoma-explore inspect entry point"}),
+            ("PreToolUse", {"tool_name": "read", "tool_input": {"path": str(project / "app.py")}}),
+        ):
+            proc = subprocess.run([sys.executable, str(script), event],
+                                  input=json.dumps({"session_id": "omp-audit-gate", "cwd": str(project), **payload}),
+                                  cwd=project, env=env, text=True, capture_output=True,
+                                  timeout=10, **no_console())
+            assert_true(proc.returncode == 0, f"OMP audit hook {event}: {proc.stdout} {proc.stderr}")
+        assert_true(bool(json.loads(proc.stdout).get("deny")), "the audit fixture records a real native refusal")
+        blocks = audit()["blocks"]
+        assert_true(blocks["status"] == "ok" and blocks["total"] == 1 and blocks["blocked"] == 1
+                    and blocks["by_hook"] == {"omp-host": 1} and blocks["by_rule"] == {"preflight": 1},
+                    f"doctor counts native OMP gate refusals under their own hook: {blocks}")
+
+        rendered = extension.read_bytes()
+        try:
+            template = REPO / "src" / "exoma" / "_bundle" / "config" / "hosts" / "omp" / "exoma.js"
+            extension.write_bytes(template.read_bytes())
+            assert_true("hosts/omp/exoma.js" in audit()["integrity"]["mismatched"],
+                        "an unrendered extension template is drift even when its source hash matches")
+        finally:
+            extension.write_bytes(rendered)
+
+        policy = agent / "exoma" / "hooks" / "workflow_policy.py"
+        policy_text = policy.read_bytes()
+        try:
+            extension.unlink()
+            policy.unlink()
+            missing = audit()
+            assert_true("hosts/omp/exoma.js" in missing["integrity"]["missing"]
+                        and "hosts/omp/exoma/hooks/workflow_policy.py" in missing["integrity"]["missing"],
+                        "bundle integrity detects missing direct and shared OMP files")
+            host = missing["hosts"]["hosts"]["omp"]
+            assert_true(str(extension) in host["missing"] and str(policy) in host["missing"]
+                        and host["registration_status"] == "incomplete",
+                        f"doctor names missing files in the active profile, not the default directory: {host}")
+        finally:
+            extension.write_bytes(rendered)
+            policy.write_bytes(policy_text)
+
+        mode = agent_home / ".claude" / ".workflow-install-mode.json"
+        mode_text = mode.read_bytes()
+        try:
+            mode.unlink()
+            recovered = audit()["hosts"]
+            assert_true("omp" in recovered["chosen"] and recovered["hosts"]["omp"]["missing"] == [],
+                        "doctor recovers the active named OMP profile when install mode is absent")
+            mode.write_text(json.dumps({"hosts": ["claude"]}), encoding="utf-8")
+            env["OMP_PROFILE"] = "../invalid-profile"
+            skipped = audit()["integrity"]
+            assert_true(any(row["path"] == "hosts/omp/exoma.js" and row["reason"] == "host_not_chosen"
+                            for row in skipped["skipped"]),
+                        "unchosen OMP targets are filtered before an invalid profile can be resolved")
+        finally:
+            mode.write_bytes(mode_text)
+            env.update(profile_env)
+
+        try:
+            for name in ("PI_CONFIG_DIR", "PI_CODING_AGENT_DIR", "OMP_PROFILE"):
+                env.pop(name, None)
+            fallback = audit()
+            assert_true(Path(fallback["extension"]) == agent_home / ".omp" / "agent" / "extensions" / "exoma.js",
+                        "OMP manifest fallback uses AGENT_HOME rather than the unrelated user home")
+        finally:
+            env.update(profile_env)
+        install("--uninstall", "--apply")
+    finally:
+        env.clear()
+        env.update(saved_env)
+
+
+def _check_omp_collection(root, main, prefix, gate):
+    from unittest.mock import patch
+    from exoma import cli
+    from exoma._bundle.config.hosts.claude.hooks import workflow_policy as wp
+    from exoma.core.jobs import job_lifecycle as jobs
+    from exoma.core.jobs.job_manager import JobManager
+
+    rt = Path(wp.runtime_dir(root, main))
+    skips = [json.loads(line) for line in (rt / "gate-skips.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert_true({row["reason"] for row in skips} == {"env_local_mode", "local_mode_flag"}, "both escapes are logged")
+    manager = JobManager(root.parent / "jobs")
+    with patch.object(cli, "JOB_MANAGER", manager), patch.object(cli, "_spawn_worker",
+            return_value={"ok": True, "meta": {"pid": os.getpid()}}):
+        generation = jobs.delegation_control("delegate-select", "explore", main, str(root))["meta"]["generation"]
+        assert_true(generation in gate("wait").get("deny", ""), "a selected request must first be dispatched")
+        command = f"{prefix} explore --session '{main}' --main-host omp --request '{generation}' --task 'entry'"
+        assert_true(gate("bash", command=command) == {}, "dispatch the selected generation")
+        job = jobs._submit_selected("explore", "entry", main, str(root), None, True, generation)
+        assert_true(gate("wait") == {}, "native wait is available for the bound outstanding runner")
+        assert_true(gate("wait", job_id="other").get("deny"), "a caller cannot redirect wait to a foreign job")
+        assert_true("delegate-result" in gate("read", path="app.py").get("deny", ""), "wait does not release preflight")
+        result = rt.parent / "logs" / "run" / "result.json"
+        result.parent.mkdir(parents=True, exist_ok=True)
+        result.write_text('{"content":"entry"}', encoding="utf-8")
+        relative = result.relative_to(root).as_posix()
+        assert_true(gate("read", path=str(result)).get("deny"), "no partial output while running")
+        manager.complete_job(job["job_id"], {"ok": True, "content": "entry", "meta": {"output_path": str(result)}})
+        pointer = jobs.delegation_control("delegate-result", generation, main, str(root))
+        receipt = pointer["meta"]["delegation"]["receipt"]
+        assert_true("delegate-ack" in gate("read", path="app.py").get("deny", ""), "guide the user to acknowledge")
+        assert_true(gate("read", path=str(result)) == {}, "allow the returned result.json")
+        assert_true(gate("read", path=relative).get("deny"), "resolve relative reads against the tool cwd, not root")
+        ack = f"{prefix} delegate-ack --session '{main}' --task '{receipt}'"
+        assert_true(gate("bash", command=ack) == {}, "the gate admits the bound acknowledgement")
+        assert_true(jobs.delegation_control("delegate-ack", receipt, main, str(root))["ok"]
+                    and gate("read", path="app.py") == {}, "a valid receipt releases the gate")
