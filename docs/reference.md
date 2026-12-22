@@ -1245,6 +1245,8 @@ Paths are written with forward slashes (`C:/...` on Windows), which both Git Bas
 The project root written into `run.sh` and `inspect.sh` is resolved first (symlinks, `..`), so one project reached through two spellings — macOS `/var` and `/private/var` — generates one text and an upgrade sees no drift.
 
 `doctor` compares the script contents on disk with the generator output and reports it in `run_script_drift` — `missing`, `content_differs`, or `retired_leftover` (`.ps1` from an old build). All of them count as issues: these scripts are the only entry point, and one that has drifted will route commands the CLI no longer accepts.
+A UTF-8 BOM or CRLF line endings count as `content_differs`. `exoma upgrade` rewrites affected
+`run.sh`, `inspect.sh`, and `check.sh` scripts as UTF-8 without a BOM and with LF line endings on every OS.
 
 ## Workspace upgrade
 
