@@ -563,7 +563,8 @@ def _check_doctor_and_clean_read_the_lock() -> None:
                 encoding="utf-8",
             )
             (fake_home / ".claude/hooks").mkdir()
-            (fake_home / ".claude/hooks/graph-refresh.sh").touch()
+            # Doctor also checks bundle integrity under AGENT_HOME. An empty launcher is real drift.
+            shutil.copyfile(HOOKS / "graph-refresh.sh", fake_home / ".claude/hooks/graph-refresh.sh")
             from exoma.core.audit.diagnostics import _graphify_instruction_conflict
             from unittest.mock import patch
             with patch.dict(os.environ, {"PATH": str(fake_home)}):
