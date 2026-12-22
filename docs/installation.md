@@ -129,7 +129,8 @@ the host's init skill:
 /.init
 ```
 
-In Codex, invoke `$exoma-init` instead.
+In Codex, invoke `$exoma-init` instead; in OpenCode, `/exoma-init`. The readiness check below is
+`$exoma-doctor` in Codex and `/exoma-doctor` in OpenCode.
 
 It creates `.workflow/` in the project: config overrides, the provider selection, the entry
 scripts (`run`, `inspect`, `check`), live progress in `current/` and internal data in
@@ -153,7 +154,8 @@ header in your CLAUDE.md) do not block it, but each tells you what to change.
 > machine. Each team member runs `/.init` themselves.
 
 Without a primary agent, or from a script, the skills run the same command:
-`exoma init --work-dir <project>` (and `exoma upgrade`).
+`exoma init --work-dir <project>` (and `exoma upgrade`). Name the host when it is not Claude Code,
+for example `exoma init --work-dir . --host codex`.
 
 ## Update
 

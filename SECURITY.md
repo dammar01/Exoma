@@ -6,7 +6,7 @@ Security fixes apply to the latest released minor version of `exoma` on PyPI and
 
 ## Threat Model & Boundaries
 
-Exoma is an orchestration runtime around third-party coding agent CLIs. Before filing a report, please review [docs/security.md](docs/security.md) and [docs/limitations.md](docs/limitations.md) to distinguish accepted provider boundaries from unintended vulnerabilities:
+Exoma is a local runtime around third-party coding agent CLIs. Before filing a report, please review [docs/security.md](docs/security.md) and [docs/limitations.md](docs/limitations.md) to distinguish accepted provider boundaries from unintended vulnerabilities:
 
 - **Trusted vs. confined secondary providers:** `opencode` enforces project secret-file read restrictions; `codex`, `agy`, and `claude` can read project files and the inherited environment (`agy` also allows writes and relies on post-call detection).
 - **Host hook boundaries:** Supported file-write tools are gated per host (`claude`, `agy`, `codex`, `opencode`); shell/script writes are detected via Git tree snapshots rather than intercepted pre-execution.

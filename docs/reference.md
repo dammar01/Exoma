@@ -1,7 +1,8 @@
 # Exoma v1.4.3
 
-Standalone orchestration runtime for a two-agent workflow, installed as the `exoma` Python
-package and CLI. No third-party dependencies. Forked from agent-workflow 3.9.0.
+The exact behavior of the Exoma runtime, which connects a primary coding agent to a second
+agent. It is installed as the `exoma` Python package and CLI. No third-party
+dependencies. Forked from agent-workflow 3.9.0.
 
 Module paths in this reference (`core/...`, `adapters/...`, `config/...`) are relative to
 the package, `src/exoma/` in the repository.

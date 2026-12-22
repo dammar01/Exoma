@@ -2,11 +2,11 @@
 
 How Exoma currently works, verified against the source tree and test suite.
 
-- **Illustrated overview:** [`docs/assets/architecture.svg`](../assets/architecture.svg) (used
-  in `README.md`).
 - **Philosophy & conceptual boundaries:** [docs/philosophy.md](../philosophy.md).
 - **Authoritative keys, flags, and contracts:** [docs/reference.md](../reference.md) and
   [docs/runtime-contracts.md](../runtime-contracts.md).
+
+![Exoma architecture: the developer briefs the primary agent, which delegates to the Exoma runtime; the runtime sends a bounded task to the second agent, checks the returned evidence, and stores it in .workflow/data/](../assets/architecture.svg)
 
 Diagrams below are explicitly labeled **`[Implementation]`** (verified against current code).
 
