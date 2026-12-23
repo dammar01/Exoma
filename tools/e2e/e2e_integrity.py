@@ -383,6 +383,9 @@ def integrity_checks(report: Report) -> None:
         session_id="e2e",
         command="verify",
         project_root=str(REPO_ROOT),
+        # The builder otherwise lists the working tree's changed paths, and a path such as
+        # `.../AGENTS.md` would let a dirty checkout decide the wording checks below.
+        _changed_block=[],
     )
     from exoma.config.providers import bundle_for
 
@@ -397,13 +400,14 @@ def integrity_checks(report: Report) -> None:
         / bundle_for("opencode")["instructions"][0]
     ).read_text(encoding="utf-8")
     report.check(
-        "verify prompt keeps the compact AGENTS.md contract",
+        "verify prompt points to the global provider instructions",
         "introduced/regression + in_scope" not in verify_prompt
-        and "AGENTS.md" in verify_prompt,
+        and "global provider instructions ('Verify Routing')" in verify_prompt
+        and "in AGENTS.md" not in verify_prompt,
     )
     report.check(
         "evidence prompt points to sidecars and the canonical fan-out contract",
-        "AGENTS.md" in explore_prompt
+        "full evidence protocol in your global provider instructions" in explore_prompt
         and "leads.json" in explore_prompt
         and "FAN-OUT call" in explore_prompt
         and "exm-slice" in agents_contract,
