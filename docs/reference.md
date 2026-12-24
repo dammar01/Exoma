@@ -1,4 +1,4 @@
-# Exoma v1.4.3
+# Exoma v1.4.4
 
 The exact behavior of the Exoma runtime, which connects a primary coding agent to a second
 agent. It is installed as the `exoma` Python package and CLI. No third-party
@@ -131,7 +131,7 @@ git --version
 
 ---
 
-## Install (v1.4.3)
+## Install (v1.4.4)
 
 ### New team member — full sequence from scratch
 
@@ -1702,7 +1702,7 @@ gpt-6-luna low`) skips the picker. A payload without `|` is split on spaces — 
 provider, model id, or effort contains a space — and is then validated exactly like the
 `provider|model|effort|routes` payload.
 
-Reliability keys (v1.4.3):
+Reliability keys (v1.4.4):
 
 | Key | Default | Meaning |
 | --- | --- | --- |
@@ -2771,7 +2771,7 @@ session's lock is released, and the new request is processed as a new job. A job
 recovering (has no worker PID yet) and a worker that is alive or stalled are never taken over.
 An identical request still uses the recovery path above.
 
-### Liveness worker (v1.4.3)
+### Liveness worker (v1.4.4)
 
 A live PID does **not** mean it is working. The worker therefore reports a heartbeat together with the age of the output stream, and the job is classified into three states:
 
