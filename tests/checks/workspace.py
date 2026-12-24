@@ -421,6 +421,24 @@ def _test_script_drift_path_spelling() -> None:
         assert_true(not script_drift(dotted), f"a `..` spelling sees no drift: {script_drift(dotted)}")
         assert_true(not _generate_run_scripts(dotted), "and regenerates nothing")
 
+        # Universal newline decoding or utf-8-sig would hide these edits from doctor.
+        scripts = [real / WORKFLOW_DIRNAME / f"{stem}.sh" for stem in ("run", "inspect", "check")]
+        original = {path: path.read_bytes() for path in scripts}
+        bom = b"\xef\xbb\xbf"
+        for path, content in original.items():
+            assert_true(b"\r" not in content and not content.startswith(bom), f"{path.name} needs LF and no BOM")
+        for cause in ("CRLF", "BOM"):
+            for path, content in original.items():
+                path.write_bytes(content.replace(b"\n", b"\r\n") if cause == "CRLF" else bom + content)
+            assert_true({(item["script"], item["state"]) for item in script_drift(real)}
+                        == {(path.name, "content_differs") for path in scripts},
+                        f"{cause} must be reported as content drift on every entry script")
+            assert_true(set(_generate_run_scripts(real)) == {str(path) for path in scripts},
+                        f"regeneration repairs all {cause} scripts")
+            for path, content in original.items():
+                assert_true(path.read_bytes() == content, f"{cause} repair restores {path.name} byte for byte")
+            assert_true(not _generate_run_scripts(real), f"{cause} repair needs no further writes")
+
         link = base / "link"
         try:
             os.symlink(real, link, target_is_directory=True)
