@@ -1,0 +1,269 @@
+"""The session evidence pool: earlier answers feed the next command, and only honestly.
+
+Driven through `Executor.execute` with a scripted provider, because the promises are about
+the whole call: the provider still runs, the sidecar holds what the prompt names, and an
+answer whose code changed under it is never served again.
+"""
+
+import json
+import os
+import shutil
+import subprocess
+import tempfile
+from pathlib import Path
+
+from exoma.core.evidence import evidence_pool, evidence_store, fact_store
+from exoma.core.provider.executor import Executor
+from exoma.core.runtime.state import ensure_workflow_workspace
+from exoma.core.workspace.workspace_paths import JSON_INDENT, workflow_paths
+
+from tests.checks.support import assert_true, no_console
+
+SESSION = "pool-session"
+
+
+def _answer(claim: str, *, durable: str | None = None, confidence: str = "high") -> str:
+    return (
+        "[EVIDENCE]\n"
+        f"confidence: {confidence}\n"
+        "grounded:\n"
+        f"- {claim}\n"
+        + (f"durable_facts:\n- {durable}\n" if durable else "")
+        + "assumptions: none\n"
+        "dependencies: none\n"
+        "dependents: none\n"
+        "external: none\n"
+        "scope_covered:\n"
+        "- app.py\n"
+        "scope_not_covered: none\n"
+        "implications: none\n"
+        "uncertainties: none\n"
+        "[DIGEST]\n"
+        "summary: read it.\n"
+        "key_findings:\n"
+        "- found it\n"
+        "evidence_basis: grounded\n"
+        "risk_level: low\n"
+        "recommended_next_action: none\n"
+        f"confidence: {confidence}\n"
+    )
+
+
+class _Provider:
+    """Answers with one text; `during` runs while the call is in flight."""
+
+    def __init__(self, content: str, during=None) -> None:
+        self.content = content
+        self.during = during
+        self.prompts: list[str] = []
+
+    def run(self, prompt, session, model=None, work_dir=None) -> dict:
+        self.prompts.append(prompt)
+        if self.during:
+            self.during()
+        return {"ok": True, "content": self.content, "meta": {"provider_session_id": "ses_pool"}}
+
+
+def _git(root: Path, *args: str) -> None:
+    subprocess.run(
+        ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", *args],
+        cwd=root, check=True, capture_output=True, **no_console(),
+    )
+
+
+def _project(base: Path, name: str, *, git: bool = True) -> Path:
+    root = base / name
+    root.mkdir()
+    (root / "app.py").write_text("def one():\n    return 1\n\n\ndef two():\n    return 2\n", encoding="utf-8")
+    ensure_workflow_workspace(root, os.getenv("AGENT_PATH"))
+    if git:
+        (root / ".gitignore").write_text(".workflow/\n", encoding="utf-8")
+        _git(root, "init", "-q", "-b", "main")
+        _git(root, "add", "app.py", ".gitignore")
+        _git(root, "commit", "-q", "-m", "init")
+    return root
+
+
+def _call(root: Path, command: str, task: str, provider: _Provider, *, session: str = SESSION, **kwargs) -> dict:
+    result = Executor(adapter=provider).execute(
+        command, task, {"session_id": session, "provider_session_id": "ses_pool"}, str(root), **kwargs
+    )
+    assert_true(result.get("ok"), f"{command} must succeed: {result}")
+    return result
+
+
+def _sidecar(root: Path, session: str = SESSION) -> list[dict]:
+    path = workflow_paths(root, session)["runtime_dir"] / evidence_pool.SIDECAR_NAME
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+ONE = "`one` returns the constant 1 for every caller [app.py:2]"
+TWO = "`two` returns the constant 2 for every caller [app.py:6]"
+
+
+def _feeds_the_next_command(base: Path) -> None:
+    root = _project(base, "feeds")
+    first = _Provider(_answer(ONE))
+    _call(root, "analyze", "what does one do", first)
+    assert_true("prior_evidence" not in first.prompts[0] and _sidecar(root) == [],
+                "the first command of a session has no pool, and says nothing about one")
+
+    echo = "[invariant] " + ONE
+    second = _Provider(_answer(TWO, durable=echo))
+    result = _call(root, "plan", "plan a change to two", second)
+    pool = _sidecar(root)
+    assert_true(len(second.prompts) == 1, "a pool never replaces the provider call")
+    assert_true("prior_evidence.json" in second.prompts[0] and "UNVERIFIED LEADS" in second.prompts[0],
+                f"the prompt names the sidecar as leads: {second.prompts[0][:600]}")
+    assert_true([(e["command"], e["grounded"], e["confidence"]) for e in pool] == [("analyze", [ONE], "high")],
+                f"plan receives what analyze found: {pool}")
+    assert_true(result["meta"]["prior_evidence"]["evidence_ids"] == [pool[0]["evidence_id"]],
+                f"the result says what it was given: {result['meta'].get('prior_evidence')}")
+    assert_true(result["evidence_ref"]["reused"] is False, "a pooled call is fresh evidence, not a reuse")
+    assert_true(all("one" not in f["claim"] for f in fact_store._load_facts(root)),
+                "a pool claim repeated as a durable fact is an echo, not a new fact")
+
+    rows = [json.loads(line) for line in
+            (workflow_paths(root)["data_dir"] / "knowledge_attribution.jsonl").read_text(encoding="utf-8").splitlines()]
+    items = [i for r in rows for i in r.get("items") or [] if i.get("source_origin") == evidence_pool.SOURCE_ORIGIN]
+    assert_true(len(items) == 1 and items[0]["injected"] and items[0]["used"] is False,
+                f"one attribution item, not used: the answer cites another line: {items}")
+
+    third = _Provider(_answer(TWO))
+    _call(root, "explore", "where is two", third)
+    assert_true([e["command"] for e in _sidecar(root)] == ["plan", "analyze"], "multi-round: newest first")
+
+    # The pool must not enter the exact-reuse key, or it would end every exact hit.
+    repeat = _Provider(_answer(TWO))
+    hit = _call(root, "explore", "where is two", repeat)
+    assert_true(not repeat.prompts and hit["evidence_ref"]["reused"] is True,
+                "an identical repeat is still served without a provider call")
+
+    other = _Provider(_answer(TWO))
+    _call(root, "plan", "another session plans", other, session="other-session")
+    assert_true(_sidecar(root, "other-session") == [] and "prior_evidence" not in other.prompts[0],
+                "the pool belongs to one session")
+    fresh = _Provider(_answer(TWO))
+    _call(root, "plan", "no reuse wanted", fresh, allow_reuse=False)
+    assert_true(_sidecar(root) == [] and "prior_evidence" not in fresh.prompts[0],
+                "disabling reuse disables the pool")
+
+
+def _state_decides(base: Path) -> None:
+    root = _project(base, "state")
+    _call(root, "analyze", "what does one do", _Provider(_answer(ONE)))
+    state = evidence_pool.capture_state(root)
+    assert_true(len(evidence_pool.select(root, SESSION, state)) == 1, "an unchanged tree keeps the pool")
+
+    (root / "unrelated.txt").write_text("new\n", encoding="utf-8")
+    assert_true(evidence_pool.select(root, SESSION, evidence_pool.capture_state(root)) == [],
+                "any Git-visible change empties the pool")
+    (root / "unrelated.txt").unlink()
+    assert_true(len(evidence_pool.select(root, SESSION, evidence_pool.capture_state(root))) == 1,
+                "the same content again is the same state")
+
+    _git(root, "checkout", "-q", "-b", "feature")
+    assert_true(evidence_pool.select(root, SESSION, evidence_pool.capture_state(root)) == [],
+                "another branch with identical files is another state")
+    _git(root, "checkout", "-q", "--detach")
+    detached = evidence_pool.capture_state(root)
+    assert_true(detached and detached["branch"].startswith("detached:"), f"a detached HEAD is named by commit: {detached}")
+
+    plain = _project(base, "plain", git=False)
+    if evidence_pool.capture_state(plain) is None:  # a temp dir inside a checkout has a Git state
+        _call(plain, "analyze", "what does one do", _Provider(_answer(ONE)))
+        _call(plain, "plan", "plan it", _Provider(_answer(TWO)))
+        assert_true(_sidecar(plain) == [], "no Git, no pool")
+        repeat = _Provider(_answer(ONE))
+        _call(plain, "analyze", "what does one do", repeat)
+        assert_true(not repeat.prompts, "exact reuse without Git works as before")
+
+
+def _edit_during_the_run_is_never_served(base: Path) -> None:
+    root = _project(base, "racing")
+
+    def edit() -> None:
+        (root / "app.py").write_text("def one():\n    return 100\n\n\ndef two():\n    return 2\n", encoding="utf-8")
+
+    answer = _answer(ONE, durable="[invariant] `one` always returns the constant 1 [app.py:2]")
+    result = _call(root, "analyze", "what does one do", _Provider(answer, during=edit))
+    assert_true(fact_store._load_facts(root) == [] and result["meta"].get("facts_ingested") == 0,
+                f"a claim about the old code must not become a fact anchored to the new line: "
+                f"{fact_store._load_facts(root)}")
+    assert_true(result["meta"].get("state_changed_during_run") is True, f"the result says so: {result['meta']}")
+    again = _Provider(_answer("`one` returns 100 [app.py:2]"))
+    _call(root, "analyze", "what does one do", again)
+    assert_true(len(again.prompts) == 1,
+                "an answer about the old code must not be certified by hashes taken after the edit")
+    assert_true(_sidecar(root) == [], "nor may it enter the pool")
+
+
+def _bounds_and_quality(base: Path) -> None:
+    root = _project(base, "bounds")
+    lines = "\n".join(f"value_{i} = {i}" for i in range(1, 200)) + "\n"
+    (root / "many.py").write_text(lines, encoding="utf-8")
+    state = evidence_pool.capture_state(root)
+
+    def store(name: str, content: str, command: str = "analyze") -> None:
+        from exoma.core.evidence.runtime_io import write_response_snapshot
+
+        write_response_snapshot(root, content, name, SESSION)
+        evidence_store.record(
+            root, command, name, SESSION, {"summary": name, "confidence": "low"},
+            workflow_paths(root, SESSION)["logs_dir"] / name / "output.raw.md", content, state=state,
+        )
+
+    many = "\n- ".join(f"value_{i} holds {i} [many.py:{i}]" for i in range(1, 100))
+    store("run-many", _answer(many))
+    row = evidence_store.load_rows(root)[-1]
+    assert_true(row["anchors_complete"] is False, "more than 40 anchors: exact reuse refuses the row")
+    entry = evidence_pool.select(root, SESSION, state)[0]
+    assert_true(len(entry["grounded"]) == 99 and entry["omitted_claims"] == 0 and entry["confidence"] == "low",
+                f"the pool takes it whole and passes its confidence on: {len(entry['grounded'])}")
+
+    small = evidence_pool.select(root, SESSION, state, max_bytes=2000)
+    assert_true(0 < len(small[0]["grounded"]) < 99 and small[0]["omitted_claims"] == 99 - len(small[0]["grounded"])
+                and len(json.dumps(small, indent=JSON_INDENT)) <= 2000,
+                f"claims are cut whole, counted, and within the byte limit: {small}")
+
+    huge = "value_1 " + "x" * 3000 + " [many.py:1]"
+    store("run-huge", _answer(huge + "\n- value_2 holds 2 [many.py:2]"))
+    fitted = evidence_pool.select(root, SESSION, state, max_bytes=2000)
+    assert_true([e["task"] for e in fitted] == ["run-huge", "run-many"]
+                and fitted[0]["grounded"] == ["value_2 holds 2 [many.py:2]"] and fitted[0]["omitted_claims"] == 1,
+                f"one oversized claim is left out and counted; it does not empty the pool: {fitted}")
+    rows = evidence_store.load_rows(root)
+    evidence_store._save(root, rows[:-1])
+
+    store("run-half", _answer("value_3 [many.py:3]\n- gone [nowhere.py:1]\n- gone too [nowhere.py:2]"))
+    rows = evidence_store.load_rows(root)
+    rows[-1]["digest"]["confidence"] = "high"
+    evidence_store._save(root, rows)
+    assert_true(evidence_pool.select(root, SESSION, state)[0]["confidence"] != "high",
+                "confidence is capped by unresolvable anchors, as the user was shown it")
+    evidence_store._save(root, rows[:-1])
+
+    store("run-missing", _answer("invented [nowhere.py:9]"))
+    store("run-cut", "[EVIDENCE]\ngrounded:\n- `one` [app.py:2]\n")
+    store("run-verify", _answer(ONE), command="verify")
+    assert_true([e["task"] for e in evidence_pool.select(root, SESSION, state)] == ["run-many"],
+                "unresolvable claims, a cut answer and other commands stay out")
+    for i in range(4):
+        store(f"run-{i}", _answer(ONE))
+    assert_true([e["task"] for e in evidence_pool.select(root, SESSION, state)] == ["run-3", "run-2", "run-1"],
+                "at most three entries, newest first")
+    artifact = workflow_paths(root, SESSION)["logs_dir"] / "run-3" / "output.raw.md"
+    artifact.write_text("tampered", encoding="utf-8")
+    assert_true([e["task"] for e in evidence_pool.select(root, SESSION, state)] == ["run-2", "run-1", "run-0"],
+                "an artifact that no longer matches its hash is skipped")
+
+
+def _test_evidence_pool() -> None:
+    base = Path(tempfile.mkdtemp(prefix="evidence-pool-"))
+    try:
+        _feeds_the_next_command(base)
+        _state_decides(base)
+        _edit_during_the_run_is_never_served(base)
+        _bounds_and_quality(base)
+    finally:
+        shutil.rmtree(base, ignore_errors=True)

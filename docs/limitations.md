@@ -16,6 +16,10 @@ guarantees more than it does.
 - **Evidence provenance does not prove every semantic claim.** Verified `file:line` anchors
   confirm that cited source lines exist at a recorded hash; they do not prove that an agent's
   interpretation, causal explanation, or proposed design is semantically correct.
+- **The session evidence pool carries earlier mistakes too.** An unchanged code state proves the
+  cited lines are the same, not that the earlier reading was right. Entries are labelled as
+  unverified leads with their confidence, but nothing proves the second agent rechecked them.
+  The pool adds input; whether it saves time or tokens has not been measured.
 - **Runtime correctness and semantic correctness are distinct.** The runtime validates
   structure, routing, scope, and test-command outcomes, but the semantic correctness of claims
   and of the contract output owned by `main_agent` (`[OPTIONS]`, confidence, attribution) still

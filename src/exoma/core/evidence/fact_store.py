@@ -890,6 +890,7 @@ def ingest(
     *,
     branch: str | None = None,
     commit: str | None = None,
+    served_claims: list[str] | None = None,
 ) -> int:
     """Promote qualifying claims from one run's output into the fact store. Returns count added.
 
@@ -900,10 +901,14 @@ def ingest(
     hash the first anchor and ignore the rest, so a claim citing one real line and one
     file that does not exist was stored whole — and served later with the false half
     attached. `stats`, when given, receives the counts the telemetry reports:
-    `rejected_anchor`, `rejected_length`, `duplicates`.
+    `rejected_anchor`, `rejected_length`, `duplicates`, `rejected_echo`.
+
+    `served_claims` are claims this call was handed as leads (evidence_pool). One that
+    comes back at the same anchor is an echo of the earlier answer, not a finding of this
+    run, and is not promoted.
     """
     counts = stats if stats is not None else {}
-    for key in ("rejected_anchor", "rejected_length", "duplicates"):
+    for key in ("rejected_anchor", "rejected_length", "duplicates", "rejected_echo"):
         counts.setdefault(key, 0)
     max_chars = _policy_int(project_root, "fact_max_claim_chars", MAX_CLAIM_CHARS)
     with _FactLock(project_root):
@@ -916,6 +921,13 @@ def ingest(
             if sig["words"]:
                 seen.setdefault(fact.get("file"), []).append(sig)
         added = 0
+        served: dict[str | None, list[dict]] = {}
+        for served_claim in served_claims or []:
+            for f, n in _extract_filelines(served_claim):
+                resolved = resolve_project_file(project_root, f) or f
+                served.setdefault(resolved, []).append(
+                    _signature(served_claim, None, _anchor_hash(project_root, resolved, n), n)
+                )
 
         def _try_add(
             raw_claim: str, category: str, origin: str = ORIGIN_DISCOVERED
@@ -943,6 +955,10 @@ def ingest(
                 return
             if _is_duplicate(sig, seen.get(file, [])):
                 counts["duplicates"] += 1
+                return
+            # Compared without the category: the pool serves `grounded` claims, which have none.
+            if _is_duplicate({**sig, "category": None}, served.get(file, [])):
+                counts["rejected_echo"] += 1
                 return
             seen.setdefault(file, []).append(sig)
             fact = {

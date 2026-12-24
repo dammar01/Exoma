@@ -38,7 +38,7 @@ from exoma.core.policy.governance import budget_limit, budget_state, tools_for
 from exoma.core.audit import task_telemetry, telemetry
 from exoma.core.evidence import fact_store, verify_followup, verify_tests
 from exoma.core.runtime import execution
-from exoma.core.evidence import evidence_store
+from exoma.core.evidence import evidence_pool, evidence_store
 from exoma.core.graph import graph_index, graph_refresh
 from exoma.core.prompt.prompt_builder import build_prompt
 from exoma.core.prompt.router import Router
@@ -364,6 +364,10 @@ def _finalize_attribution(
                 else:
                     is_ref = echo_ref
                     is_used = echo_used
+            elif origin == evidence_pool.SOURCE_ORIGIN:
+                anchors = [str(src).rpartition(":") for src in sources]
+                is_ref = any(fact_store.is_anchor_cited(p, int(n), cited) for p, _, n in anchors)
+                is_used = any(fact_store.is_anchor_cited(p, int(n), grounded_cited) for p, _, n in anchors)
             elif origin == "graph_lead":
                 norm = fact_store._norm_citation_path(item.get("file"))
                 if norm:
@@ -1892,6 +1896,7 @@ class Executor:
         has_facts: bool = False,
         has_knowledge: bool = False,
         has_leads: bool = False,
+        has_prior: bool = False,
         fanout: bool = False,
         e2e_evidence: str | None = None,
         has_e2e_knowledge: bool = False,
@@ -1954,6 +1959,7 @@ class Executor:
             has_facts=has_facts,
             has_knowledge=has_knowledge,
             has_leads=has_leads,
+            has_prior=has_prior,
             subagent_fanout=fanout,
             e2e_evidence=e2e_evidence,
             has_e2e_knowledge=has_e2e_knowledge,
@@ -2323,10 +2329,23 @@ class Executor:
             fact_statuses=fact_statuses,
         )
 
+        # The code this call is about to read. Taken again once the provider returns: only
+        # an answer whose code held still may be served later. The pool stays out of
+        # `evidence_context`: it grows with every command and would end every exact hit.
+        state_before: dict | None = None
+        prior_evidence: list[dict] = []
+        if route["role"] in ("exploration", "reasoning"):
+            state_before = evidence_pool.capture_state(project_root)
+            if allow_reuse and normalized_command in evidence_pool.POOL_COMMANDS:
+                prior_evidence = evidence_pool.select(project_root, session_id, state_before)
+                self._attribution_items.extend(
+                    evidence_pool.attribution_items(prior_evidence, state_before)
+                )
+
         # Sidecars keep dynamic evidence off the Windows-limited command line; the
         # command prompt carries only the task and paths needed to read them.
         write_evidence_sidecars(
-            project_root, session_id, graph_leads, known_facts, known_knowledge
+            project_root, session_id, graph_leads, known_facts, known_knowledge, prior_evidence
         )
 
         prompt, prompt_meta = self._build_delegated_prompt(
@@ -2338,6 +2357,7 @@ class Executor:
             has_facts=bool(known_facts),
             has_knowledge=bool(known_knowledge),
             has_leads=bool(graph_leads and graph_leads.get("files")),
+            has_prior=bool(prior_evidence),
             fanout=fanout,
         )
 
@@ -2401,6 +2421,16 @@ class Executor:
         )
         if not result.get("ok"):
             return result
+        state_after = (
+            evidence_pool.capture_state(project_root)
+            if route["role"] in ("exploration", "reasoning")
+            else None
+        )
+        state_changed = state_before != state_after
+        if state_changed:
+            result.setdefault("meta", {})["state_changed_during_run"] = True
+        if prior_evidence:
+            result.setdefault("meta", {})["prior_evidence"] = evidence_pool.summary(prior_evidence)
         if normalized_command == "verify":
             # The tests main_agent chose for this change, run here and written into the
             # review's [VERIFICATION] block, which the second agent never saw them in.
@@ -2624,13 +2654,16 @@ class Executor:
             # Fact ingestion is best-effort, but its failure remains visible.
             try:
                 ingest_stats: dict = {}
-                added = fact_store.ingest(
+                # Facts are anchored to the lines as they are now. When the code changed under
+                # the answer, that would pin a claim about the old line to the new one.
+                added = 0 if state_changed else fact_store.ingest(
                     project_root,
                     result.get("content") or "",
                     session_id,
                     stats=ingest_stats,
                     branch=getattr(self, "_current_branch", None),
                     commit=getattr(self, "_current_head", None),
+                    served_claims=evidence_pool.claims_of(prior_evidence),
                 )
                 result.setdefault("meta", {})["facts_ingested"] = added
                 fact_stats.update(
@@ -2670,6 +2703,8 @@ class Executor:
                     result.get("content") or "",
                     evidence_context,
                     extra_watched=extra_watched,
+                    state=state_before,
+                    state_changed_during_run=state_changed,
                 )
                 certified_count, cited_count, scanned_all = _anchor_counts(entry)
                 eid = evidence_store.evidence_id_for(entry)

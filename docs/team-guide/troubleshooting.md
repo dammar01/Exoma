@@ -65,8 +65,10 @@ the per-call files live: [reference, command table](../reference.md#command) and
 - **Use the local commands.** `sweep` and `doctor` never call the secondary agent.
 - **Scope the request.** "How does checkout validate addresses" finishes sooner than "explain
   checkout".
-- **Let reuse work.** Repeated or similar questions can reuse earlier evidence and facts.
-  Forcing a fresh session turns that off; do it only when you know the earlier evidence is
+- **Let reuse work.** A repeated question can be answered from stored evidence. A follow-up in
+  the same session (analyze, then plan) starts from what the earlier command found, as long as
+  no file or branch changed in between. So ask related questions before you start editing.
+  Forcing a fresh session turns both off; do it only when you know the earlier evidence is
   stale. The option is in the [CLI reference](../reference.md#direct-cli).
 - **Slow right after an implementing turn, on a large project?** That used to be the graph
   refresh running inside the turn. It now runs in the background, so the turn ends first

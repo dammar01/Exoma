@@ -1471,7 +1471,7 @@ use `await` as in the example above. `sweep` and other local commands finish dir
 | `--prompt` | `-p` | task |
 | `--prompt-file` | | read the task from a file (alternative to `--prompt`) |
 | `--session` | `-s` | main_agent session id |
-| `--fresh-session` | | force a new session, ignore the session ID cache and evidence reuse |
+| `--fresh-session` | | force a new session, ignore the session ID cache, evidence reuse and the session evidence pool |
 | `--work-dir` | `-w` | target project root (default: cwd) |
 | `--model` | `-m` | model override, format `provider/model_key` |
 | `--job-id` | | for `status`/`result`/`cancel`/`worker` |
@@ -2544,6 +2544,42 @@ itself, not the digest recorded beside it, and falls through to delegation with
 different context is `context_changed`; entries written before the task key existed cannot
 be matched that way and report `no_prior`.
 
+The code state (below) is taken before the provider call and again after it. When the two
+differ, anchors hashed after the call would certify the edit instead of the answer, so the row
+is stored with `state_changed_during_run: true`, the result carries the same key in `meta`, and
+the row is never reused (`stale`). For the same reason no facts are learned from that answer.
+
+<a id="session-evidence-pool"></a>
+### Session evidence pool
+
+Exact reuse answers a repeated question. The pool carries evidence forward to a different one:
+`explore`, `analyze` and `plan` each receive what earlier `explore`, `analyze` and `plan`
+commands **of the same session** found, while the code is unchanged. The provider call still
+runs and still does its own search.
+
+- **Code state.** The branch name (the commit on a detached HEAD) plus the Git tree id that
+  `/.verify` uses (`core/evidence/tree_fingerprint.py`): tracked and untracked, non-ignored
+  files outside `.workflow/`. A row is offered only while both equal the state it was recorded
+  under. Any edit, new file, deletion or branch switch empties the pool; undoing it brings the
+  pool back. Not seen: ignored files, edits Git normalizes away, and uncommitted edits inside a
+  submodule. Without Git there is no pool.
+- **What is served.** `runtime/prior_evidence.json`: a list, newest first, of `{evidence_id,
+  command, task, captured_at, confidence, summary, omitted_claims, grounded}`. At most 3
+  entries and 24 KB. Only `grounded` claims whose every `file:line` resolves are included,
+  whole and in order, skipping any too large for the room left; `omitted_claims` counts them. An answer without a
+  complete digest is left out. `confidence` is the capped value the result showed; a `low` one
+  is served and stated.
+- **How it is framed.** The prompt names the file, only when it has entries, as unverified
+  leads: the second agent opens the lines it relies on and cites the code, never this file.
+- **What it does not touch.** The pool is not part of the exact-reuse key. A pool claim that
+  returns at the same anchor is not stored as a fact by that call, neither from `durable_facts`
+  nor by recurrence, so a legitimate fact can be learned later than it would have been.
+- **Trace.** `meta.prior_evidence` has `entries`, `evidence_ids`, `claims` and `bytes`;
+  `knowledge_attribution.jsonl` gets one item per entry with `source_origin: prior_evidence`.
+
+`--fresh-session` turns the pool off for that call. Verify, sweep and `verify-browser` neither
+feed nor read it.
+
 Before delegation, relative paths are resolved against the project root; traversal, absolute paths
 outside the root, home-relative paths, and bare sensitive files such as `credentials.json`
 are rejected. OpenCode uses `external_directory: deny` at the root level of the project's `opencode.json`
@@ -2623,6 +2659,7 @@ exoma --command clean --work-dir /path/to/target-app --pretty
       │  ├─ prompt.txt
       │  ├─ prompt.meta.json
       │  ├─ response.last.md
+      │  ├─ prior_evidence.json # session evidence pool served to the last call
       │  ├─ gate-blocks.jsonl   # execution-gate refusals, appended by the hook
       │  ├─ gate-skips.jsonl    # pre-flight escapes used while armed, once per marker
       │  └─ lock

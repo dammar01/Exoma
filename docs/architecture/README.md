@@ -87,6 +87,7 @@ provider. See [Security](../security.md) and [Known limitations](../limitations.
                           graph leads   ◄ graphify-out/graph.json
                           facts         ◄ .workflow/data/facts.jsonl
                           knowledge     ◄ docs/project-knowledge/
+                          prior evidence ◄ this session, same code state
                     10  PromptBuilder: prompt + sidecars
                     11  adapter from registry ─────────────────────► 12 read / search / trace
                                                                         (optional /.fanout opt-in)
@@ -237,6 +238,10 @@ browser, and an incomplete Stage 2 browser run skips Stage 3 delegated review:
   (judged from the artifact, not the stored digest); fact retrieval
   (`fact_store.py`) ranks individual claims and can relocate a shifted line while dropping
   vanished anchors.
+- **Evidence reuse vs. session evidence pool:** reuse replaces the provider call for the same
+  question; the pool (`evidence_pool.py`) hands this session's earlier evidence to a different
+  command as unverified leads, only while the branch and the Git tree id are unchanged, and the
+  call still runs. See the [reference](../reference.md#session-evidence-pool).
 - **Facts & browser knowledge vs. promoted knowledge:** nothing moves automatically from
   `.workflow/data/facts.jsonl` or `.workflow/data/e2e-knowledge.jsonl` into
   `docs/project-knowledge/`. Promotion is explicit, reviewed, and branch-gated.
