@@ -150,7 +150,10 @@ def _is_registered_session(project_root: Path, session_id: str) -> bool:
     if session_id.startswith("main_omp_"):
         from exoma.installer.base import omp_home
 
-        binding_dirs = (omp_home() / "exoma" / "sessions", *binding_dirs)
+        try:
+            binding_dirs = (omp_home() / "exoma" / "sessions", *binding_dirs)
+        except ValueError:
+            pass
     for directory in binding_dirs:
         try:
             if not directory.is_dir():

@@ -1537,7 +1537,14 @@ def run_doctor(
     # reviewed.
     from exoma.config.settings import BUNDLE_CONFIG_DIR, BUNDLE_MANIFEST
 
-    integrity: object = _bundle_integrity(BUNDLE_CONFIG_DIR, BUNDLE_MANIFEST, project_root)
+    profile_error: str | None = None
+    try:
+        integrity: object = _bundle_integrity(BUNDLE_CONFIG_DIR, BUNDLE_MANIFEST, project_root)
+    except ValueError as exc:
+        if str(exc) != "invalid OMP_PROFILE name":
+            raise
+        integrity = {"profile_invalid": str(exc)}
+        profile_error = str(exc)
     checks["bundle_integrity"] = integrity
     if isinstance(integrity, dict):
         if integrity.get("error"):
@@ -1582,8 +1589,19 @@ def run_doctor(
 
     # Each chosen host's own files (`both` reports both). Loading them is the host's to
     # prove: the Agy /.doctor skill asks the model in that session to look.
-    hosts = _host_status()
+    try:
+        hosts = _host_status()
+    except ValueError as exc:
+        if str(exc) != "invalid OMP_PROFILE name":
+            raise
+        hosts = {"chosen": [], "hosts": {}}
+        profile_error = profile_error or str(exc)
     checks["hosts"] = hosts
+    if profile_error:
+        issues.append(f"host omp: {profile_error}")
+        recommended_fixes.append(
+            "Set OMP_PROFILE to a name matching [A-Za-z0-9_-]+, or unset it, then rerun doctor"
+        )
     for host, state in hosts["hosts"].items():
         if state.get("refused"):
             # A chosen host that cannot be installed on this machine: one issue naming

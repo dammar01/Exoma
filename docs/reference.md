@@ -979,7 +979,9 @@ it never treats generated skill text as permission to execute or commit.
 Paths above are relative to the active OMP agent directory. With a named `OMP_PROFILE`, it is
 `<config>/profiles/<profile>/agent`, even when `PI_CODING_AGENT_DIR` is set. Otherwise the
 explicit agent directory wins, then `<config>/agent`. `<config>` is `PI_CONFIG_DIR` or
-`~/.omp` (under `AGENT_HOME` in a sandbox). Host choice is global, but pruning and uninstall
+`~/.omp` (under `AGENT_HOME` in a sandbox). An `OMP_PROFILE` outside `[A-Za-z0-9_-]+` is
+refused by `exoma install` (including `--check`, `--uninstall`, and `--rollback`) and
+reported by `doctor`. Host choice is global, but pruning and uninstall
 only remove managed OMP files from the active directory. An edited extension is reported and
 its hooks are kept. Restart OMP after changing the installation.
 

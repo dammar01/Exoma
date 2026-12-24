@@ -244,6 +244,7 @@ def _test_omp_host_contract():
         assert_true(not script.exists() and not (agent / "extensions" / "exoma.js").exists(),
                     "uninstall removes the managed OMP hook and extension")
         _check_omp_audit(home, env, install)
+        _check_omp_invalid_profile(home, env, install)
         _check_omp_lifecycle(home, env, install)
 
 
@@ -419,6 +420,60 @@ print(json.dumps({
     finally:
         env.clear()
         env.update(saved_env)
+
+
+def _check_omp_invalid_profile(home, env, install):
+    saved = dict(env)
+    project = home / "invalid-profile-project"
+    (project / ".workflow").mkdir(parents=True, exist_ok=True)
+    profile = "exoma-invalid-profile"
+    try:
+        env["OMP_PROFILE"] = profile
+        install("omp", "--provider", "codex")
+        agent = Path(env["PI_CONFIG_DIR"]) / "profiles" / profile / "agent"
+        script = agent / "exoma" / "hooks" / "omp-host.py"
+        proc = subprocess.run(
+            [sys.executable, str(script), "SessionStart"],
+            input=json.dumps({"session_id": "omp-invalid-profile", "cwd": str(project)}),
+            cwd=project, env=env, text=True, capture_output=True, timeout=10, **no_console(),
+        )
+        assert_true(proc.returncode == 0, f"named-profile binding for invalid-profile test: {proc.stdout} {proc.stderr}")
+        main = json.loads(proc.stdout)["context"].split("MAIN_SESSION_ID=")[1].splitlines()[0]
+        before = {path.relative_to(home): path.read_bytes() for path in agent.rglob("*") if path.is_file()}
+        env["OMP_PROFILE"] = "../invalid-profile"
+        for args in (("--check",), ("--uninstall",), ("--rollback", "--apply"),
+                     ("omp", "--provider", "codex", "--dry-run")):
+            output = install(*args, expected=2)
+            assert_true("invalid OMP_PROFILE name" in output and "Traceback" not in output,
+                        f"invalid OMP_PROFILE must refuse {args} cleanly: {output[-1200:]}")
+            after = {path.relative_to(home): path.read_bytes() for path in agent.rglob("*") if path.is_file()}
+            assert_true(after == before, f"invalid OMP_PROFILE must refuse {args} before writing")
+        doctor = subprocess.run(
+            [sys.executable, "-m", "exoma", "doctor", "--work-dir", str(project)],
+            cwd=home, env=env, text=True, capture_output=True, timeout=30, **no_console(),
+        )
+        assert_true(doctor.returncode == 1 and "Traceback" not in doctor.stderr,
+                    f"doctor reports invalid OMP_PROFILE instead of crashing: {doctor.stdout} {doctor.stderr}")
+        report = json.loads(doctor.stdout)
+        assert_true(report["meta"]["status"] == "NOT_READY"
+                    and any("invalid OMP_PROFILE name" in issue for issue in report["meta"]["issues"])
+                    and any("OMP_PROFILE" in fix for fix in report["meta"]["recommended_fixes"]),
+                    f"doctor names the invalid OMP_PROFILE and its fix: {report['meta']}")
+        probe = subprocess.run(
+            [sys.executable, "-c",
+             "from exoma.cli import _is_registered_session; "
+             f"print(_is_registered_session({str(project)!r}, {main!r}))"],
+            cwd=home, env=env, text=True, capture_output=True, timeout=10, **no_console(),
+        )
+        assert_true(probe.returncode == 0 and probe.stdout.strip() == "False" and not probe.stderr,
+                    f"session lookup ignores an invalid OMP_PROFILE without crashing: {probe.stdout} {probe.stderr}")
+    finally:
+        env.clear()
+        env.update(saved)
+        env["OMP_PROFILE"] = profile
+        install("--uninstall", "--apply")
+        env.clear()
+        env.update(saved)
 
 
 def _check_omp_collection(root, main, prefix, gate):

@@ -724,6 +724,13 @@ def main() -> int:
         "install from a terminal asks every choice, the current one as the default",
     )
     args = parser.parse_args()
+    from exoma.installer.base import omp_home
+
+    try:
+        omp_home()
+    except ValueError as exc:
+        print(f"[INSTALL] ABORTED — {exc}; set OMP_PROFILE to letters, digits, '_' or '-', or unset it. Nothing was written.")
+        return 2
     _reset_receipt()
     _LEGACY_RETIRED.clear()
 
