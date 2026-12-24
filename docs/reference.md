@@ -69,7 +69,7 @@ Every result has the shape `{ok, content, meta}`. Other fields are conditional:
 | `meta.claims[].ref_status` | exploration/reasoning results with grounded claims | one status per ref: `certified`, `unverified` (a `file:line` this project cannot open; also raises a `claim_ref_unverified` contract warning). A citation is read from the project root; a relative one that does not resolve there is matched by path suffix against the project's files (dependency, build, cache and `.workflow/` directories excluded; no index past 20000 files) and certifies only when exactly one file ends with it on a path-component boundary, ignoring case on Windows (the stored path keeps the on-disk spelling). Absolute paths and `..` get no fallback, `not_a_file` |
 | `meta.uncertified_anchors` | a citation failed to certify | up to 10 `file:line` refs that did not hash to a line in this project |
 | `meta.scope_warnings` | `scope_not_covered` lists non-capping gaps | `[{category, detail}]` for `live_state`, `external`, `out_of_scope` bullets. Only `in_scope_unreachable` and untagged bullets cap confidence at `medium` |
-| `meta.facts` | exploration/reasoning calls | fact lifecycle counts: `candidates`, `injected`, `rejected_stale`, `rejected_irrelevant`, `ingested`, `ingest_rejected_anchor`, `ingest_rejected_length`, and, once one occurs, `rejected_scope`, `rejected_quarantined`, `rejected_conflict`, `demoted_served` |
+| `meta.facts` | exploration/reasoning calls | fact lifecycle counts: `candidates`, `injected`, `rejected_stale`, `rejected_irrelevant`, `ingested`, `ingest_rejected_anchor`, `ingest_rejected_length`, `ingest_duplicates` (already stored), `ingest_rejected_echo` (a claim the session evidence pool served to this call), and, once one occurs, `rejected_scope`, `rejected_quarantined`, `rejected_conflict`, `demoted_served` |
 | `meta.policy` | every delegated call | the effective `auto_verify_after_execute`, `verify_mode`, `subagent_fanout_enabled` |
 | `meta.error_type`, `meta.next_action` | `ok: false` | both required; `error_type` from the closed set below |
 
@@ -2569,6 +2569,16 @@ The code state (below) is taken before the provider call and again after it. Whe
 differ, anchors hashed after the call would certify the edit instead of the answer, so the row
 is stored with `state_changed_during_run: true`, the result carries the same key in `meta`, and
 the row is never reused (`stale`). For the same reason no facts are learned from that answer.
+With Git, any Git-visible change during the call counts, also one in a file the answer never cites.
+
+Git does not see everything, and may not be there at all, so size and timestamps of the project's
+files are also recorded before the call (`core/evidence/file_snapshot.py`). Afterwards the files
+the answer cites, and the files its leads and facts pointed at, are compared; a difference has the
+same effect. This covers projects without Git, ignored files and uncommitted submodule edits.
+`.git`, `node_modules`, `venv`, `.venv`, `__pycache__` and `.workflow/data` are not recorded: an
+answer that cites a file in one of them counts as changed. Past 50000 files nothing is recorded;
+then Git alone decides, and without Git the answer is not reused. See
+[Known limitations](limitations.md#epistemic-and-semantic-boundaries) for what stays unseen.
 
 <a id="session-evidence-pool"></a>
 ### Session evidence pool

@@ -11,8 +11,9 @@ import shutil
 import subprocess
 import tempfile
 from pathlib import Path
+from unittest.mock import patch
 
-from exoma.core.evidence import evidence_pool, evidence_store, fact_store
+from exoma.core.evidence import evidence_pool, evidence_store, fact_store, file_snapshot
 from exoma.core.provider.executor import Executor
 from exoma.core.runtime.state import ensure_workflow_workspace
 from exoma.core.workspace.workspace_paths import JSON_INDENT, workflow_paths
@@ -122,6 +123,9 @@ def _feeds_the_next_command(base: Path) -> None:
     assert_true(result["evidence_ref"]["reused"] is False, "a pooled call is fresh evidence, not a reuse")
     assert_true(all("one" not in f["claim"] for f in fact_store._load_facts(root)),
                 "a pool claim repeated as a durable fact is an echo, not a new fact")
+    assert_true(result["meta"]["facts"]["ingest_rejected_echo"] == 1
+                and result["meta"]["facts"]["ingest_duplicates"] == 0,
+                f"the result counts the echo: {result['meta']['facts']}")
 
     rows = [json.loads(line) for line in
             (workflow_paths(root)["data_dir"] / "knowledge_attribution.jsonl").read_text(encoding="utf-8").splitlines()]
@@ -198,6 +202,110 @@ def _edit_during_the_run_is_never_served(base: Path) -> None:
     assert_true(_sidecar(root) == [], "nor may it enter the pool")
 
 
+def _reused(root: Path, claim: str, during=None) -> tuple[dict, bool]:
+    """Ask twice, with `during` running inside the first call. (first result, second was reused)"""
+    first = _call(root, "analyze", "what does it do", _Provider(_answer(claim), during=during))
+    again = _Provider(_answer(claim))
+    _call(root, "analyze", "what does it do", again)
+    return first, not again.prompts
+
+
+def _edits_git_cannot_see(base: Path) -> None:
+    """The guard holds for a cited file whatever Git knows about it."""
+    old, new = "def one():\n    return 1\n", "def one():\n    return 100\n"
+
+    plain = _project(base, "plain-racing", git=False)
+    ignored = _project(base, "ignored")
+    (ignored / ".gitignore").write_text(".workflow/\nlocal/\n", encoding="utf-8")
+    (ignored / "local").mkdir()
+    (ignored / "local" / "gen.py").write_text(old, encoding="utf-8")
+    nested = _project(base, "nested")
+    (nested / "sub").mkdir()
+    (nested / "sub" / "lib.py").write_text(old, encoding="utf-8")
+    _git(nested / "sub", "init", "-q", "-b", "main")
+    _git(nested / "sub", "add", "lib.py")
+    _git(nested / "sub", "commit", "-q", "-m", "init")
+    _git(nested, "add", "sub")
+    _git(nested, "commit", "-q", "-m", "sub")
+
+    for root, file in ((plain, "app.py"), (ignored, "local/gen.py"), (nested, "sub/lib.py")):
+        claim = f"`one` returns the constant 1 for every caller [{file}:2]"
+        first, reused = _reused(root, claim)
+        assert_true(reused and "state_changed_during_run" not in first["meta"],
+                    f"{file}: an untouched file is still reused: {first['meta']}")
+        shutil.rmtree(root / ".workflow" / "data")
+
+        def edit(path=root / file) -> None:
+            stamp = path.stat()
+            path.write_text(new, encoding="utf-8")
+            # An editor or a copy may restore the time; the size still tells.
+            os.utime(path, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+
+        first, reused = _reused(root, claim, during=edit)
+        assert_true(first["meta"].get("state_changed_during_run") is True and not reused,
+                    f"{file}: an answer about the old code must not be served again: {first['meta']}")
+        assert_true(first["meta"].get("facts_ingested") == 0, "and no fact is learned from it")
+
+    # Too many files to snapshot: Git alone decides, and without Git nothing can vouch.
+    for name, git in (("many-git", True), ("many-plain", False)):
+        root = _project(base, name, git=git)
+        with patch.object(file_snapshot, "MAX_FILES", 1):
+            vouched = evidence_pool.capture_state(root) is not None
+            _first, reused = _reused(root, ONE)
+        assert_true(reused is vouched, f"{name}: reuse needs something that saw the code hold still")
+
+
+def _snapshot_rules(base: Path) -> None:
+    root = base / "snapshot"
+    (root / "pkg").mkdir(parents=True)
+    (root / ".workflow" / "data").mkdir(parents=True)
+    for name in ("pkg/mod.py", ".workflow/config.json", ".workflow/data/log.txt"):
+        (root / name).write_text("one\n", encoding="utf-8")
+    before = file_snapshot.capture(root)
+
+    def changed(*cited: str, seeds=()) -> bool:
+        return file_snapshot.changed(root, before, cited, seeds)
+
+    assert_true(not changed("pkg/mod.py", "mod.py", str(root / "pkg" / "mod.py"), ".workflow/config.json"),
+                "an unchanged file is unchanged however it is cited")
+    assert_true(not changed("nowhere.py", "../outside.py"), "a citation of nothing says nothing")
+    assert_true(changed(".workflow/data/log.txt"), "a file the snapshot skipped cannot be vouched for")
+    assert_true(not changed(seeds=[".workflow/data/log.txt"]), "a skipped lead is not a citation")
+    (root / "fresh.py").write_text("new\n", encoding="utf-8")
+    assert_true(changed("fresh.py"), "a file created during the call was not there to be read")
+    (root / "pkg" / "mod.py").write_text("longer\n", encoding="utf-8")
+    if (root / "PKG" / "Mod.py").exists():
+        # macOS: the file system ignores case, but `normcase` does not fold it there.
+        with patch.object(file_snapshot, "_key", lambda rel: rel):
+            exact = file_snapshot.capture(root)
+            assert_true(not file_snapshot.changed(root, exact, ["PKG/Mod.py"]),
+                        "another spelling of an unchanged file is that file")
+            (root / "pkg" / "mod.py").write_text("longer still\n", encoding="utf-8")
+            assert_true(file_snapshot.changed(root, exact, ["PKG/Mod.py"]), "and its edit is seen")
+    assert_true(changed("mod.py") and changed(seeds=["pkg/mod.py"]), "a short citation and a lead both see the edit")
+    (root / "pkg" / "mod.py").unlink()
+    assert_true(changed("pkg/mod.py"), "a deleted file changed")
+
+    (root / "a.py").write_text("a\n", encoding="utf-8")
+    (root / "b.py").write_text("b\n", encoding="utf-8")
+    try:
+        (root / "link.py").symlink_to("a.py")
+        (root / "linked").symlink_to("pkg", target_is_directory=True)
+    except OSError:
+        return  # Windows without the symlink privilege
+    (root / "pkg" / "mod.py").write_text("one\n", encoding="utf-8")
+    before = file_snapshot.capture(root)
+    assert_true(not changed("link.py", "linked/mod.py"), "links that hold still are unchanged")
+    (root / "link.py").unlink()
+    (root / "link.py").symlink_to("b.py")
+    assert_true(changed("link.py"), "a link pointed at another old file changed")
+
+    # Python before 3.13 raises RuntimeError, not OSError, when it resolves a loop.
+    (root / "loop").symlink_to("loop")
+    before = file_snapshot.capture(root)
+    assert_true(not changed("loop/mod.py", seeds=["loop/mod.py"]), "a link loop names no file and stops nothing")
+
+
 def _bounds_and_quality(base: Path) -> None:
     root = _project(base, "bounds")
     lines = "\n".join(f"value_{i} = {i}" for i in range(1, 200)) + "\n"
@@ -264,6 +372,8 @@ def _test_evidence_pool() -> None:
         _feeds_the_next_command(base)
         _state_decides(base)
         _edit_during_the_run_is_never_served(base)
+        _edits_git_cannot_see(base)
+        _snapshot_rules(base)
         _bounds_and_quality(base)
     finally:
         shutil.rmtree(base, ignore_errors=True)

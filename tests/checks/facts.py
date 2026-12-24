@@ -190,11 +190,48 @@ def _test_fact_selection() -> None:
     ingest and retrieval, scoring, per-role limits, eviction, then lifecycle and ranking.
     """
     _fact_ingest_relevance_and_prune()
+    _fact_rejected_recurring_claim()
     _fact_relevance_prefers_identifiers()
     _fact_role_limits()
     _fact_eviction_archive_and_dedupe()
     _fact_scope_conflict_and_lifecycle()
     _fact_rank_decay_and_quarantine()
+
+
+def _fact_rejected_recurring_claim() -> None:
+    """A recurring claim that is refused is counted, and costs no other fact of the call."""
+    from exoma.core.evidence import fact_store
+
+    good = "`one` returns the constant 1 for every caller [app.py:2]"
+    for name, claim, served in (
+        ("rejected_anchor", "`gone` returns nothing for any caller [gone.py:2]", None),
+        ("rejected_echo", good, [good]),
+        (None, good, None),
+    ):
+        with _fact_workspace("facts-recurring-") as (root, paths):
+            (root / "app.py").write_text(
+                "def one():\n    return 1\n\n\ndef two():\n    return 2\n", encoding="utf-8"
+            )
+            for i in range(fact_store.RECURRENCE_THRESHOLD):
+                run = paths["sessions_dir"] / f"other-{i}" / "logs" / "run"
+                run.mkdir(parents=True)
+                (run / "output.raw.md").write_text(f"grounded:\n- {claim}\n", encoding="utf-8")
+            stats: dict = {}
+            added = fact_store.ingest(
+                root,
+                f"grounded:\n- {claim}\n"
+                "durable_facts:\n- [invariant] `two` always returns the constant 2 [app.py:6]\n",
+                "sess-recurring",
+                stats=stats,
+                served_claims=served,
+            )
+            stored = [fact["line"] for fact in fact_store._load_facts(root)]
+            if name is None:
+                assert_true(added == 2 and sorted(stored) == [2, 6],
+                            f"control: a valid recurring claim is promoted: {added} {stored}")
+            else:
+                assert_true(added == 1 and stored == [6] and stats[name] == 1,
+                            f"{name}: the refusal is counted and the durable fact is kept: {added} {stored} {stats}")
 
 
 def _fact_ingest_relevance_and_prune() -> None:

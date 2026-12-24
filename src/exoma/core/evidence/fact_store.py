@@ -546,7 +546,7 @@ def resolve_project_file(
     try:
         root = Path(project_root).resolve()
         path = (root / file).resolve()
-    except (OSError, ValueError):
+    except (OSError, ValueError, RuntimeError):  # RuntimeError: a link loop, before Python 3.13
         return None
     if (path == root or root in path.parents) and path.is_file():
         return path.relative_to(root).as_posix()
@@ -567,7 +567,7 @@ def resolve_project_file(
         return None
     try:
         found = (root / candidates[0]).resolve()
-    except (OSError, ValueError):
+    except (OSError, ValueError, RuntimeError):
         return None
     if root not in found.parents or not found.is_file():
         return None
@@ -1000,11 +1000,11 @@ def ingest(
         threshold = _policy_int(
             project_root, "fact_recurrence_threshold", RECURRENCE_THRESHOLD
         )
-        counts = _recurrence_counts(
+        recurrence = _recurrence_counts(
             project_root, exclude_session_id=session_id, injected=injected
         )
         for claim in _parse_block(content, "grounded"):
-            if counts.get(_normalize(claim), 0) >= threshold:
+            if recurrence.get(_normalize(claim), 0) >= threshold:
                 _try_add(claim, "recurring")
 
         if added or collapsed:

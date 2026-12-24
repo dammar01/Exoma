@@ -575,6 +575,30 @@ def _check_refusals_are_explained() -> None:
             line = store.describe_update_blockers(store.update_job_blockers())[0]
             assert_true("clean-stale --dry-run" in line, f"a leftover points at cleanup: {line}")
 
+            # Between submit and the worker's registration only the submitter is known.
+            starting = store.create_job("analyze", "task text", "s2", str(project), None)
+
+            def advice(**fields) -> str:
+                store._save({**starting, **fields})
+                blockers = {starting["job_id"]: "job is active or cleanup is unconfirmed"}
+                return store.describe_update_blockers(blockers)[0]
+
+            assert_true(starting["job_id"] in store.update_job_blockers(), "a starting job blocks the update")
+            line = advice()
+            assert_true("wait for it to finish" in line and "clean-stale" not in line,
+                        f"a job that is just starting is waited for: {line}")
+            with patch.object(store, "admission_process_state", return_value="gone"):
+                line = advice()
+                assert_true("30 seconds" in line and "clean-stale" not in line,
+                            f"a dead submitter's reservation is retired by a later update: {line}")
+                line = advice(created_at="2020-01-01T00:00:00+00:00")
+                assert_true("clean-stale --dry-run" in line, f"an old one is inspected: {line}")
+                line = advice(cancellation={"cleanup_confirmed": False})
+                assert_true("clean-stale --dry-run" in line, f"unconfirmed cleanup is inspected: {line}")
+            with patch.object(store, "admission_process_state", return_value="unknown"):
+                line = advice()
+                assert_true("wait for it to finish; if it already has" in line, f"unprovable says both: {line}")
+
         blocked = root / "blocked"
         blocked.write_text("a file where the folder goes", encoding="utf-8")
         with patch.object(self_update, "_update_root", return_value=blocked):

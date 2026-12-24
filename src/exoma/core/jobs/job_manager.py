@@ -1639,6 +1639,15 @@ class JobManager:
             self.admission_process_state(job, prefix)
             for prefix in ("worker", "launcher") if job.get(prefix + "_pid") is not None
         }
+        if (not states and job.get("status") == "pending" and not job.get("worker_registered")
+                and not job.get("cancellation") and not _cleanup_unconfirmed(job)
+                and job.get("reservation_owner_pid") is not None):
+            # Submitted, worker not registered yet: only the submitting process is known.
+            owner = self.admission_process_state(job, "reservation_owner")
+            age = self._startup_age(job)
+            if owner == "gone" and age is not None and age < _CLAIM_STALE_SECONDS:
+                return f"its submitter is gone; try again in {_CLAIM_STALE_SECONDS:.0f} seconds"
+            states = {owner}
         if job.get("status") in {"pending", "running", "recovering"}:
             if "alive" in states:
                 return "wait for it to finish"
@@ -1707,6 +1716,10 @@ class JobManager:
     def _admission_process_gone(self, job, prefix):
         return self.admission_process_state(job, prefix) == "gone"
 
+    def _startup_age(self, job):
+        return self._age_seconds(job.get("recovery_started_at") if job.get("recovery_in_progress")
+                                 else job.get("created_at"))
+
     def mutation_admission(self, job):
         """Read-only classification; an orphan is eligible, never permission by itself.
 
@@ -1734,8 +1747,7 @@ class JobManager:
             return "ignore" if all(self._admission_process_gone(job, prefix) for prefix in processes) else "block"
         if status != "pending" or job.get("worker_registered"):
             return "block"
-        age = self._age_seconds(job.get("recovery_started_at") if job.get("recovery_in_progress")
-                                else job.get("created_at"))
+        age = self._startup_age(job)
         if age is None or age < _CLAIM_STALE_SECONDS:
             return "block"
         return "retire_startup" if self._admission_process_gone(job, "reservation_owner") else "block"

@@ -38,7 +38,7 @@ from exoma.core.policy.governance import budget_limit, budget_state, tools_for
 from exoma.core.audit import task_telemetry, telemetry
 from exoma.core.evidence import fact_store, verify_followup, verify_tests
 from exoma.core.runtime import execution
-from exoma.core.evidence import evidence_pool, evidence_store
+from exoma.core.evidence import evidence_pool, evidence_store, file_snapshot
 from exoma.core.graph import graph_index, graph_refresh
 from exoma.core.prompt.prompt_builder import build_prompt
 from exoma.core.prompt.router import Router
@@ -2333,9 +2333,11 @@ class Executor:
         # an answer whose code held still may be served later. The pool stays out of
         # `evidence_context`: it grows with every command and would end every exact hit.
         state_before: dict | None = None
+        files_before: dict | None = None
         prior_evidence: list[dict] = []
         if route["role"] in ("exploration", "reasoning"):
             state_before = evidence_pool.capture_state(project_root)
+            files_before = file_snapshot.capture(project_root)
             if allow_reuse and normalized_command in evidence_pool.POOL_COMMANDS:
                 prior_evidence = evidence_pool.select(project_root, session_id, state_before)
                 self._attribution_items.extend(
@@ -2427,6 +2429,17 @@ class Executor:
             else None
         )
         state_changed = state_before != state_after
+        if route["role"] in ("exploration", "reasoning") and not state_changed:
+            # What Git cannot see: no repository, ignored files, edits inside a submodule.
+            if files_before is None:
+                state_changed = state_before is None  # nothing saw the code hold still
+            else:
+                state_changed = file_snapshot.changed(
+                    project_root,
+                    files_before,
+                    [file for file, _ in fact_store._extract_filelines(result.get("content") or "")],
+                    self._watched_seed_paths or [],
+                )
         if state_changed:
             result.setdefault("meta", {})["state_changed_during_run"] = True
         if prior_evidence:
@@ -2670,6 +2683,8 @@ class Executor:
                     ingested=added,
                     ingest_rejected_anchor=ingest_stats.get("rejected_anchor", 0),
                     ingest_rejected_length=ingest_stats.get("rejected_length", 0),
+                    ingest_duplicates=ingest_stats.get("duplicates", 0),
+                    ingest_rejected_echo=ingest_stats.get("rejected_echo", 0),
                 )
             except Exception as exc:
                 result.setdefault("meta", {})["fact_ingest_error"] = {
