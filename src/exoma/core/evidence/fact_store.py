@@ -546,7 +546,7 @@ def resolve_project_file(
     try:
         root = Path(project_root).resolve()
         path = (root / file).resolve()
-    except (OSError, ValueError):
+    except (OSError, ValueError, RuntimeError):  # RuntimeError: a link loop, before Python 3.13
         return None
     if (path == root or root in path.parents) and path.is_file():
         return path.relative_to(root).as_posix()
@@ -567,7 +567,7 @@ def resolve_project_file(
         return None
     try:
         found = (root / candidates[0]).resolve()
-    except (OSError, ValueError):
+    except (OSError, ValueError, RuntimeError):
         return None
     if root not in found.parents or not found.is_file():
         return None
@@ -890,6 +890,7 @@ def ingest(
     *,
     branch: str | None = None,
     commit: str | None = None,
+    served_claims: list[str] | None = None,
 ) -> int:
     """Promote qualifying claims from one run's output into the fact store. Returns count added.
 
@@ -900,10 +901,14 @@ def ingest(
     hash the first anchor and ignore the rest, so a claim citing one real line and one
     file that does not exist was stored whole — and served later with the false half
     attached. `stats`, when given, receives the counts the telemetry reports:
-    `rejected_anchor`, `rejected_length`, `duplicates`.
+    `rejected_anchor`, `rejected_length`, `duplicates`, `rejected_echo`.
+
+    `served_claims` are claims this call was handed as leads (evidence_pool). One that
+    comes back at the same anchor is an echo of the earlier answer, not a finding of this
+    run, and is not promoted.
     """
     counts = stats if stats is not None else {}
-    for key in ("rejected_anchor", "rejected_length", "duplicates"):
+    for key in ("rejected_anchor", "rejected_length", "duplicates", "rejected_echo"):
         counts.setdefault(key, 0)
     max_chars = _policy_int(project_root, "fact_max_claim_chars", MAX_CLAIM_CHARS)
     with _FactLock(project_root):
@@ -916,6 +921,13 @@ def ingest(
             if sig["words"]:
                 seen.setdefault(fact.get("file"), []).append(sig)
         added = 0
+        served: dict[str | None, list[dict]] = {}
+        for served_claim in served_claims or []:
+            for f, n in _extract_filelines(served_claim):
+                resolved = resolve_project_file(project_root, f) or f
+                served.setdefault(resolved, []).append(
+                    _signature(served_claim, None, _anchor_hash(project_root, resolved, n), n)
+                )
 
         def _try_add(
             raw_claim: str, category: str, origin: str = ORIGIN_DISCOVERED
@@ -943,6 +955,10 @@ def ingest(
                 return
             if _is_duplicate(sig, seen.get(file, [])):
                 counts["duplicates"] += 1
+                return
+            # Compared without the category: the pool serves `grounded` claims, which have none.
+            if _is_duplicate({**sig, "category": None}, served.get(file, [])):
+                counts["rejected_echo"] += 1
                 return
             seen.setdefault(file, []).append(sig)
             fact = {
@@ -984,11 +1000,11 @@ def ingest(
         threshold = _policy_int(
             project_root, "fact_recurrence_threshold", RECURRENCE_THRESHOLD
         )
-        counts = _recurrence_counts(
+        recurrence = _recurrence_counts(
             project_root, exclude_session_id=session_id, injected=injected
         )
         for claim in _parse_block(content, "grounded"):
-            if counts.get(_normalize(claim), 0) >= threshold:
+            if recurrence.get(_normalize(claim), 0) >= threshold:
                 _try_add(claim, "recurring")
 
         if added or collapsed:

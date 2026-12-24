@@ -1,4 +1,4 @@
-# Exoma v1.4.3
+# Exoma v1.4.4
 
 The exact behavior of the Exoma runtime, which connects a primary coding agent to a second
 agent. It is installed as the `exoma` Python package and CLI. No third-party
@@ -69,7 +69,7 @@ Every result has the shape `{ok, content, meta}`. Other fields are conditional:
 | `meta.claims[].ref_status` | exploration/reasoning results with grounded claims | one status per ref: `certified`, `unverified` (a `file:line` this project cannot open; also raises a `claim_ref_unverified` contract warning). A citation is read from the project root; a relative one that does not resolve there is matched by path suffix against the project's files (dependency, build, cache and `.workflow/` directories excluded; no index past 20000 files) and certifies only when exactly one file ends with it on a path-component boundary, ignoring case on Windows (the stored path keeps the on-disk spelling). Absolute paths and `..` get no fallback, `not_a_file` |
 | `meta.uncertified_anchors` | a citation failed to certify | up to 10 `file:line` refs that did not hash to a line in this project |
 | `meta.scope_warnings` | `scope_not_covered` lists non-capping gaps | `[{category, detail}]` for `live_state`, `external`, `out_of_scope` bullets. Only `in_scope_unreachable` and untagged bullets cap confidence at `medium` |
-| `meta.facts` | exploration/reasoning calls | fact lifecycle counts: `candidates`, `injected`, `rejected_stale`, `rejected_irrelevant`, `ingested`, `ingest_rejected_anchor`, `ingest_rejected_length`, and, once one occurs, `rejected_scope`, `rejected_quarantined`, `rejected_conflict`, `demoted_served` |
+| `meta.facts` | exploration/reasoning calls | fact lifecycle counts: `candidates`, `injected`, `rejected_stale`, `rejected_irrelevant`, `ingested`, `ingest_rejected_anchor`, `ingest_rejected_length`, `ingest_duplicates` (already stored), `ingest_rejected_echo` (a claim the session evidence pool served to this call), and, once one occurs, `rejected_scope`, `rejected_quarantined`, `rejected_conflict`, `demoted_served` |
 | `meta.policy` | every delegated call | the effective `auto_verify_after_execute`, `verify_mode`, `subagent_fanout_enabled` |
 | `meta.error_type`, `meta.next_action` | `ok: false` | both required; `error_type` from the closed set below |
 
@@ -131,7 +131,7 @@ git --version
 
 ---
 
-## Install (v1.4.3)
+## Install (v1.4.4)
 
 ### New team member — full sequence from scratch
 
@@ -189,7 +189,7 @@ exoma install --uninstall --apply         # remove, with a receipt (can be rolle
 exoma update                              # update package, global config, and current workspace
 exoma update --timeout 1800               # allow up to 1800 seconds for each child step
 exoma update --check                      # read-only installed/latest public metadata
-exoma update --status                     # last admitted update result, offline
+exoma update --status                     # last admitted update result and last refusal, offline
 ```
 
 `exoma update` detects the manager of the environment Exoma runs in: a uv tool installation
@@ -206,6 +206,15 @@ If that directory has a missing, unreadable, or malformed `config.json`, update 
 changing the package. A later install or check failure reports an incomplete update and names
 any new global install receipt for an explicit rollback; workspace changes are outside it.
 
+A `pip install --user` Exoma in a system Python is refused before the handoff, and the package
+stays unchanged. Its files are outside the target the worker replaces, and the worker's isolated
+interpreter does not read the user site. The refusal prints the commands to run instead
+(`<python> -m pip install --user --upgrade exoma`, `exoma install --no-input`,
+`exoma install --check`, and `exoma upgrade` for the current workspace); `exoma install --check`
+(`self-update: UNAVAILABLE`, status unaffected) and doctor (`checks.self_update`) say so ahead
+of time. When jobs block the update, each is listed with its command, workspace, status, reason
+and what clears it.
+
 `exoma update` uses the same asynchronous handoff on Windows, Linux and macOS.
 A verified Python runtime and immutable worker snapshot outside the target installation
 own one operation: preflight/reservation, READY/COMMIT/ACCEPTED, caller exit, package,
@@ -220,6 +229,11 @@ for completion without reopening the target executable. `cancel_argv` records an
 cancellation request; interrupting observation merely stops observing. Terminal observer
 codes are 0 succeeded, 1 failed, 4 unknown, and 130 confirmed cancellation; arguments use 2.
 After replacement, `exoma update --status` reads the last admitted operation offline.
+An attempt refused before admission is kept apart, in `last_refusal.json` (`refused_at`,
+`installed`, `manager`, `reason`, `next_steps`), until a later update is accepted or another
+version is installed: `--status` adds it as
+`last_refusal` to an admitted operation's result, or reports it alone with
+`status_scope: last_refused_attempt` and exit 4 when no update was ever admitted.
 Unacknowledged COMMIT, stale helpers and cleanup-pending state must not imply success.
 Never replay an uncertain package stage automatically.
 
@@ -1113,7 +1127,13 @@ both fixes for any host, with Codex's setting as the example. Only a permission 
 this way: a `PermissionError`, or `EACCES`, `EPERM` or `EROFS`, raised on a path inside the
 store or with no path at all. Any other error in the store (a full disk, an I/O error)
 carries `meta.reason: job_store_write_failed`, `meta.job_store` and `meta.errno`, with no
-grant advice, since a grant would not fix it. Doctor probes the same store
+grant advice, since a grant would not fix it. A store that is only busy is neither: when
+another Exoma process keeps the shared capacity guard for 30 seconds, submit and `upgrade`
+return `runtime_lock` with `meta.reason: capacity_guard_timeout`. Nothing was changed, so
+wait about a minute and run the same command again. `init` keeps its scaffold and reports the
+skipped upgrade in `auto_upgrade`, and `exoma install` warns and exits non-zero. `await`
+returns the same error when its first submit finds the guard busy; once it is waiting for a
+queued job, a busy guard does not end the wait. Doctor probes the same store
 (`checks.job_store_writable`); run inside the host session, it fails exactly when submit
 would: the store is listed in `issues`, so the status is `NOT_READY` and doctor exits 1, and
 `recommended_fixes` carries the snippet. Doctor does not read the grant itself: whether the
@@ -1288,6 +1308,8 @@ Paths are written with forward slashes (`C:/...` on Windows), which both Git Bas
 The project root written into `run.sh` and `inspect.sh` is resolved first (symlinks, `..`), so one project reached through two spellings — macOS `/var` and `/private/var` — generates one text and an upgrade sees no drift.
 
 `doctor` compares the script contents on disk with the generator output and reports it in `run_script_drift` — `missing`, `content_differs`, or `retired_leftover` (`.ps1` from an old build). All of them count as issues: these scripts are the only entry point, and one that has drifted will route commands the CLI no longer accepts.
+A UTF-8 BOM or CRLF line endings count as `content_differs`. `exoma upgrade` rewrites affected
+`run.sh`, `inspect.sh`, and `check.sh` scripts as UTF-8 without a BOM and with LF line endings on every OS.
 
 ## Workspace upgrade
 
@@ -1307,6 +1329,7 @@ exoma upgrade --work-dir /path/to/target-app --pretty
 `upgrade`:
 
 - refuses to run while a delegated job is active;
+- waits up to 30 seconds for the job store other sessions share, then returns `runtime_lock` (`capacity_guard_timeout`): retry it;
 - refuses before migration when cleanup is unconfirmed or the job/lock store cannot establish admission; invalid JSON, non-object records and unreadable records are not an empty job list;
 - regenerates the runner scripts and repoints `runtime.python`/`runtime.package_root` at the running build;
 - takes over a workspace agent-workflow wrote: `runtime.agent_workflow_path`, `main_py_path`, `check_py_path` and `tool_dir` are removed, and the scripts call `-m exoma` instead of a checkout's `main.py`;
@@ -1501,7 +1524,7 @@ use `await` as in the example above. `sweep` and other local commands finish dir
 | `--prompt` | `-p` | task |
 | `--prompt-file` | | read the task from a file (alternative to `--prompt`) |
 | `--session` | `-s` | main_agent session id |
-| `--fresh-session` | | force a new session, ignore the session ID cache and evidence reuse |
+| `--fresh-session` | | force a new session, ignore the session ID cache, evidence reuse and the session evidence pool |
 | `--work-dir` | `-w` | target project root (default: cwd) |
 | `--model` | `-m` | model override, format `provider/model_key` |
 | `--job-id` | | for `status`/`result`/`cancel`/`worker` |
@@ -1718,7 +1741,7 @@ gpt-6-luna low`) skips the picker. A payload without `|` is split on spaces — 
 provider, model id, or effort contains a space — and is then validated exactly like the
 `provider|model|effort|routes` payload.
 
-Reliability keys (v1.4.3):
+Reliability keys (v1.4.4):
 
 | Key | Default | Meaning |
 | --- | --- | --- |
@@ -2574,6 +2597,52 @@ itself, not the digest recorded beside it, and falls through to delegation with
 different context is `context_changed`; entries written before the task key existed cannot
 be matched that way and report `no_prior`.
 
+The code state (below) is taken before the provider call and again after it. When the two
+differ, anchors hashed after the call would certify the edit instead of the answer, so the row
+is stored with `state_changed_during_run: true`, the result carries the same key in `meta`, and
+the row is never reused (`stale`). For the same reason no facts are learned from that answer.
+With Git, any Git-visible change during the call counts, also one in a file the answer never cites.
+
+Git does not see everything, and may not be there at all, so size and timestamps of the project's
+files are also recorded before the call (`core/evidence/file_snapshot.py`). Afterwards the files
+the answer cites, and the files its leads and facts pointed at, are compared; a difference has the
+same effect. This covers projects without Git, ignored files and uncommitted submodule edits.
+`.git`, `node_modules`, `venv`, `.venv`, `__pycache__` and `.workflow/data` are not recorded: an
+answer that cites a file in one of them counts as changed. Past 50000 files nothing is recorded;
+then Git alone decides, and without Git the answer is not reused. See
+[Known limitations](limitations.md#epistemic-and-semantic-boundaries) for what stays unseen.
+
+<a id="session-evidence-pool"></a>
+### Session evidence pool
+
+Exact reuse answers a repeated question. The pool carries evidence forward to a different one:
+`explore`, `analyze` and `plan` each receive what earlier `explore`, `analyze` and `plan`
+commands **of the same session** found, while the code is unchanged. The provider call still
+runs and still does its own search.
+
+- **Code state.** The branch name (the commit on a detached HEAD) plus the Git tree id that
+  `/.verify` uses (`core/evidence/tree_fingerprint.py`): tracked and untracked, non-ignored
+  files outside `.workflow/`. A row is offered only while both equal the state it was recorded
+  under. Any edit, new file, deletion or branch switch empties the pool; undoing it brings the
+  pool back. Not seen: ignored files, edits Git normalizes away, and uncommitted edits inside a
+  submodule. Without Git there is no pool.
+- **What is served.** `runtime/prior_evidence.json`: a list, newest first, of `{evidence_id,
+  command, task, captured_at, confidence, summary, omitted_claims, grounded}`. At most 3
+  entries and 24 KB. Only `grounded` claims whose every `file:line` resolves are included,
+  whole and in order, skipping any too large for the room left; `omitted_claims` counts them. An answer without a
+  complete digest is left out. `confidence` is the capped value the result showed; a `low` one
+  is served and stated.
+- **How it is framed.** The prompt names the file, only when it has entries, as unverified
+  leads: the second agent opens the lines it relies on and cites the code, never this file.
+- **What it does not touch.** The pool is not part of the exact-reuse key. A pool claim that
+  returns at the same anchor is not stored as a fact by that call, neither from `durable_facts`
+  nor by recurrence, so a legitimate fact can be learned later than it would have been.
+- **Trace.** `meta.prior_evidence` has `entries`, `evidence_ids`, `claims` and `bytes`;
+  `knowledge_attribution.jsonl` gets one item per entry with `source_origin: prior_evidence`.
+
+`--fresh-session` turns the pool off for that call. Verify, sweep and `verify-browser` neither
+feed nor read it.
+
 Before delegation, relative paths are resolved against the project root; traversal, absolute paths
 outside the root, home-relative paths, and bare sensitive files such as `credentials.json`
 are rejected. OpenCode uses `external_directory: deny` at the root level of the project's `opencode.json`
@@ -2653,6 +2722,7 @@ exoma --command clean --work-dir /path/to/target-app --pretty
       │  ├─ prompt.txt
       │  ├─ prompt.meta.json
       │  ├─ response.last.md
+      │  ├─ prior_evidence.json # session evidence pool served to the last call
       │  ├─ gate-blocks.jsonl   # execution-gate refusals, appended by the hook
       │  ├─ gate-skips.jsonl    # pre-flight escapes used while armed, once per marker
       │  └─ lock
@@ -2750,7 +2820,7 @@ session's lock is released, and the new request is processed as a new job. A job
 recovering (has no worker PID yet) and a worker that is alive or stalled are never taken over.
 An identical request still uses the recovery path above.
 
-### Liveness worker (v1.4.3)
+### Liveness worker (v1.4.4)
 
 A live PID does **not** mean it is working. The worker therefore reports a heartbeat together with the age of the output stream, and the job is classified into three states:
 

@@ -1537,6 +1537,13 @@ def run_doctor(
     # reviewed.
     from exoma.config.settings import BUNDLE_CONFIG_DIR, BUNDLE_MANIFEST
 
+    from exoma.installer.method import user_site_notice
+
+    self_update_notice = user_site_notice()
+    checks["self_update"] = self_update_notice or "available"
+    if self_update_notice:
+        recommended_fixes.append(f"WARNING: this Exoma was {self_update_notice}")
+
     profile_error: str | None = None
     try:
         integrity: object = _bundle_integrity(BUNDLE_CONFIG_DIR, BUNDLE_MANIFEST, project_root)

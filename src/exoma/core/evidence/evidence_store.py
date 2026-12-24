@@ -353,11 +353,21 @@ def _save(project_root: Path, rows: list[dict]) -> None:
     atomic_write_text(_path(project_root), payload + ("\n" if payload else ""))
 
 
+def load_rows(project_root: Path) -> list[dict]:
+    """Every indexed row, oldest first, read under the index lock."""
+    with _EvidenceLock(project_root):
+        return _load(project_root)
+
+
 def _is_fresh(project_root: Path, entry: dict) -> bool:
     """An artifact is fresh only if EVERY cited anchor still hashes to the recorded value.
 
     No anchors -> cannot certify -> not fresh (never serve unverifiable cached evidence).
     """
+    if entry.get("state_changed_during_run"):
+        # Anchors are hashed after the provider returns, so an edit made while it ran is
+        # what they certify, not what the answer describes.
+        return False
     if read_artifact(project_root, entry) is None:
         return False
     anchors = entry.get("anchors") or []
@@ -571,8 +581,15 @@ def record(
     context: dict | None = None,
     *,
     extra_watched: list[str] | None = None,
+    state: dict | None = None,
+    state_changed_during_run: bool = False,
 ) -> dict:
-    """Index one delegated evidence artifact. Returns the stored entry."""
+    """Index one delegated evidence artifact. Returns the stored entry.
+
+    `state` is the code state the whole run saw (evidence_pool.capture_state), the key the
+    session pool selects on. `state_changed_during_run` marks an answer whose code changed
+    under it: kept in the index, never served.
+    """
     _, content_redactions = redact(content)
     if content_redactions:
         raise ValueError("evidence content must be redacted before indexing")
@@ -631,6 +648,10 @@ def record(
         "captured_at": now_iso(),
         "session": safe_session,
     }
+    if state_changed_during_run:
+        entry["state_changed_during_run"] = True
+    elif state:
+        entry["state"] = dict(state)
     with _EvidenceLock(project_root):
         rows = _load(project_root)
         rows.append(entry)

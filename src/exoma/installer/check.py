@@ -48,6 +48,7 @@ from exoma.installer.base import (
     bundle_key,
 )
 from exoma.config.providers import PROVIDER_BUNDLES
+from exoma.installer.method import user_site_notice
 from exoma.installer.rollback import (
     _installed_hosts,
     _stored_agy_permissions,
@@ -500,6 +501,11 @@ def _run_check(manifest: dict, project_root: Path | None = None) -> int:
     # not the shared default, is what a project set up from the host starts with.
     for host in sorted(hosts):
         print(f"  second agent ({host}): {_host_seed_state(host)}")
+
+    # A property of the installation, not drift: it never changes the status.
+    notice = user_site_notice()
+    if notice:
+        print(f"  self-update: UNAVAILABLE — {notice}")
 
     # Report component ownership so the required version bump is explicit.
     versions = manifest.get("versions") or {}

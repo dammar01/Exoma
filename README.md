@@ -11,7 +11,7 @@ persistent knowledge, governed execution, and evidence-backed verification.**
 [![Python](https://img.shields.io/badge/python-3.11%2B-blue.svg)](https://www.python.org/downloads/)
 [![Dependencies](https://img.shields.io/badge/dependencies-none-brightgreen.svg)](https://github.com/dammar01/Exoma/blob/main/docs/installation.md#requirements)
 [![PyPI](https://img.shields.io/badge/pip-exoma-blue.svg)](https://pypi.org/project/exoma/)
-[![Version](https://img.shields.io/badge/version-1.4.3-informational.svg)](https://github.com/dammar01/Exoma/blob/main/CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-1.4.4-informational.svg)](https://github.com/dammar01/Exoma/blob/main/CHANGELOG.md)
 
 **[Quick start](#quick-start)** · [When to use it](https://github.com/dammar01/Exoma/blob/main/docs/team-guide/when-to-use.md) · [Docs](https://github.com/dammar01/Exoma/blob/main/docs/README.md)
 

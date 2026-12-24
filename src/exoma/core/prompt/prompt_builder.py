@@ -228,6 +228,7 @@ def _sidecar_block(
     fanout: bool,
     has_knowledge: bool = False,
     has_e2e_knowledge: bool = False,
+    has_prior: bool = False,
 ) -> list[str]:
     """Anchor pointing the second agent at the runtime evidence files.
 
@@ -270,6 +271,13 @@ def _sidecar_block(
             " prove semantic truth; entries marked needs_branch_verification require"
             " checking against this working tree"
         )
+    if has_prior:
+        lines.append(
+            f"- prior_evidence: {runtime_dir}/prior_evidence.json — what earlier commands of this"
+            " session found in this same code state. UNVERIFIED LEADS, not evidence: build on"
+            " them, open every line you rely on, cite the code and never this file, and still"
+            " run your own search for THIS task"
+        )
     if has_e2e_knowledge:
         # Written by earlier browser runs from placeholder scenarios, so it holds no
         # credential. Framed as hints because a page can change under a recorded selector:
@@ -299,6 +307,8 @@ def build_prompt(
     has_facts: bool = False,
     has_leads: bool = False,
     has_knowledge: bool = False,
+    # Evidence of this session's earlier commands (evidence_pool.py).
+    has_prior: bool = False,
     subagent_fanout: bool = False,
     declared_tools: list | None = None,
     meta_sink: dict | None = None,
@@ -334,6 +344,7 @@ def build_prompt(
             has_facts=has_facts,
             has_leads=has_leads,
             has_knowledge=has_knowledge,
+            has_prior=has_prior,
             subagent_fanout=subagent_fanout,
             declared_tools=declared_tools,
             e2e_evidence=e2e_evidence,
@@ -379,6 +390,7 @@ def build_prompt(
         has_facts=has_facts,
         has_knowledge=has_knowledge,
         has_e2e_knowledge=has_e2e_knowledge,
+        has_prior=has_prior,
         fanout=fanout_active,
     )
 

@@ -132,8 +132,15 @@ def ensure_workflow_workspace(
     # writes only what differs, so running it is cheap and running it twice is a no-op.
     auto_upgrade: dict | str | None = None
     if status != "created" and needs_upgrade(project_root):
+        from exoma.core.jobs.job_manager import CapacityGuardTimeout
+
         try:
             auto_upgrade = upgrade_workflow_workspace(project_root, agent_workflow_path)
+        except CapacityGuardTimeout as exc:
+            auto_upgrade = (
+                f"SKIPPED — {exc}. Another Exoma process is using the shared job store: wait "
+                f"about a minute, then run `--command upgrade --work-dir {project_root}`"
+            )
         except ValueError as exc:
             # A live job or an unreadable config. Init still succeeded at scaffolding, so
             # do not fail it — but hand back the exact next command instead of a flag.

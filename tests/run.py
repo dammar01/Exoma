@@ -119,6 +119,7 @@ from tests.checks.process_identity import (  # noqa: E402
 )
 from tests.checks.task_telemetry import _test_task_telemetry  # noqa: E402
 from tests.checks.transcript import _test_transcript_parsing  # noqa: E402
+from tests.checks.evidence_pool import _test_evidence_pool  # noqa: E402
 from tests.checks.facts import (  # noqa: E402
     _test_anchor_relocation,
     _test_evidence_anchor_relocation,
@@ -301,6 +302,7 @@ SUITES: dict[str, tuple] = {
     "fact-replay": (_test_fact_replay, "EXP-013 replay: one-token and weighted arms over archived calls, facts learned later kept out, store untouched"),
     "anchor-relocation": (_test_anchor_relocation, "facts survive a line moving"),
     "evidence-anchor-relocation": (_test_evidence_anchor_relocation, "artifact reuse rejects moved citation lines while immutable evidence stays intact"),
+    "evidence-pool": (_test_evidence_pool, "a session's earlier evidence feeds the next command while the code state holds; an edit during a run is never served"),
     "evidence-reuse": (_test_evidence_reuse, "identical query served from a fresh artifact"),
     "evidence-lock-file": (_test_evidence_lock_file, "evidence.jsonl.lock is a persistent one-byte OS lock that excludes other processes"),
     "runtime-guards": (_test_runtime_guard_cleanup, "clean removes the runtime-lock guards of dead sessions, keeps live and held ones (DEC-013)"),

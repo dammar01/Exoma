@@ -32,6 +32,8 @@ def _test_submit_admission() -> None:
     _check_selected_checkpoint()
     _check_first_dispatch_recovery()
     _check_mutation_admission()
+    _check_terminal_index()
+    _check_capacity_guard_timeout()
     _check_reboot_cleanup()
     _check_replaced_cleanup_owner()
     import shutil as _shutil
@@ -316,6 +318,219 @@ def _test_submit_admission() -> None:
         main.JOB_MANAGER = original_manager
         check.JOB_MANAGER = original_check_manager
         _shutil.rmtree(root, ignore_errors=True)
+
+
+def _check_terminal_index() -> None:
+    """Admission skips finished history, and opens every record that could still matter."""
+    from contextlib import contextmanager
+    from unittest.mock import patch
+    from exoma.core.jobs import terminal_index
+    from exoma.core.runtime import upgrade
+    from exoma.utils import osutil
+
+    def put(manager, name, record, age=60):
+        path = manager.job_dir / f"{name}.json"
+        text = record if isinstance(record, str) else json.dumps({"job_id": name, **record})
+        path.write_text(text, encoding="utf-8")
+        stamp = time.time() - age
+        os.utime(path, (stamp, stamp))
+        return path
+
+    def names(manager):
+        return {path.stem for path in terminal_index.unsettled_paths(manager.job_dir)}
+
+    confirmed = {"ownership": {"cleanup_confirmed": True}}
+    with tempfile.TemporaryDirectory(prefix="terminal-index-") as tmp:
+        root = Path(tmp).resolve()
+        manager = JobManager(root / "jobs")
+        history = {f"job_old_{i}" for i in range(20)}
+        for i, name in enumerate(sorted(history)):
+            put(manager, name, {"status": "failed" if i % 2 else "completed", "work_dir": str(root), **confirmed})
+        kept = {
+            "job_open_running": {"status": "running", "work_dir": str(root), **confirmed},
+            "job_open_cleanup": {"status": "failed", "ownership": {"cleanup_confirmed": False}},
+            "job_open_cancel": {"status": "completed", "cancellation": {"cleanup_confirmed": False}},
+            "job_open_metadata": {"status": "completed", "ownership": ["malformed"]},
+            "job_open_retired": {"status": "failed", "error": "startup_reservation_retired_for_update"},
+            "job_open_checkpoint": {"status": "completed", "verify_checkpoint": {}},
+            "job_open_status": {"status": None},
+            "job_open_corrupt": "{",
+        }
+        for name, record in kept.items():
+            put(manager, name, record)
+        put(manager, "job_open_recent", {"status": "completed", **confirmed}, age=0)
+        everything = history | set(kept) | {"job_open_recent"}
+        assert_true(names(manager) == everything, "without an index every record is opened")
+        manager.refresh_terminal_index()
+        assert_true(names(manager) == everything - history, f"only settled history is skipped: {names(manager)}")
+        try:
+            manager.retained_cleanup_claims()
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("an unreadable record must still refuse admission with an index")
+
+        # Same size, new content: the record must be judged again, and block again.
+        name = sorted(history)[0]
+        path = manager.job_dir / f"{name}.json"
+        before = path.stat()
+        text = path.read_text(encoding="utf-8")
+        rewritten = text.replace('"cleanup_confirmed": true', '"cleanup_confirmed": null')
+        # Old enough to be indexed, so only its content can keep it out.
+        put(manager, name, rewritten, age=30)
+        after = path.stat()
+        assert_true(rewritten != text and after.st_size == before.st_size
+                    and after.st_mtime_ns != before.st_mtime_ns, "fixture: same size, another mtime")
+        assert_true(name in names(manager), "a rewritten record leaves the index")
+        manager.refresh_terminal_index()
+        assert_true(name in names(manager), "unconfirmed cleanup is never indexed")
+        (manager.job_dir / "job_open_corrupt.json").unlink()
+        (manager.job_dir / "job_open_metadata.json").unlink()
+        assert_true(name in {row["job_id"] for row in manager.retained_cleanup_claims()},
+                    "a record that turns unconfirmed after indexing blocks mutation")
+
+        index = manager.job_dir / terminal_index.INDEX_NAME
+        saved = json.loads(index.read_text(encoding="utf-8"))
+        for damaged in ("{", "[]", json.dumps({**saved, "version": -1}), json.dumps({**saved, "records": []})):
+            index.write_text(damaged, encoding="utf-8")
+            assert_true(history <= names(manager), "a damaged index falls back to opening every record")
+        with patch.object(terminal_index, "atomic_write_text", side_effect=PermissionError(13, "denied")):
+            manager.refresh_terminal_index()
+
+        # What matters to other sessions: no finished record is opened while the guard is held.
+        store = JobManager(root / "guarded")
+        for name in history:
+            put(store, name, {"status": "completed", "work_dir": str(root), **confirmed})
+        workspace = root / "workspace"
+        workspace.mkdir()
+        ensure_workflow_workspace(workspace, os.getenv("AGENT_PATH"))
+        real_guard, real_open = store.capacity_guard, osutil.open_snapshot
+        held, opened, entered = [], [], []
+
+        @contextmanager
+        def guard():
+            with real_guard():
+                held.append(True)
+                entered.append(True)
+                try:
+                    yield
+                finally:
+                    held.pop()
+
+        def tracked(path, **options):
+            if held and Path(path).stem in history:
+                opened.append(Path(path).stem)
+            return real_open(path, **options)
+
+        original = main.JOB_MANAGER, main._spawn_worker
+        main.JOB_MANAGER = store
+        main._spawn_worker = lambda *a, **k: {"ok": True, "content": "started", "meta": {"pid": os.getpid()}}
+        try:
+            with patch.object(store, "capacity_guard", guard), \
+                 patch.object(osutil, "open_snapshot", tracked), \
+                 patch.object(upgrade, "open_snapshot", tracked), \
+                 patch("exoma.core.jobs.job_manager.JobManager", return_value=store):
+                upgrade.upgrade_workflow_workspace(workspace)
+                index = store.job_dir / terminal_index.INDEX_NAME
+                index.unlink()
+                store.reserve_update(root / "operation", "token").unlink()
+                index.unlink()
+                result = main.submit("analyze", "task", "index-session", str(workspace), None)
+            assert_true(result.get("ok") and len(entered) == 3, f"all three took the guard: {result}")
+            assert_true(not opened, f"finished history was opened under the capacity guard: {opened}")
+        finally:
+            main.JOB_MANAGER, main._spawn_worker = original
+
+        # `clean` prunes without the capacity guard: a record may vanish between list and read.
+        store = JobManager(root / "pruned")
+        ghost = store.job_dir / "job_ghost.json"
+        real_paths = terminal_index.unsettled_paths
+        with patch.object(terminal_index, "unsettled_paths", lambda job_dir: [ghost, *real_paths(job_dir)]):
+            store.retire_startup_reservations()
+
+
+_CAPACITY_HOLDER = r"""
+import sys, time
+from pathlib import Path
+from exoma.utils import osutil
+handle = osutil.open_lock_file(Path(sys.argv[1]))
+osutil.lock_file(handle)
+print("held", flush=True)
+time.sleep(60)
+"""
+
+
+def _check_capacity_guard_timeout() -> None:
+    """A guard another process keeps is reported as busy, never as a broken store or workspace."""
+    import subprocess
+    import sys
+    from unittest.mock import patch
+    from exoma.core.jobs import job_lifecycle
+
+    with tempfile.TemporaryDirectory(prefix="capacity-timeout-", ignore_cleanup_errors=True) as tmp:
+        root = Path(tmp).resolve()
+        workspace = root / "workspace"
+        workspace.mkdir()
+        ensure_workflow_workspace(workspace, os.getenv("AGENT_PATH"))
+        manager = JobManager(root / "jobs")
+        manager.capacity_wait_seconds = 0.3
+        source = str(Path(main.__file__).resolve().parents[1])
+        env = {**os.environ, "PYTHONPATH": os.pathsep.join(filter(None, (source, os.environ.get("PYTHONPATH"))))}
+        holder = subprocess.Popen(
+            [sys.executable, "-c", _CAPACITY_HOLDER, str(manager.job_dir / ".capacity.guard")],
+            stdout=subprocess.PIPE, text=True, env=env, **no_console())
+        original = main.JOB_MANAGER, main._spawn_worker
+        main.JOB_MANAGER = manager
+        main._spawn_worker = lambda *a, **k: {"ok": True, "content": "started", "meta": {"pid": os.getpid()}}
+        try:
+            assert_true(holder.stdout.readline().strip() == "held", "fixture: the holder took the guard")
+            with patch("exoma.core.jobs.job_manager.JobManager", return_value=manager):
+                results = {
+                    "submit": main.submit("analyze", "task", "busy-session", str(workspace), None),
+                    "upgrade": main.run("upgrade", None, "busy-session", str(workspace), None),
+                }
+                with patch("exoma.core.runtime.state.needs_upgrade", return_value=True):
+                    skipped = ensure_workflow_workspace(workspace, os.getenv("AGENT_PATH"))
+            for command, result in results.items():
+                meta = result.get("meta", {})
+                assert_true(not result.get("ok") and meta.get("error_type") == "runtime_lock"
+                            and meta.get("reason") == "capacity_guard_timeout"
+                            and "run it again" in meta.get("next_action", "")
+                            and "disk" not in meta.get("next_action", "")
+                            and "Initialize" not in meta.get("next_action", ""),
+                            f"{command} names a busy guard and a retry: {result}")
+            assert_true(any(isinstance(value, str) and value.startswith("SKIPPED") and "wait about a minute" in value
+                            for value in skipped.values()),
+                        f"init keeps its scaffold and says when to upgrade: {skipped}")
+        finally:
+            holder.kill()
+            holder.wait()
+            holder.stdout.close()
+        try:
+            assert_true(main.submit("analyze", "task", "busy-session", str(workspace), None).get("ok"),
+                        "the same submit is admitted once the guard is free")
+
+            # An already queued job is still waited for when one resubmit finds the guard busy.
+            job = manager.create_job("analyze", "queued", "await-session", str(workspace), None)
+            attempts = []
+
+            def resubmit(*args, **kwargs):
+                attempts.append(True)
+                if len(attempts) == 1:
+                    return results["submit"]
+                record = manager.get_job(job["job_id"])
+                record.update(status="completed", output={"ok": True, "content": "answer", "meta": {}})
+                manager._save(record)
+                return {"ok": True, "job_id": job["job_id"], "submitted_at": job["created_at"], "meta": {}}
+
+            submitted = {"ok": True, "job_id": job["job_id"], "submitted_at": job["created_at"], "meta": {}}
+            with patch.object(job_lifecycle, "submit", resubmit):
+                answer = job_lifecycle._await_submitted(
+                    submitted, "analyze", "queued", "await-session", str(workspace), None, True, None, 0.05, 20)
+            assert_true(answer.get("content") == "answer" and len(attempts) == 2,
+                        f"await outlasts a busy guard: {answer}")
+        finally:
+            main.JOB_MANAGER, main._spawn_worker = original
 
 
 def _check_mutation_admission() -> None:

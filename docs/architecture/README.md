@@ -87,6 +87,7 @@ provider. See [Security](../security.md) and [Known limitations](../limitations.
                           graph leads   ◄ graphify-out/graph.json
                           facts         ◄ .workflow/data/facts.jsonl
                           knowledge     ◄ docs/project-knowledge/
+                          prior evidence ◄ this session, same code state
                     10  PromptBuilder: prompt + sidecars
                     11  adapter from registry ─────────────────────► 12 read / search / trace
                                                                         (optional /.fanout opt-in)
@@ -115,7 +116,7 @@ contract validation are produced by the runtime after the adapter returns.
 | --- | --- | --- |
 | 2 | Host intent-gate & policy hooks (Claude Code, Agy, Codex, OpenCode, OMP) | `src/exoma/_bundle/config/hosts/{claude,agy,codex,opencode,omp}/`, `workflow_policy.py` |
 | 4 | Generated runner (`run.sh` / `check.sh` / `inspect.sh`) | `core/runtime/scripts.py` |
-| 5 | Job submit, detached worker, heartbeat, recovery, await | `core/jobs/job_lifecycle.py`, `core/jobs/job_manager.py` |
+| 5 | Job submit, detached worker, heartbeat, recovery, await | `core/jobs/job_lifecycle.py`, `core/jobs/job_manager.py`, `core/jobs/terminal_index.py` |
 | 6 | Session isolation and runtime lock | `core/workspace/session_manager.py`, `core/workspace/runtime_lock.py` |
 | 7 | Executor | `core/provider/executor.py` |
 | 8 | Router | `core/prompt/router.py` |
@@ -237,6 +238,13 @@ browser, and an incomplete Stage 2 browser run skips Stage 3 delegated review:
   (judged from the artifact, not the stored digest); fact retrieval
   (`fact_store.py`) ranks individual claims and can relocate a shifted line while dropping
   vanished anchors.
+- **Code state around a call:** the Git tree id (`tree_fingerprint.py`) and the file snapshot
+  (`file_snapshot.py`) are taken before the provider call and checked after it. An answer whose
+  code changed is returned, but not reused, pooled or mined for facts.
+- **Evidence reuse vs. session evidence pool:** reuse replaces the provider call for the same
+  question; the pool (`evidence_pool.py`) hands this session's earlier evidence to a different
+  command as unverified leads, only while the branch and the Git tree id are unchanged, and the
+  call still runs. See the [reference](../reference.md#session-evidence-pool).
 - **Facts & browser knowledge vs. promoted knowledge:** nothing moves automatically from
   `.workflow/data/facts.jsonl` or `.workflow/data/e2e-knowledge.jsonl` into
   `docs/project-knowledge/`. Promotion is explicit, reviewed, and branch-gated.

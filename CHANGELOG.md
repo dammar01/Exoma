@@ -11,6 +11,7 @@ Release procedure: `RELEASE.md`.
 
 | Version | Notes | Theme |
 |---------|-------|-------|
+| 1.4.4 | [docs/releases/v1.4.4.md](docs/releases/v1.4.4.md) | Session evidence pool (`explore`, `analyze` and `plan` start from what earlier commands found while the code is unchanged), answers whose code changed mid-run are never reused, `exoma update` explains `pip --user` installs, refusals and blocking jobs, and BOM/CRLF runner scripts are detected and repaired |
 | 1.4.3 | [docs/releases/v1.4.3.md](docs/releases/v1.4.3.md) | Project test commands run by shell are refused while an execution is active, verify preparation goes through `verify-prepare` only and verify judges every file of a patch, provider contracts separate `supporting_gaps` from `not_verified`, and the Claude model list adds Opus 5.6, Sonnet 5.6 and Fable 5.2 |
 | 1.4.2 | [docs/releases/v1.4.2.md](docs/releases/v1.4.2.md) | `plan-record` and `promote-*` accept the JSON document as well as its path (`--task-file` and inline), with refusals that name both forms instead of printing the JSON as a file name |
 | 1.4.1 | [docs/releases/v1.4.1.md](docs/releases/v1.4.1.md) | Claude usage rows count cache reads and writes (statusline headline and `Saved`), `/.verify-browser` re-dispatch after a draft no longer refused as a replay, and approvals recorded in command-only mode |

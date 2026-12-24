@@ -971,8 +971,14 @@ def main() -> int:
             " (migrate to .workflow/data if needed, regenerate scripts, restamp config, refresh opencode.json, keep sessions/)",
         )
         if apply:
+            from exoma.core.jobs.job_manager import CapacityGuardTimeout
+
             try:
                 upgrade_workflow_workspace(project_root)
+            except CapacityGuardTimeout as exc:
+                plan.warn(f"workspace not upgraded: {exc}. Another Exoma process is using the shared "
+                          f"job store: wait about a minute, then run `exoma upgrade --work-dir {project_root}`")
+                workspace_upgrade_failed = True
             except ValueError as exc:
                 # Finish the global install and its receipt, but report the incomplete
                 # workspace upgrade through the process status as well as the warning.

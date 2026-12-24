@@ -36,7 +36,7 @@ from exoma.config.hosts import HOSTS
 from exoma.config.routing import INTERNAL_COMMANDS
 from exoma.core.evidence.contract import make_error
 from exoma.core.provider.executor import Executor
-from exoma.core.jobs.job_manager import JobManager
+from exoma.core.jobs.job_manager import CapacityGuardTimeout, JobManager
 from exoma.core.workspace.session_manager import SessionManager
 from exoma.utils.path_guard import safe_path_component
 from exoma.core.audit.diagnostics import retained_session_entries, run_doctor, run_sweep
@@ -71,6 +71,7 @@ BACKGROUND_COMMANDS = {"explore", "plan", "analyze", "verify", "verify-browser"}
 # Split out in v3.4.3. Re-exported so every existing caller of `main.<name>`
 # keeps working; the singletons above stay here because this is the entry point.
 from exoma.core.jobs.job_lifecycle import (  # noqa: E402,F401
+    capacity_busy_error,
     _apply_job_thresholds,
     _job_config,
     _max_probes,
@@ -675,6 +676,8 @@ def run(
     if normalized_command == "upgrade":
         try:
             meta = upgrade_workflow_workspace(project_root)
+        except CapacityGuardTimeout as exc:
+            return capacity_busy_error(exc, {"project_root": str(project_root)})
         except (OSError, ValueError) as exc:
             return make_error(
                 "workflow_upgrade_error",

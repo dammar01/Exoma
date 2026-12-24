@@ -133,6 +133,7 @@ def write_evidence_sidecars(
     graph_leads: dict | None,
     known_facts: list[str] | None,
     known_knowledge: list[dict] | None = None,
+    prior_evidence: list[dict] | None = None,
 ) -> dict:
     """Persist the task-ranked leads and facts to runtime files for the second agent.
 
@@ -176,13 +177,19 @@ def write_evidence_sidecars(
     leads_written = _write_if_changed(paths["leads"], graph_leads)
     facts_written = _write_if_changed(paths["facts"], known_facts or [])
     knowledge_written = _write_if_changed(knowledge_path, known_knowledge or [])
+    # Written on every call, `[]` included: /.verify shares this directory and must not find
+    # the leads an earlier command was given.
+    prior_path = paths["runtime_dir"] / "prior_evidence.json"
+    prior_written = _write_if_changed(prior_path, prior_evidence or [])
     return {
         "leads": str(paths["leads"]),
         "facts": str(paths["facts"]),
         "knowledge": str(knowledge_path),
+        "prior_evidence": str(prior_path),
         "leads_written": leads_written,
         "facts_written": facts_written,
         "knowledge_written": knowledge_written,
+        "prior_evidence_written": prior_written,
     }
 
 

@@ -19,6 +19,7 @@ from exoma.config.settings import (
 )
 from exoma.core.workspace.workspace_paths import atomic_write_json, atomic_write_text, detect_project_root
 from exoma.core.evidence import verify_followup
+from exoma.core.jobs import terminal_index
 from exoma.core.runtime import execution
 from exoma.utils import osutil
 from exoma.utils.path_guard import safe_path_component
@@ -55,6 +56,14 @@ def _start_identity(value):
         except ValueError:
             pass
     return None
+
+
+class CapacityGuardTimeout(TimeoutError):
+    """Another process kept the shared capacity guard for the whole wait.
+
+    Raised only while waiting for that guard, so nothing the caller guards has started and
+    the same command can simply be retried. Timeouts of inner guards stay `TimeoutError`.
+    """
 
 
 class JobCancellation(BaseException):
@@ -187,6 +196,8 @@ class WorkerOwnership:
 
 
 class JobManager:
+    capacity_wait_seconds = 30.0
+
     def __init__(
         self,
         job_dir: Path = JOB_DIR,
@@ -1376,7 +1387,7 @@ class JobManager:
         without deadlocking on its own stale slot.
         """
         n = 0
-        for path in self.job_dir.glob("*.json"):
+        for path in terminal_index.unsettled_paths(self.job_dir):
             try:
                 with osutil.open_snapshot(path) as file:
                     rec = json.load(file)
@@ -1455,7 +1466,7 @@ class JobManager:
         return self.log_dir / f"{self._safe(job_id)}.log"
 
     @contextmanager
-    def _exclusive_file_guard(self, path: Path, timeout: float = 30.0):
+    def _exclusive_file_guard(self, path: Path, timeout: float = 30.0, error=TimeoutError):
         """Cross-process advisory lock backed by a persistent one-byte file."""
         path.parent.mkdir(parents=True, exist_ok=True)
         handle = osutil.open_lock_file(path)
@@ -1468,7 +1479,7 @@ class JobManager:
                     locked = True
                 except OSError:
                     if time.monotonic() >= deadline:
-                        raise TimeoutError(f"timed out waiting for guard {path}")
+                        raise error(f"timed out waiting for guard {path}")
                     time.sleep(0.01)
             yield
         finally:
@@ -1478,9 +1489,18 @@ class JobManager:
 
     @contextmanager
     def capacity_guard(self):
-        """Serialize worker admission and workspace upgrades across processes."""
-        with self._exclusive_file_guard(self.job_dir / ".capacity.guard"):
+        """Serialize worker admission and workspace upgrades across processes.
+
+        Call `refresh_terminal_index` first: scans under this guard then open only records
+        that can still matter, and other sessions do not wait on finished history.
+        """
+        with self._exclusive_file_guard(self.job_dir / ".capacity.guard",
+                                        timeout=self.capacity_wait_seconds,
+                                        error=CapacityGuardTimeout):
             yield
+
+    def refresh_terminal_index(self) -> None:
+        terminal_index.refresh(self.job_dir)
 
     def assert_update_admission(self):
         path = self.job_dir / ".update-reservation.json"
@@ -1520,7 +1540,7 @@ class JobManager:
             if claim and claim.get("cleanup_required") and relevant(claim.get("work_dir")):
                 key = claim.get("job_id") or path.name
                 retained[key] = {"job_id": key, "command": "cleanup_pending", "work_dir": claim.get("work_dir")}
-        for path in self.job_dir.glob("job_*.json"):
+        for path in terminal_index.unsettled_paths(self.job_dir):
             job = read(path)
             if job and _cleanup_unconfirmed(job) and relevant(job.get("work_dir")):
                 retained[job.get("job_id") or path.stem] = job
@@ -1532,13 +1552,20 @@ class JobManager:
             raise ValueError("unconfirmed Exoma cleanup owns admission: " +
                              ", ".join(str(row["job_id"]) for row in retained[:3]))
 
-    def admission_records(self):
-        """Read each record independently so one unreadable claim has its own finding."""
+    def admission_records(self, *, skip_settled=False):
+        """Read each record independently so one unreadable claim has its own finding.
+
+        `skip_settled` leaves out finished history that cannot block admission. Repair and
+        reporting need every record and keep the default.
+        """
         # Claims first: consumers can join each job to its owner without buffering
         # the task text and output of every historical job in the store.
         for directory, pattern in ((self.lock_dir, "*.lock"), (self.job_dir, "job_*.json")):
             try:
-                paths = sorted(p for p in directory.iterdir() if p.match(pattern))
+                if skip_settled and directory == self.job_dir:
+                    paths = terminal_index.unsettled_paths(directory)
+                else:
+                    paths = sorted(p for p in directory.iterdir() if p.match(pattern))
             except FileNotFoundError:
                 continue
             except OSError as exc:
@@ -1560,7 +1587,7 @@ class JobManager:
     def update_job_blockers(self, *, after_retirement=False):
         """Global job preflight shared by package update and reboot recovery."""
         blockers = {}
-        for path, record, error in self.admission_records():
+        for path, record, error in self.admission_records(skip_settled=True):
             if error:
                 blockers[path.name] = f"unreadable admission record: {error}"
                 continue
@@ -1583,10 +1610,57 @@ class JobManager:
                     blockers[path.stem] = reason
         return blockers
 
+    def describe_update_blockers(self, blockers: dict) -> list[str]:
+        """One line per blocker: what it is, where it runs, and what clears it.
+
+        Read again rather than carried by `update_job_blockers`, whose `{id: reason}` other
+        callers count. A record that vanished in between is described by its reason alone.
+        """
+        records: dict[str, dict] = {}
+        for path, record, error in self.admission_records():
+            if error:
+                continue
+            if path.parent == self.lock_dir:
+                records.setdefault(str(record.get("job_id") or path.name), record)
+            else:
+                records[path.stem] = record  # the job says more than its lock
+        lines = []
+        for blocker, reason in blockers.items():
+            job = records.get(blocker) or {}
+            facts = [str(job[key]) for key in ("command", "work_dir") if job.get(key)]
+            if job.get("status"):
+                since = job.get("started_at") or job.get("created_at")
+                facts.append(str(job["status"]) + (f" since {since}" if since else ""))
+            lines.append(f"{blocker}: {', '.join([*facts, str(reason)])}; {self._blocker_advice(job)}")
+        return lines
+
+    def _blocker_advice(self, job: dict) -> str:
+        states = {
+            self.admission_process_state(job, prefix)
+            for prefix in ("worker", "launcher") if job.get(prefix + "_pid") is not None
+        }
+        if (not states and job.get("status") == "pending" and not job.get("worker_registered")
+                and not job.get("cancellation") and not _cleanup_unconfirmed(job)
+                and job.get("reservation_owner_pid") is not None):
+            # Submitted, worker not registered yet: only the submitting process is known.
+            owner = self.admission_process_state(job, "reservation_owner")
+            age = self._startup_age(job)
+            if owner == "gone" and age is not None and age < _CLAIM_STALE_SECONDS:
+                return f"its submitter is gone; try again in {_CLAIM_STALE_SECONDS:.0f} seconds"
+            states = {owner}
+        if job.get("status") in {"pending", "running", "recovering"}:
+            if "alive" in states:
+                return "wait for it to finish"
+            if "unknown" in states:
+                return "wait for it to finish; if it already has, inspect it with `exoma jobs clean-stale --dry-run`"
+        if "verify_checkpoint" in job:
+            return "collect its verification result"
+        return "inspect it with `exoma jobs clean-stale --dry-run`"
+
     @staticmethod
     def _startup_retired(job):
         return (isinstance(job, dict) and job.get("status") == "failed"
-                and job.get("error") == "startup_reservation_retired_for_update")
+                and job.get("error") == terminal_index.STARTUP_RETIRED_ERROR)
 
     def _startup_ownership_error(self, path, job):
         if (job.get("job_id") != path.stem or not isinstance(job.get("session_id"), str)
@@ -1642,6 +1716,10 @@ class JobManager:
     def _admission_process_gone(self, job, prefix):
         return self.admission_process_state(job, prefix) == "gone"
 
+    def _startup_age(self, job):
+        return self._age_seconds(job.get("recovery_started_at") if job.get("recovery_in_progress")
+                                 else job.get("created_at"))
+
     def mutation_admission(self, job):
         """Read-only classification; an orphan is eligible, never permission by itself.
 
@@ -1669,8 +1747,7 @@ class JobManager:
             return "ignore" if all(self._admission_process_gone(job, prefix) for prefix in processes) else "block"
         if status != "pending" or job.get("worker_registered"):
             return "block"
-        age = self._age_seconds(job.get("recovery_started_at") if job.get("recovery_in_progress")
-                                else job.get("created_at"))
+        age = self._startup_age(job)
         if age is None or age < _CLAIM_STALE_SECONDS:
             return "block"
         return "retire_startup" if self._admission_process_gone(job, "reservation_owner") else "block"
@@ -1684,9 +1761,12 @@ class JobManager:
         """
         self.assert_cleanup_admission(workspace)
         target = Path(workspace).resolve() if workspace is not None else None
-        for path in self.job_dir.glob("job_*.json"):
-            with osutil.open_snapshot(path) as file:
-                job = json.load(file)
+        for path in terminal_index.unsettled_paths(self.job_dir):
+            try:
+                with osutil.open_snapshot(path) as file:
+                    job = json.load(file)
+            except FileNotFoundError:
+                continue  # `clean` prunes finished history without the capacity guard.
             retired = self._startup_retired(job)
             if self.mutation_admission(job) != "retire_startup" and not retired:
                 continue
@@ -1710,7 +1790,7 @@ class JobManager:
                 if self.mutation_admission(job) != "retire_startup":
                     continue
                 job.update(status="failed", reaped=True, completed_at=self._now(),
-                           error="startup_reservation_retired_for_update")
+                           error=terminal_index.STARTUP_RETIRED_ERROR)
                 job.pop("recovery_in_progress", None)
                 self._save(job)  # Persistence must succeed BEFORE releasing ownership.
             self._release_retired_startup_lock(job)
@@ -1727,6 +1807,7 @@ class JobManager:
             raise ValueError("cannot release retired startup ownership; inspect its session lock")
 
     def reserve_update(self, operation, token):
+        self.refresh_terminal_index()
         with self.capacity_guard():
             self.assert_update_admission()
             self.retire_startup_reservations()

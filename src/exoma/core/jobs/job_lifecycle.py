@@ -28,7 +28,7 @@ from exoma.config.settings import (
 )
 from exoma.core.evidence import verify_tests, verify_followup
 from exoma.core.evidence.contract import make_error
-from exoma.core.jobs.job_manager import DEAD, JobCancellation, WorkerOwnership
+from exoma.core.jobs.job_manager import CapacityGuardTimeout, DEAD, JobCancellation, WorkerOwnership
 from exoma.core.evidence.result_shaping import _finalize_verify_result
 from exoma.core.workspace.workspace_paths import REPLACE_RETRY_DELAYS, atomic_write_json, detect_project_root, now_iso
 from exoma._bundle.config.hosts.claude.hooks import workflow_policy as gate
@@ -63,6 +63,19 @@ def _within(path, root) -> bool:
         return full == base or base in full.parents
     except (TypeError, ValueError):
         return False
+
+
+def capacity_busy_error(exc: CapacityGuardTimeout, meta: dict) -> dict:
+    """The shared guard stayed taken: a wait-and-retry, not a fault in store or workspace."""
+    return make_error(
+        "runtime_lock",
+        str(exc),
+        next_action=(
+            "Another Exoma process is using the shared job store. This command changed nothing: "
+            "wait about a minute, then run it again."
+        ),
+        meta={**meta, "reason": "capacity_guard_timeout"},
+    )
 
 
 def job_store_fix(job_dir) -> dict:
@@ -140,6 +153,7 @@ def submit(
             },
         )
 
+    _main().JOB_MANAGER.refresh_terminal_index()
     try:
         with _main().JOB_MANAGER.capacity_guard():
             try:
@@ -291,6 +305,8 @@ def submit(
                         meta={"command": normalized_command},
                         active_job_id=active_id,
                     )
+    except CapacityGuardTimeout as exc:
+        return capacity_busy_error(exc, {"command": normalized_command})
     except OSError as exc:
         # A write refused inside the job store (or the storage root it sits in), whatever the
         # error's type: a host sandbox raises PermissionError on one platform and a plain
@@ -867,7 +883,9 @@ def _await_submitted(submitted, command, task, session_id, work_dir, model, allo
                 resumed = submit(
                     command, task, session_id, work_dir, model, allow_reuse, expected_job=job_id
                 )
-                if not resumed.get("ok"):
+                if (resumed.get("meta") or {}).get("reason") == "capacity_guard_timeout":
+                    pass  # The job is still queued: keep waiting for it, up to the deadline.
+                elif not resumed.get("ok"):
                     if generation:
                         # The worker can finish between the pending snapshot and the
                         # capacity guard. Only collect this selection's owned result.
@@ -875,7 +893,8 @@ def _await_submitted(submitted, command, task, session_id, work_dir, model, allo
                         if (terminal.get("meta") or {}).get("delegation", {}).get("receipt"):
                             return terminal
                     return resumed
-                submitted = resumed
+                else:
+                    submitted = resumed
 
         if deadline > 0 and (time.monotonic() - started_at) >= deadline:
             return {

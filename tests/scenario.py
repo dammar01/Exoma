@@ -52,6 +52,7 @@ from tests.checks.support import (
     extract_session_id,
 )
 
+from tests.checks.evidence_pool import _test_evidence_pool
 from tests.checks.facts import (
     _test_anchor_relocation,
     _test_evidence_anchor_relocation,
@@ -1463,6 +1464,7 @@ def run_tests() -> None:
         _test_fact_selection()
         _test_evidence_anchor_relocation()
         _test_evidence_reuse()
+        _test_evidence_pool()
         _test_evidence_lock_file()
         _test_runtime_guard_cleanup()
         _test_process_generation_outcomes()
