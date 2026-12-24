@@ -116,7 +116,7 @@ contract validation are produced by the runtime after the adapter returns.
 | --- | --- | --- |
 | 2 | Host intent-gate & policy hooks (Claude Code, Agy, Codex, OpenCode) | `src/exoma/_bundle/config/hosts/{claude,agy,codex,opencode}/`, `workflow_policy.py` |
 | 4 | Generated runner (`run.sh` / `check.sh` / `inspect.sh`) | `core/runtime/scripts.py` |
-| 5 | Job submit, detached worker, heartbeat, recovery, await | `core/jobs/job_lifecycle.py`, `core/jobs/job_manager.py` |
+| 5 | Job submit, detached worker, heartbeat, recovery, await | `core/jobs/job_lifecycle.py`, `core/jobs/job_manager.py`, `core/jobs/terminal_index.py` |
 | 6 | Session isolation and runtime lock | `core/workspace/session_manager.py`, `core/workspace/runtime_lock.py` |
 | 7 | Executor | `core/provider/executor.py` |
 | 8 | Router | `core/prompt/router.py` |

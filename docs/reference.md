@@ -1095,7 +1095,13 @@ both fixes for any host, with Codex's setting as the example. Only a permission 
 this way: a `PermissionError`, or `EACCES`, `EPERM` or `EROFS`, raised on a path inside the
 store or with no path at all. Any other error in the store (a full disk, an I/O error)
 carries `meta.reason: job_store_write_failed`, `meta.job_store` and `meta.errno`, with no
-grant advice, since a grant would not fix it. Doctor probes the same store
+grant advice, since a grant would not fix it. A store that is only busy is neither: when
+another Exoma process keeps the shared capacity guard for 30 seconds, submit and `upgrade`
+return `runtime_lock` with `meta.reason: capacity_guard_timeout`. Nothing was changed, so
+wait about a minute and run the same command again. `init` keeps its scaffold and reports the
+skipped upgrade in `auto_upgrade`, and `exoma install` warns and exits non-zero. `await`
+returns the same error when its first submit finds the guard busy; once it is waiting for a
+queued job, a busy guard does not end the wait. Doctor probes the same store
 (`checks.job_store_writable`); run inside the host session, it fails exactly when submit
 would: the store is listed in `issues`, so the status is `NOT_READY` and doctor exits 1, and
 `recommended_fixes` carries the snippet. Doctor does not read the grant itself: whether the
@@ -1291,6 +1297,7 @@ exoma upgrade --work-dir /path/to/target-app --pretty
 `upgrade`:
 
 - refuses to run while a delegated job is active;
+- waits up to 30 seconds for the job store other sessions share, then returns `runtime_lock` (`capacity_guard_timeout`): retry it;
 - refuses before migration when cleanup is unconfirmed or the job/lock store cannot establish admission; invalid JSON, non-object records and unreadable records are not an empty job list;
 - regenerates the runner scripts and repoints `runtime.python`/`runtime.package_root` at the running build;
 - takes over a workspace agent-workflow wrote: `runtime.agent_workflow_path`, `main_py_path`, `check_py_path` and `tool_dir` are removed, and the scripts call `-m exoma` instead of a checkout's `main.py`;

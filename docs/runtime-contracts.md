@@ -1560,6 +1560,7 @@ one-byte file carrying an OS byte-range lock, kept between uses:
 | `evidence.jsonl.lock` | OS lock on byte 0 | one NUL byte | Kept: the lock is the open handle, released by closing it |
 | `<lock>.reclaim` | OS lock on byte 0 | one NUL byte | Kept, one per `OwnedFileLock` that was ever reclaimed |
 | `<data dir>/storage/jobs/.capacity.guard`, `<session>.lock.guard`, `<claim>.guard` | OS lock on byte 0 (`JobManager._exclusive_file_guard`) | one NUL byte | Kept, one per session or claim path; they accumulate |
+| `<data dir>/storage/jobs/.terminal-index` | cache, not a lock | `{version, records: {name: [size, mtime_ns]}}` | Rewritten when a record is settled, changed or pruned; safe to delete |
 | `sessions/<id>/runtime/lock.guard` | OS lock on byte 0 (`_RuntimeTransitionGuard`) | one NUL byte | Kept between uses; `clean` removes it when the session has no live runtime lock and the guard can be locked without waiting. A holder keeps it. On POSIX it is unlinked while locked and a process that was waiting on it reopens the path; Windows refuses the delete while another process has it open, and that refusal keeps it |
 
 A one-byte file shows as empty in most editors; its content is `\0`, which the Windows
@@ -1726,6 +1727,17 @@ an empty job list. Structurally readable objects with invalid status/scope field
 still filtered by live-job discovery; that filtering does not waive retained cleanup.
 Refusal leaves the workspace layout and user data in place. A retained cleanup lock
 continues to block mutation even if its job record disappears or becomes unreadable.
+
+Admission scans run under the per-user `.capacity.guard`, which every project shares, so they
+do not open finished history. `storage/jobs/.terminal-index` lists records that cannot affect
+admission: status `completed` or `failed`, no verify checkpoint, cancellation and ownership
+absent or confirmed, and not a retired startup reservation. An entry holds the record's name,
+size and mtime. A record without a matching entry is opened and judged as before, and a
+record is indexed only once it is 5 seconds old, because two quick writes of the same size can
+share an mtime. Submit, upgrade and update reservation refresh the index before they take the
+guard. The index is a cache: deleting it, or a damaged or older-format one, costs one slower
+refresh and never skips a check. `jobs clean-stale` judges
+every record without it; only the `update_blockers` count in its summary uses the index.
 
 `.workflow/` holds what a person edits: `config.json`, `second_agent.json`,
 `e2e/secrets.json`, the `run`/`check`/`inspect` scripts, and `current/`. Everything else —

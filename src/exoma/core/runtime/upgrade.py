@@ -140,6 +140,7 @@ def upgrade_workflow_workspace(
         from exoma.core.jobs.job_manager import JobManager
 
         admission = JobManager()
+        admission.refresh_terminal_index()
         with admission.capacity_guard():
             admission.assert_update_admission()
             admission.retire_startup_reservations(project_root)
@@ -296,6 +297,7 @@ def active_jobs_for_workspace(project_root: Path, *, manager=None) -> list[dict]
     Readable objects with invalid live-job metadata are filtered below.
     """
     try:
+        from exoma.core.jobs import terminal_index
         from exoma.core.jobs.job_manager import JobManager
 
         if manager is None:
@@ -303,7 +305,7 @@ def active_jobs_for_workspace(project_root: Path, *, manager=None) -> list[dict]
         target = str(Path(project_root).resolve())
         out: list[dict] = manager.retained_cleanup_claims(project_root)
         retained_ids = {job.get("job_id") for job in out}
-        for path in manager.job_dir.glob("job_*.json"):
+        for path in terminal_index.unsettled_paths(manager.job_dir):
             try:
                 with open_snapshot(path) as stream:
                     job = json.load(stream)
