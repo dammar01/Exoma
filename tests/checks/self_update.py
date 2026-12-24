@@ -55,6 +55,7 @@ def _test_self_update() -> None:
     _check_ready_failure_context()
     _check_worker_protocol()
     _check_update_admission()
+    _check_refusals_are_explained()
     _check_workspace_admission_errors()
     _check_update_deadlines_and_interruption()
     _check_workflow_refresh()
@@ -451,6 +452,133 @@ def _assert_migrated_user_data(run, home: Path, project: Path) -> None:
                 and meta["policy"]["test_command_prefixes"] == [["python", "check.py"]]
                 and meta["policy"]["test_timeout_seconds"] == 37 and marker.exists(),
                 "the migrated runner enters the new preparation flow with preserved policy and marker")
+
+
+def _check_refusals_are_explained() -> None:
+    """Issue #4: a pip --user install is refused before any change, and --status says why."""
+    from exoma.core.jobs.job_manager import JobManager
+    from exoma.installer import method
+    from exoma.utils import osutil
+
+    with tempfile.TemporaryDirectory(prefix="exoma-refusal-") as tmp:
+        root = Path(tmp).resolve()
+        updates, project, user_site = root / "updates", root / "project", root / "user-site"
+        project.mkdir()
+        module = user_site / "exoma" / "installer" / "method.py"
+        module.parent.mkdir(parents=True)
+        module.write_text("", encoding="utf-8")
+
+        def user_install(prefix="/usr", base="/usr", site_dir=user_site):
+            stack = ExitStack()
+            stack.enter_context(patch.object(method, "__file__", str(module)))
+            stack.enter_context(patch.object(method.sys, "prefix", prefix))
+            stack.enter_context(patch.object(method.sys, "base_prefix", base))
+            stack.enter_context(patch.object(method.site, "getusersitepackages", return_value=str(site_dir)))
+            return stack
+
+        with user_install():
+            assert_true(method.user_site_install(), "exoma under the user site of a system Python")
+            assert_true("--user --upgrade exoma" in method.user_site_notice(), "the notice carries the command")
+        spaced = r"C:\Program Files\Python\python.exe"
+        with patch.object(method.os, "name", "nt"):
+            assert_true(method.shell_line([spaced, "-m", "pip"]) == f'& "{spaced}" -m pip', "PowerShell needs the &")
+            assert_true(method.shell_line([r"C:\Python315\python.exe", "-m"]) == r"C:\Python315\python.exe -m",
+                        "a plain path stays plain")
+            assert_true(method.shell_line(["exoma", r"C:\a;b (c)"]) == 'exoma "C:\\a;b (c)"', "special characters are quoted")
+        with patch.object(method.os, "name", "posix"):
+            assert_true(method.shell_line(["exoma", "/tmp/a;$b"]) == "exoma '/tmp/a;$b'", "POSIX quoting")
+        with user_install(prefix=str(root / "venv")):
+            assert_true(not method.user_site_install(), "a virtual environment is never a user install")
+        with user_install(site_dir=root / "elsewhere"):
+            assert_true(not method.user_site_install() and method.user_site_notice() is None,
+                        "a system-site install keeps self-update")
+
+        def status() -> tuple[int, str, str]:
+            out, err = io.StringIO(), io.StringIO()
+            with redirect_stdout(out), redirect_stderr(err):
+                code = self_update.main(["--status"])
+            return code, out.getvalue(), err.getvalue()
+
+        store = JobManager(root / "jobs")
+        with patch.object(self_update, "_update_root", return_value=updates), \
+             patch.object(self_update, "_workspace_root", return_value=None), \
+             patch.object(self_update, "_package_command", return_value=("pip", [sys.executable, "-m", "pip"])), \
+             patch("exoma.core.jobs.job_manager.JobManager", return_value=store):
+            code, _out, err = status()
+            assert_true(code == 4 and "no update of this installation has been recorded" in err and "Errno" not in err,
+                        f"never attempted is said plainly: {err}")
+
+            errors = io.StringIO()
+            with patch.object(method, "user_site_install", return_value=True), \
+                 patch.object(self_update, "_handoff") as handoff, redirect_stderr(errors), \
+                 redirect_stdout(io.StringIO()):
+                assert_true(self_update.main([]) == 1, "a user-site install is refused")
+            handoff.assert_not_called()
+            assert_true("-m pip install --user --upgrade exoma" in errors.getvalue()
+                        and "package unchanged" in errors.getvalue(), errors.getvalue())
+            code, out, _err = status()
+            refusal = json.loads(out)
+            assert_true(code == 4 and refusal["status_scope"] == "last_refused_attempt"
+                        and "--user" in refusal["last_refusal"]["reason"]
+                        and refusal["last_refusal"]["next_steps"][-1] == "exoma install --check",
+                        f"--status explains the refusal: {out}")
+            assert_true(not list(updates.rglob("latest.json")), "a refusal never becomes the admitted operation")
+
+            job = store.create_job("verify", "task text", "s1", str(project), None)
+            job.update(status="running", worker_pid=os.getpid(),
+                       worker_identity=osutil.process_identity(os.getpid()))
+            store._save(job)
+            errors = io.StringIO()
+            with patch.object(self_update.install_method, "update_descriptor") as descriptor, \
+                 redirect_stderr(errors), redirect_stdout(io.StringIO()):
+                assert_true(self_update.main([]) == 1, "an active job refuses the update")
+            descriptor.assert_not_called()
+            line = next(text for text in errors.getvalue().splitlines() if job["job_id"] in text)
+            assert_true("verify" in line and str(project) in line and "running since" in line
+                        and "wait for it to finish" in line and "clean-stale" not in line
+                        and "task text" not in line, f"the blocker names its command, workspace and state: {line}")
+            assert_true(job["job_id"] in json.loads(status()[1])["last_refusal"]["reason"],
+                        "the newest refusal is the one reported")
+
+            # The same job seen from inside its own workspace, where the first check refuses.
+            (project / ".workflow").mkdir()
+            (project / ".workflow" / "config.json").write_text("{}", encoding="utf-8")
+            errors = io.StringIO()
+            with patch.object(self_update, "_workspace_root", return_value=project), \
+                 patch.object(self_update, "_handoff") as handoff, \
+                 redirect_stderr(errors), redirect_stdout(io.StringIO()):
+                assert_true(self_update.main([]) == 1, "an active workspace job refuses the update")
+            handoff.assert_not_called()
+            line = next((text for text in errors.getvalue().splitlines() if job["job_id"] in text), "")
+            assert_true("verify" in line and str(project) in line and "running since" in line
+                        and "wait for it to finish" in line, f"the workspace check describes its jobs: {errors.getvalue()}")
+
+            (project / ".workflow" / "config.json").write_text("{broken", encoding="utf-8")
+            with patch.object(self_update, "_workspace_root", return_value=project), \
+                 redirect_stderr(io.StringIO()), redirect_stdout(io.StringIO()):
+                assert_true(self_update.main([]) == 1, "a broken workspace config refuses the update")
+            assert_true("invalid workspace config" in json.loads(status()[1])["last_refusal"]["reason"],
+                        "every preflight refusal is recorded")
+            from exoma import update_metadata
+            newer = {**update_metadata.distribution_info(), "installed": "999.0"}
+            with patch.object(update_metadata, "distribution_info", return_value=newer):
+                code, out, err = status()
+            assert_true(code == 4 and not out and "no update of this installation has been recorded" in err,
+                        f"a refusal of an older version is outdated after a manual update: {out}")
+
+            store._save({**job, "worker_identity": None})
+            line = store.describe_update_blockers(store.update_job_blockers())[0]
+            assert_true("wait for it to finish; if it already has" in line, f"an unprovable process says both: {line}")
+
+            job.update(worker_pid=None, status="failed", cancellation={"cleanup_confirmed": False})
+            store._save(job)
+            line = store.describe_update_blockers(store.update_job_blockers())[0]
+            assert_true("clean-stale --dry-run" in line, f"a leftover points at cleanup: {line}")
+
+        blocked = root / "blocked"
+        blocked.write_text("a file where the folder goes", encoding="utf-8")
+        with patch.object(self_update, "_update_root", return_value=blocked):
+            self_update._record_refusal("pip", "reason")  # unwritable: must not raise
 
 
 def _check_workflow_refresh() -> None:

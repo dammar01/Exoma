@@ -12,7 +12,10 @@ Stdlib only, like the rest of the runtime.
 import importlib.util
 import json
 import os
+import re
+import shlex
 import shutil
+import site
 import sys
 from pathlib import Path
 
@@ -111,6 +114,47 @@ def manual_command(method: str, packages: list[str]) -> str:
         return f"{sys.executable} -m pip install {specs}"
     return (f"{sys.executable} -m ensurepip, then {sys.executable} -m pip install {specs} "
             "(or reinstall Exoma with uv tool or pipx)")
+
+
+def user_site_install() -> bool:
+    """Whether this Exoma was installed with `pip install --user`.
+
+    `detect` calls it plain pip, but its files live in the user site, outside `sys.prefix`,
+    and the update worker cannot serve it: with one system Python no runtime is independent
+    of the target, and with a second one the worker's isolated (`-I`) probe, which ignores
+    the user site, would fail only after pip had replaced the package.
+    """
+    if sys.prefix != sys.base_prefix:
+        return False  # a virtual environment holds its own packages
+    try:
+        return Path(__file__).resolve().is_relative_to(Path(site.getusersitepackages()).resolve())
+    except (OSError, TypeError, ValueError):
+        return False
+
+
+def shell_line(argv: list[str]) -> str:
+    """`argv` as a line to paste into the user's shell: PowerShell on Windows, else POSIX.
+
+    PowerShell runs a quoted program path only after the call operator `&`.
+    """
+    if os.name != "nt":
+        return shlex.join(argv)
+    parts = [f'"{arg}"' if re.search(r"[^\w:\\/.=-]", arg) or not arg else arg for arg in argv]
+    return ("& " if parts[0].startswith('"') else "") + " ".join(parts)
+
+
+def user_site_update_steps() -> list[str]:
+    """The commands that update a `pip install --user` Exoma, in order."""
+    pip = [sys.executable, "-m", "pip", "install", "--user", "--upgrade", "exoma"]
+    return [shell_line(pip), "exoma install --no-input", "exoma install --check"]
+
+
+def user_site_notice() -> str | None:
+    """One line for `install --check` and doctor, or None when self-update applies."""
+    if not user_site_install():
+        return None
+    return ("installed with `pip install --user`, which `exoma update` cannot update; run: "
+            + "; then ".join(user_site_update_steps()))
 
 
 def update_descriptor() -> dict:

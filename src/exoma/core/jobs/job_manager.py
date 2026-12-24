@@ -1583,6 +1583,44 @@ class JobManager:
                     blockers[path.stem] = reason
         return blockers
 
+    def describe_update_blockers(self, blockers: dict) -> list[str]:
+        """One line per blocker: what it is, where it runs, and what clears it.
+
+        Read again rather than carried by `update_job_blockers`, whose `{id: reason}` other
+        callers count. A record that vanished in between is described by its reason alone.
+        """
+        records: dict[str, dict] = {}
+        for path, record, error in self.admission_records():
+            if error:
+                continue
+            if path.parent == self.lock_dir:
+                records.setdefault(str(record.get("job_id") or path.name), record)
+            else:
+                records[path.stem] = record  # the job says more than its lock
+        lines = []
+        for blocker, reason in blockers.items():
+            job = records.get(blocker) or {}
+            facts = [str(job[key]) for key in ("command", "work_dir") if job.get(key)]
+            if job.get("status"):
+                since = job.get("started_at") or job.get("created_at")
+                facts.append(str(job["status"]) + (f" since {since}" if since else ""))
+            lines.append(f"{blocker}: {', '.join([*facts, str(reason)])}; {self._blocker_advice(job)}")
+        return lines
+
+    def _blocker_advice(self, job: dict) -> str:
+        states = {
+            self.admission_process_state(job, prefix)
+            for prefix in ("worker", "launcher") if job.get(prefix + "_pid") is not None
+        }
+        if job.get("status") in {"pending", "running", "recovering"}:
+            if "alive" in states:
+                return "wait for it to finish"
+            if "unknown" in states:
+                return "wait for it to finish; if it already has, inspect it with `exoma jobs clean-stale --dry-run`"
+        if "verify_checkpoint" in job:
+            return "collect its verification result"
+        return "inspect it with `exoma jobs clean-stale --dry-run`"
+
     @staticmethod
     def _startup_retired(job):
         return (isinstance(job, dict) and job.get("status") == "failed"

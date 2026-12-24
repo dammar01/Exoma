@@ -19,6 +19,7 @@ from exoma.utils.osutil import agent_home, run_bounded
 
 STAGE_TIMEOUT_SECONDS = 900
 HEARTBEAT_SECONDS = 15
+REFUSAL_FILE = "last_refusal.json"
 IS_WINDOWS = os.name == "nt"
 
 
@@ -169,6 +170,59 @@ def main(argv: list[str] | None = None) -> int:
         return 130
 
 
+def _record_refusal(manager: str | None, reason: str, next_steps: list[str] | None = None) -> None:
+    """Keep the last refused attempt for `--status`. Best effort: it never changes the outcome.
+
+    A file of its own. `latest.json` names the last ADMITTED operation, which a refusal must
+    not replace.
+    """
+    from exoma import _update_worker as worker
+    from exoma.update_metadata import distribution_info
+    try:
+        root = _update_root()
+        if worker.inside(root.resolve(), sys.prefix):
+            return
+        folder = root / worker.installation_key(sys.prefix, worker.platform_api().user())
+        folder.mkdir(parents=True, exist_ok=True)
+        worker.atomic_json(folder / REFUSAL_FILE, {
+            "refused_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "manager": manager,
+            "reason": reason, "next_steps": next_steps or [], "package_changed": False,
+            "installed": distribution_info()["installed"]})
+    except Exception:  # noqa: BLE001 — the refusal itself is already on the terminal
+        pass
+
+
+def _last_refusal(folder: Path) -> dict | None:
+    """The recorded refusal, or None once another version is installed: it was updated since."""
+    from exoma import _update_worker as worker
+    from exoma.update_metadata import distribution_info
+    try:
+        refusal = worker.read_json(folder / REFUSAL_FILE)
+    except (OSError, ValueError):
+        return None
+    return refusal if refusal.get("installed") == distribution_info()["installed"] else None
+
+
+def _refuse_preflight(reason: str) -> int:
+    print(f"[UPDATE] {reason}", file=sys.stderr)
+    _record_refusal(None, reason)
+    return 1
+
+
+def _refuse_user_site(workspace: Path | None) -> int:
+    steps = install_method.user_site_update_steps()
+    if workspace:
+        steps.append(install_method.shell_line(["exoma", "upgrade", "--work-dir", str(workspace)]))
+    reason = "this Exoma was installed with `pip install --user`, which exoma update cannot update"
+    print(f"[UPDATE] refused: {reason}; package unchanged. Run, in this order:", file=sys.stderr)
+    for step in steps:
+        print(f"  {step}", file=sys.stderr)
+    if steps[0].startswith("& "):
+        print("  (PowerShell; in cmd.exe leave out the leading &)", file=sys.stderr)
+    _record_refusal("pip", reason, steps)
+    return 1
+
+
 def _update(args: argparse.Namespace) -> int:
     cwd = Path.cwd().resolve()
     print("[UPDATE] preflight: checking workspace and active jobs", flush=True)
@@ -176,43 +230,46 @@ def _update(args: argparse.Namespace) -> int:
     if workspace:
         config = workspace / ".workflow" / "config.json"
         if not config.is_file():
-            print(f"[UPDATE] {workspace} has .workflow/ but no config.json file; "
-                  "restore the workspace config before updating", file=sys.stderr)
-            return 1
+            return _refuse_preflight(f"{workspace} has .workflow/ but no config.json file; "
+                                     "restore the workspace config before updating")
         from exoma.core.workspace.workspace_paths import read_json_file
 
         try:
             workspace_config = read_json_file(config)
         except (OSError, ValueError) as exc:
-            print(f"[UPDATE] invalid workspace config {config}: {exc}; package unchanged", file=sys.stderr)
-            return 1
+            return _refuse_preflight(f"invalid workspace config {config}: {exc}; package unchanged")
         if "runtime" in workspace_config and not isinstance(workspace_config["runtime"], dict):
-            print(f"[UPDATE] workspace config runtime must be an object: {config}; package unchanged",
-                  file=sys.stderr)
-            return 1
+            return _refuse_preflight(f"workspace config runtime must be an object: {config}; package unchanged")
+        from exoma.core.jobs.job_manager import JobManager
         from exoma.core.runtime.upgrade import active_jobs_for_workspace
 
         try:
             active = active_jobs_for_workspace(workspace)
         except (ValueError, OSError) as exc:
             cause = exc.__cause__ or exc
-            print(f"[UPDATE] workspace admission refused: {exc}; "
-                  f"{type(cause).__name__}: {cause}; package unchanged. "
-                  "Inspect job/cleanup records and confirm cleanup before retrying.", file=sys.stderr)
-            return 1
+            return _refuse_preflight(f"workspace admission refused: {exc}; "
+                                     f"{type(cause).__name__}: {cause}; package unchanged. "
+                                     "Inspect job/cleanup records and confirm cleanup before retrying.")
         if active:
-            print(f"[UPDATE] {len(active)} active job(s) in {workspace}; finish them before updating",
-                  file=sys.stderr)
-            return 1
+            jobs = JobManager()
+            reasons = jobs.update_job_blockers()
+            ids = [str(job.get("job_id")) for job in active]
+            return _refuse_preflight(
+                f"{len(active)} job(s) in {workspace} block the update; package unchanged:\n  "
+                + "\n  ".join(jobs.describe_update_blockers(
+                    {job_id: reasons.get(job_id, "job is active or cleanup is unconfirmed") for job_id in ids})))
     print(f"[UPDATE] detecting package manager ({args.manager}; "
           f"uv detection limit {install_method.DETECTION_TIMEOUT_SECONDS}s)", flush=True)
     try:
         manager, package = _package_command(args.manager)
     except (OSError, ValueError) as exc:
         print(f"[UPDATE] cannot choose package manager: {exc}", file=sys.stderr)
+        _record_refusal(None, f"cannot choose package manager: {exc}")
         return 2
 
     print(f"[UPDATE] manager: {manager}; workspace: {workspace or 'none'}", flush=True)
+    if manager == "pip" and install_method.user_site_install():
+        return _refuse_user_site(workspace)
     return _handoff(manager, package, cwd, args.timeout)
 
 
@@ -235,13 +292,27 @@ def _status() -> int:
         api = worker.platform_api()
         key = worker.installation_key(sys.prefix, api.user())
         root = _update_root() / key
-        latest = worker.read_json(root / "latest.json")["operation_id"]
+        refusal = _last_refusal(root)
+        try:
+            latest = worker.read_json(root / "latest.json")["operation_id"]
+        except FileNotFoundError:
+            if refusal is None:
+                print("[UPDATE] status unavailable/unknown: no update of this installation has been recorded",
+                      file=sys.stderr)
+            else:
+                print(json.dumps({"status_scope": "last_refused_attempt", "last_refusal": refusal,
+                                  "status_notice": "No update of this installation has been admitted. "
+                                                   "The last attempt was refused before the package changed."},
+                                 indent=2))
+            return 4
         if not isinstance(latest, str) or not re.fullmatch(r"[a-f0-9]{32}", latest):
             raise ValueError("invalid operation ID")
         state, code = worker.outcome(root / latest, key)
         state.update(status_scope="last_published_operation", status_notice=(
             "This is the last update admitted by preflight, not necessarily the last attempted command. "
             "Preflight refusals do not replace an active update. Inspect the refusing command's error and any printed log directory."))
+        if refusal is not None:
+            state["last_refusal"] = refusal
         print(json.dumps(state, indent=2))
         return code
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
@@ -280,8 +351,8 @@ def _handoff(manager: str, package: list[str], cwd: Path, timeout: float) -> int
         jobs = JobManager()
         blockers = jobs.update_job_blockers()
         if blockers:
-            raise ValueError("active Exoma jobs or unresolved records in this user store: " +
-                             ", ".join(blockers) + "; collect pending verification results and run exoma jobs clean-stale for stale jobs")
+            raise ValueError("active Exoma jobs or unresolved records in this user store:\n  " +
+                             "\n  ".join(jobs.describe_update_blockers(blockers)))
         descriptor = install_method.update_descriptor()
         api = worker.platform_api()
         key = worker.installation_key(descriptor["prefix"], api.user())
@@ -337,6 +408,10 @@ def _handoff(manager: str, package: list[str], cwd: Path, timeout: float) -> int
         committed = True
         worker.atomic_json(operation / "commit.json", {"token": token})
         _wait_for_handshake(operation, "accepted.json", token, proc, worker.HANDSHAKE_SECONDS)
+        try:
+            (operation.parent / REFUSAL_FILE).unlink(missing_ok=True)  # superseded by this one
+        except OSError:
+            pass
         print(f"[UPDATE] accepted; not complete. Operation: {operation_id}", flush=True)
         print(f"[UPDATE] state: {operation / 'state.json'}", flush=True)
         print(f"[UPDATE] logs: {operation}", flush=True)
@@ -355,6 +430,8 @@ def _handoff(manager: str, package: list[str], cwd: Path, timeout: float) -> int
                 pass
         outcome = "handoff outcome unknown; inspect state before retrying" if committed else "handoff refused before package mutation"
         print(f"[UPDATE] {outcome}: {exc}", file=sys.stderr, flush=True)
+        if not committed:
+            _record_refusal(manager, str(exc) or type(exc).__name__)
         if operation:
             print(f"[UPDATE] logs/state: {operation}", file=sys.stderr)
             if not committed:

@@ -188,7 +188,7 @@ exoma install --uninstall --apply         # remove, with a receipt (can be rolle
 exoma update                              # update package, global config, and current workspace
 exoma update --timeout 1800               # allow up to 1800 seconds for each child step
 exoma update --check                      # read-only installed/latest public metadata
-exoma update --status                     # last admitted update result, offline
+exoma update --status                     # last admitted update result and last refusal, offline
 ```
 
 `exoma update` detects the manager of the environment Exoma runs in: a uv tool installation
@@ -205,6 +205,15 @@ If that directory has a missing, unreadable, or malformed `config.json`, update 
 changing the package. A later install or check failure reports an incomplete update and names
 any new global install receipt for an explicit rollback; workspace changes are outside it.
 
+A `pip install --user` Exoma in a system Python is refused before the handoff, and the package
+stays unchanged. Its files are outside the target the worker replaces, and the worker's isolated
+interpreter does not read the user site. The refusal prints the commands to run instead
+(`<python> -m pip install --user --upgrade exoma`, `exoma install --no-input`,
+`exoma install --check`, and `exoma upgrade` for the current workspace); `exoma install --check`
+(`self-update: UNAVAILABLE`, status unaffected) and doctor (`checks.self_update`) say so ahead
+of time. When jobs block the update, each is listed with its command, workspace, status, reason
+and what clears it.
+
 `exoma update` uses the same asynchronous handoff on Windows, Linux and macOS.
 A verified Python runtime and immutable worker snapshot outside the target installation
 own one operation: preflight/reservation, READY/COMMIT/ACCEPTED, caller exit, package,
@@ -219,6 +228,11 @@ for completion without reopening the target executable. `cancel_argv` records an
 cancellation request; interrupting observation merely stops observing. Terminal observer
 codes are 0 succeeded, 1 failed, 4 unknown, and 130 confirmed cancellation; arguments use 2.
 After replacement, `exoma update --status` reads the last admitted operation offline.
+An attempt refused before admission is kept apart, in `last_refusal.json` (`refused_at`,
+`installed`, `manager`, `reason`, `next_steps`), until a later update is accepted or another
+version is installed: `--status` adds it as
+`last_refusal` to an admitted operation's result, or reports it alone with
+`status_scope: last_refused_attempt` and exit 4 when no update was ever admitted.
 Unacknowledged COMMIT, stale helpers and cleanup-pending state must not imply success.
 Never replay an uncertain package stage automatically.
 

@@ -170,7 +170,9 @@ an uv tool, `pipx upgrade exoma` when it runs from a pipx environment, or
 `python -m pip install --upgrade exoma` in its current Python environment otherwise.
 `--manager uv`, `--manager pipx` or `--manager pip` selects a manager explicitly; `uv` and
 `pipx` are accepted only when the running Exoma belongs to that installation. When pip refuses
-an externally managed Python (PEP 668), the update stops and points to pipx or uv. The update
+an externally managed Python (PEP 668), the update stops and points to pipx or uv. An Exoma
+installed with `pip install --user` into a system Python cannot update itself: the update stops
+before changing anything and prints the commands to run instead. The update
 stays in the running Python: under Python 3.10 the package manager cannot install a release
 that requires 3.11+, and what it reports instead depends on the manager. Moving to such a
 release means installing Exoma under Python 3.11+ (see the troubleshooting table below). The command then runs
@@ -213,6 +215,11 @@ for completion without reopening the target executable. `cancel_argv` records an
 cancellation request; interrupting observation merely stops observing. Terminal observer
 codes are 0 succeeded, 1 failed, 4 unknown, and 130 confirmed cancellation; arguments use 2.
 After replacement, `exoma update --status` reads the last admitted operation offline.
+An attempt refused before admission is kept apart, in `last_refusal.json` (`refused_at`,
+`installed`, `manager`, `reason`, `next_steps`), until a later update is accepted or another
+version is installed: `--status` adds it as
+`last_refusal` to an admitted operation's result, or reports it alone with
+`status_scope: last_refused_attempt` and exit 4 when no update was ever admitted.
 Unacknowledged COMMIT, stale helpers and cleanup-pending state must not imply success.
 Never replay an uncertain package stage automatically.
 

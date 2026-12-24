@@ -25,6 +25,11 @@ for completion without reopening the target executable. `cancel_argv` records an
 cancellation request; interrupting observation merely stops observing. Terminal observer
 codes are 0 succeeded, 1 failed, 4 unknown, and 130 confirmed cancellation; arguments use 2.
 After replacement, `exoma update --status` reads the last admitted operation offline.
+An attempt refused before admission is kept apart, in `last_refusal.json` (`refused_at`,
+`installed`, `manager`, `reason`, `next_steps`), until a later update is accepted or another
+version is installed: `--status` adds it as
+`last_refusal` to an admitted operation's result, or reports it alone with
+`status_scope: last_refused_attempt` and exit 4 when no update was ever admitted.
 Unacknowledged COMMIT, stale helpers and cleanup-pending state must not imply success.
 Never replay an uncertain package stage automatically.
 
