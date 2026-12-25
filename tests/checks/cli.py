@@ -31,7 +31,32 @@ def _run_cli(*args: str) -> subprocess.CompletedProcess:
     )
 
 
+def _check_command_help() -> None:
+    for spelling in (("doctor", "--help"), ("--command", "doctor", "-h"), ("-c", "doctor", "--help")):
+        shown = _run_cli(*spelling)
+        assert_true(shown.returncode == 0 and "usage: exoma doctor" in shown.stdout,
+                    f"{spelling} shows doctor's help: {shown.stdout[:200]!r}")
+        assert_true("--work-dir" in shown.stdout and "--job-id" not in shown.stdout
+                    and "--poll-interval" not in shown.stdout, f"{spelling} lists doctor's options only")
+    explore = _run_cli("explore", "--help").stdout
+    assert_true("--prompt" in explore and "--job-id" not in explore, "explore lists the prompt options")
+    init = _run_cli("init", "--help").stdout
+    assert_true("--host" in init and "--model" not in init, "init lists --host")
+    submit = _run_cli("submit", "--help")
+    assert_true(submit.returncode == 0 and "Runtime command" in submit.stdout and "--job-command" in submit.stdout,
+                "a runtime command keeps full help")
+    overview = _run_cli("--help").stdout
+    assert_true("facts" in overview, "facts is listed")
+
+    from exoma import cli_help
+
+    assert_true(set(cli_help.COMMAND_HELP) <= set(main.COMMANDS), "every described command exists")
+    value = _run_cli("status", "--job-id", "none", "--prompt=--help")
+    assert_true(json.loads(value.stdout)["status"] == "not_found", "--help inside a value is not a help request")
+
+
 def _test_cli_script_reaches_its_exit_code() -> None:
+    _check_command_help()
     # `status` for a job that does not exist: no provider, no workspace write, and it still
     # travels the full print-then-exit path at the bottom of the `__main__` block.
     proc = _run_cli("--command", "status", "--job-id", "job_cli_probe_does_not_exist")
