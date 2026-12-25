@@ -762,8 +762,8 @@ def _provider_selection_static(temp_root: Path, workflow_dir: Path, config_file:
         f"both shipped providers must be offered: {sorted(listed)}",
     )
     assert_true(
-        all(entry["models"] for entry in listed.values()),
-        "every provider must offer at least one model, or the picker has nothing to show",
+        all(entry["models"] for name, entry in listed.items() if name != "omp"),
+        "every provider except live-only omp must offer at least one static model",
     )
     assert_true(
         all(

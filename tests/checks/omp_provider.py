@@ -1,0 +1,153 @@
+"""Deterministic OMP 19.4.9 print-protocol and read-only delegation regressions."""
+
+import json
+import os
+import sys
+import tempfile
+from pathlib import Path
+from unittest.mock import patch
+
+from exoma.adapters.contract.registry import resolve_adapter
+from exoma.adapters.shared.stream import StreamTracker
+from exoma.config.providers import provider_boundary
+from exoma.config.verification_policy import render_verification_routing
+from exoma.core.provider import model_catalog, provider_select
+from tests.checks.support import assert_true
+
+_SESSION = "019febbb-012d-7710-83c8-5a59d3c6d7ed"
+
+
+def _message(text="answer", **fields):
+    return {"role": "assistant", "content": [{"type": "text", "text": text}],
+            "stopReason": "stop", "usage": {"input": 10, "cacheRead": 20, "cacheWrite": 3,
+                                             "output": 7, "reasoningTokens": 2}, **fields}
+
+
+def _stream(message=None, terminal=True, session=True):
+    message = message or _message()
+    events = [{"type": "session", "id": _SESSION}] if session else []
+    events.extend([{"type": "message_end", "message": message},
+                   {"type": "turn_end", "message": message, "toolResults": []},
+                   {"type": "agent_end", "isTerminal": terminal, "yielded": True, "messages": [message]}])
+    return "\n".join(json.dumps(event) for event in events) + "\n"
+
+
+def _outcome(stdout, **overrides):
+    return {"stdout": stdout, "stderr": "", "returncode": 0, "duration_seconds": 0.01,
+            "idle_seconds": 0, "timed_out": False, "kill": None, "output_complete": True, **overrides}
+
+
+def _test_omp_provider():
+    with tempfile.TemporaryDirectory(prefix="omp-provider-") as tmp, \
+            patch("exoma.adapters.providers.omp_adapter.read_version", return_value="omp v19.4.9"), \
+            patch("exoma.adapters.providers.omp_adapter.osutil.resolve_exe", side_effect=lambda value: value):
+        adapter = resolve_adapter("omp")
+        adapter.command = "omp.exe" if os.name == "nt" else "omp"
+        adapter.effort = "high"
+        adapter.poll_interval = 0.01
+        model = "example/test-model"
+        session = {}
+        observed = []
+        adapter.on_session_created = observed.append
+        captured = []
+
+        def capture(args, prompt, cwd, timeout, phase, on_session):
+            captured.append((args, prompt, cwd))
+            on_session(_SESSION)
+            return _outcome(_stream(_message("[EVIDENCE]\ngrounded: src/demo.py:1\n[DIGEST]\nsummary: found")))
+
+        with patch.object(adapter, "_popen_capture", side_effect=capture):
+            result = adapter.run("question\nwith quoted \"data\" & | % !", session, model=model, work_dir=tmp)
+            resumed = adapter.run("follow-up", session, model=model, work_dir=tmp)
+        assert_true(result["ok"] and resumed["ok"] and "[DIGEST]" in result["content"], "OMP completed evidence reaches caller")
+        assert_true(session["provider_session_id"] == _SESSION and observed == [_SESSION], "OMP session persists once and resumes")
+        assert_true(resumed["meta"]["resumed"] and not resumed["meta"]["thread_changed"], "resume metadata retains provider identity")
+        for index, (args, prompt, cwd) in enumerate(captured):
+            for flag in ("--no-tools", "--no-extensions", "--no-skills", "--no-rules", "--no-context-files", "--no-lsp", "--no-pty", "--no-title", "--no-prewalk", "--offline"):
+                assert_true(flag in args, f"{flag} must protect fresh AND resumed OMP calls")
+            assert_true(args[args.index("--tools") + 1] == "read,grep,glob", "No shell/edit/eval/task delegation tool")
+            assert_true(args[args.index("--thinking") + 1] == "high" and args[args.index("--model") + 1] == model, "OMP model and effort flags")
+            assert_true(prompt not in args and "-" not in args and cwd == str(Path(tmp).resolve()), "OMP prompt is stdin, not argv or '-' placeholder")
+            assert_true(("--session-id" in args) if index == 0 else args[args.index("--resume") + 1] == _SESSION, "fresh explicit identity and exact resume")
+            contract = args[args.index("--append-system-prompt") + 1]
+            assert_true(render_verification_routing() in contract and all("{{" not in arg for arg in args),
+                        "fresh and resumed OMP calls receive rendered verification policy, not a template")
+            overlay = json.loads(Path(args[args.index("--config") + 1]).read_text(encoding="utf-8"))
+            assert_true(overlay["retry"]["modelFallback"] is False and overlay["retry"]["enabled"] is False
+                        and overlay["advisor"]["enabled"] is False, "ambient advisor/retry/provider fallback disabled")
+        assert_true(provider_boundary("omp") == {"reads": "unbounded", "writes": "denied"}, "Tool restriction must not claim secret-read sandbox")
+
+        usage = adapter.extract_usage(_stream())
+        assert_true(usage == {"input_tokens": 33, "output_tokens": 7, "cached_input_tokens": 20, "reasoning_tokens": 2}, "cache buckets included once; repeated turn/agent payloads not billed again")
+        two = _stream() + json.dumps({"type": "message_end", "message": _message("second")}) + "\n"
+        assert_true(adapter.extract_usage(two)["input_tokens"] == 66, "all assistant requests counted across tool turns")
+        assert_true(adapter.extract_usage(_stream(_message(usage={}))) is None, "unreported usage is unknown, not zero")
+        assert_true(adapter.clean_output(_stream(_message(content=[{"type": "thinking", "thinking": "private"}, {"type": "text", "text": "answer"}]))) == "answer", "thinking and tools cannot leak into evidence")
+        assert_true(adapter.extract_session_id('{"type":"tool_execution_end","id":"'+_SESSION+'"}') is None, "unrelated event ID cannot become resumable OMP identity")
+        assert_true(adapter.clean_output("plain text fallback") == "", "non-protocol text is not accepted as completed evidence")
+
+        cases = [
+            (_outcome(_stream(_message(stopReason="error", errorStatus=429, errorMessage="quota reached"))), "rate_limited"),
+            (_outcome(_stream(_message(stopReason="error", errorStatus=403, errorMessage="unauthorized"))), "permission_denied"),
+            (_outcome(_stream(_message(stopReason="aborted", errorMessage="cancelled"))), "unknown"),
+            (_outcome(_stream(), returncode=1, stderr="connection reset"), "streaming_failed"),
+            (_outcome(_stream(), returncode=1, stderr="rate limit reached"), "rate_limited"),
+            (_outcome(_stream(), returncode=2, stderr="bad CLI arguments"), "unknown"),
+            (_outcome(_stream(), timed_out=True), "timeout"),
+            (_outcome(_stream(), output_complete=False), "streaming_failed"),
+            (_outcome(_stream(terminal=False)), "streaming_failed"),
+            (_outcome(_stream(session=False)), "session_capture_failed"),
+            (_outcome(_stream(_message(""))), "empty_output"),
+            (_outcome(_stream(_message(stopReason="length"))), "task_truncated"),
+        ]
+        for outcome, expected in cases:
+            with patch.object(adapter, "_popen_capture", return_value=outcome):
+                failure = adapter.run("question", {}, model=model, work_dir=tmp)
+            assert_true(not failure["ok"] and failure["meta"]["error_type"] == expected, f"OMP failure {expected}: {failure}")
+        with patch.object(adapter, "_popen_capture", side_effect=FileNotFoundError("missing")):
+            assert_true(adapter.run("question", {}, model=model, work_dir=tmp)["meta"]["error_type"] == "command_not_found", "missing omp cannot fall back to another provider")
+        with patch.object(adapter, "_popen_capture") as process:
+            assert_true(adapter.run("question", {}, work_dir=tmp)["meta"]["error_type"] == "model_unset", "unset model must not select ambient defaults")
+            adapter.effort = "ultra"
+            assert_true(adapter.run("question", {}, model=model, work_dir=tmp)["meta"]["error_type"] == "invalid_provider_selection", "invalid OMP thinking level refused before spawn")
+            assert_true(not process.called, "invalid configuration cannot invoke provider")
+        adapter.effort = None
+
+        # Real bounded transport, synthetic child: prove live session callback, stdin,
+        # usage and heartbeat parsing without network, credentials or a real OMP run.
+        script = "import sys; p=sys.stdin.read(); print(" + repr(_stream()) + ", end='')"
+        live = []
+        outcome = adapter._popen_capture([sys.executable, "-c", script], "small prompt", tmp, 3, "agent", live.append)
+        assert_true(outcome["returncode"] == 0 and live == [_SESSION], "live OMP header captured by inherited transport")
+        assert_true(adapter.last_call_meta["provider_usage"] == usage and adapter.last_call_meta["semantic_progress_supported"], "OMP usage and semantic telemetry survive transport")
+
+        now = [0]
+        tracker = StreamTracker("omp", tmp, clock=lambda: now[0])
+        tracker.feed("stdout", json.dumps({"type": "session", "id": _SESSION}) + "\n")
+        now[0] = 5
+        tracker.feed("stdout", json.dumps({"type": "auto_retry_start", "errorMessage": "rate limit"}) + "\n")
+        assert_true(tracker.snapshot()["work_events"] == 0 and tracker.snapshot()["work_idle_seconds"] == 5, "retry is not semantic work")
+        tracker.feed("stdout", json.dumps({"type": "message_update", "assistantMessageEvent": {"type": "text_delta", "delta": "answer"}}) + "\n")
+        assert_true(tracker.snapshot()["work_events"] == 1, "text delta advances OMP work")
+        tracker.close()
+
+        rows = {"models": [{"selector": model, "thinking": ["low", "high"]}, {"selector": "example/plain", "thinking": None}]}
+        with patch.object(model_catalog, "_run_list", return_value=json.dumps(rows)) as listing:
+            entries = model_catalog._read_omp()
+        assert_true(entries == [{"id": model, "efforts": ("off", "low", "high", "auto")}, {"id": "example/plain", "efforts": ()}], "OMP live catalog uses actual selectors and thinking ladder")
+        assert_true(listing.call_args.args == ("omp", ["models", "--json", "--no-extensions"]), "catalog cannot load providers unavailable to delegated session")
+        with patch.object(model_catalog, "_live", return_value=(entries, "live")):
+            applied = provider_select.run(Path(tmp), "omp|" + model + "|high")
+        config = json.loads((Path(tmp) / ".workflow" / "second_agent.json").read_text(encoding="utf-8"))
+        assert_true(applied["ok"] and config["provider"] == "omp" and config["effort"] == "high"
+                    and config["provider_agent"] is None, "OMP provider picker writes coherent selection")
+        path = Path(tmp) / ".workflow" / "second_agent.json"
+        before = path.read_bytes()
+        with patch.object(model_catalog, "LIVE_ENABLED", False):
+            for payload in ("omp", "omp|   |high", "omp||low|explore=example/model"):
+                refused = provider_select.run(Path(tmp), payload)
+                assert_true(not refused["ok"] and refused["meta"]["error_type"] == "invalid_provider_selection"
+                            and path.read_bytes() == before, "a missing OMP model cannot overwrite an existing selection")
+            manual = provider_select.run(Path(tmp), "omp example/manual")
+            assert_true(manual["ok"] and json.loads(path.read_text(encoding="utf-8"))["default_model"] == "example/manual",
+                        "a typed model is saved even when OMP discovery is empty")

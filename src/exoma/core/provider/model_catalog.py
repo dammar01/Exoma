@@ -42,7 +42,7 @@ import re
 import time
 from pathlib import Path
 
-from exoma.config.providers import provider_command_default, provider_models
+from exoma.config.providers import OMP_THINKING_LEVELS, provider_command_default, provider_models
 from exoma.config.settings import getenv
 from exoma.core.workspace.workspace_paths import atomic_write_text
 from exoma.utils import osutil
@@ -343,7 +343,35 @@ def _read_agy() -> list[dict]:
     return entries
 
 
-_READERS = {"opencode": _read_opencode, "codex": _read_codex, "agy": _read_agy}
+def _read_omp() -> list[dict]:
+    """OMP 19.4.9 models-cli.ts: {models:[{selector,thinking:[effort]|null}]}.
+
+    Exclude extension-provided models: delegated calls intentionally load no extensions.
+    The CLI itself accepts off/auto in addition to the model's concrete effort ladder.
+    """
+    listed = _run_list("omp", ["models", "--json", "--no-extensions"])
+    if not listed:
+        return []
+    try:
+        data = json.loads(listed)
+    except ValueError:
+        return []
+    entries = []
+    for row in data.get("models", ()) if isinstance(data, dict) else ():
+        if not isinstance(row, dict) or row.get("kind", "chat") != "chat":
+            continue
+        selector = row.get("selector")
+        if not isinstance(selector, str) or "/" not in selector:
+            continue
+        thinking = row.get("thinking")
+        efforts = ()
+        if isinstance(thinking, list) and thinking:
+            efforts = tuple(level for level in OMP_THINKING_LEVELS if level in {"off", "auto"} or level in thinking)
+        entries.append({"id": selector, "efforts": efforts})
+    return entries
+
+
+_READERS = {"opencode": _read_opencode, "codex": _read_codex, "agy": _read_agy, "omp": _read_omp}
 
 
 # ------------------------------------------------------------------ cache

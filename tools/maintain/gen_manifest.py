@@ -25,7 +25,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO_ROOT))
 sys.path.insert(0, str(REPO_ROOT / "src"))
 
-from exoma.config.providers import PROVIDER_BUNDLES  # noqa: E402
+from exoma.config.providers import OMP_OVERLAY, PROVIDER_BUNDLES  # noqa: E402
 
 DIST_DIR = REPO_ROOT / "src" / "exoma" / "_bundle"
 DIST_CONFIG = DIST_DIR / "config"
@@ -140,6 +140,8 @@ def _dist_files() -> list[str]:
             entry = bundle.get(key)
             if entry and (DIST_CONFIG / "providers" / name / entry[0]).is_file():
                 paths.append(f"providers/{name}/{entry[0]}")
+    # Required by --config directly from the package, never merged into user settings.
+    paths.append(f"providers/omp/{OMP_OVERLAY}")
     return paths
 
 

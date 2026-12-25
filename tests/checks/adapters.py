@@ -21,7 +21,7 @@ import os
 import re
 from pathlib import Path
 
-from exoma.adapters.providers import agy_adapter, codex_adapter, opencode_adapter
+from exoma.adapters.providers import agy_adapter, codex_adapter, omp_adapter, opencode_adapter
 from exoma.core.evidence.contract import ERROR_TYPES
 from tests.checks.support import assert_true
 
@@ -33,6 +33,7 @@ _ADAPTERS = (
     ("opencode", opencode_adapter),
     ("codex", codex_adapter),
     ("agy", agy_adapter),
+    ("omp", omp_adapter),
 )
 
 
@@ -93,13 +94,13 @@ def _test_adapter_error_normalization() -> None:
 
         shapes[name] = (tuple(sorted(error.keys())), tuple(sorted(ok.keys())))
 
-    # --- the three must agree on shape, not merely each be self-consistent -----------
+    # --- every adapter must agree on shape, not merely each be self-consistent -------
     reference = shapes["opencode"]
-    for name in ("codex", "agy"):
+    for name in ("codex", "agy", "omp"):
         assert_true(
             shapes[name] == reference,
             f"{name} returns a different payload shape than opencode "
-            f"({shapes[name]} vs {reference}) — the executor consumes all three through "
+            f"({shapes[name]} vs {reference}) — the executor consumes all of them through "
             "one code path, so a key present for one provider and absent for another is "
             "a branch nobody wrote",
         )
@@ -134,7 +135,7 @@ def _check_bootstrap_failures() -> None:
 
 
 def _test_adapter_redaction_is_shared() -> None:
-    """All three must resolve to the SAME function object, not three equal ones.
+    """All adapters must resolve to the SAME function object, not equal copies.
 
     Asserting behaviour alone would pass again the moment someone re-copies the helper
     and then edits one copy — which is exactly how the original divergence appeared.
@@ -146,7 +147,7 @@ def _test_adapter_redaction_is_shared() -> None:
         assert_true(
             module.make_error is redaction.make_error,
             f"{name}.make_error is a local copy rather than adapters.shared.redaction.make_error; "
-            "three copies of one rule is the shape the divergence grew in",
+            "per-adapter copies of one rule is the shape the divergence grew in",
         )
         assert_true(
             module.make_ok is redaction.make_ok,
@@ -225,17 +226,19 @@ def _check_transport_boundaries() -> None:
                 "stdin write/close must not bypass the supervising deadline")
 
     for module, cls in ((codex_adapter, codex_adapter.CodexAdapter),
+                        (omp_adapter, omp_adapter.OmpAdapter),
                         (opencode_adapter, opencode_adapter.OpenCodeAdapter),
                         (agy_adapter, agy_adapter.AgyAdapter)):
         adapter = cls()
         adapter.poll_interval = 0.05
+        transport = codex_adapter if module is omp_adapter else module
         def capture(args, timeout=5):
-            if module is codex_adapter:
+            if module in (codex_adapter, omp_adapter):
                 return adapter._popen_capture(args, "", None, timeout, "probe", None)
             if module is opencode_adapter:
                 return adapter._popen_capture(args, os.environ.copy(), None, timeout, "probe")
             return adapter._popen_capture(args, None, timeout, "probe", None)
-        with patch.object(module, "MAX_CAPTURE_CHARS", 4096):
+        with patch.object(transport, "MAX_CAPTURE_CHARS", 4096):
             out = capture([sys.executable, "-c", "print('x' * 50000, end='')"])
         assert_true(len(out["stdout"]) < 4300 and adapter.last_call_meta["capture_truncated"],
                     f"{module.__name__}: a single line must obey the capture bound")
@@ -245,7 +248,7 @@ def _check_transport_boundaries() -> None:
             child = original_popen(*args, **kwargs)
             children.append(child)
             return child
-        with patch.object(module.subprocess, "Popen", side_effect=spawn), \
+        with patch.object(transport.subprocess, "Popen", side_effect=spawn), \
                 patch.object(adapter, "_tick", side_effect=KeyboardInterrupt):
             try:
                 capture([sys.executable, "-c", "import time; time.sleep(60)"])

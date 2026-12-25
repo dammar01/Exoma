@@ -42,6 +42,8 @@ The reply carries `meta.providers[]` (`name`, `installed`, `detail`, `models[] {
    enforced read boundary is `opencode`'s. This is a warning, not a refusal of the menu: the
    choice is the user's, confirmed in STEP 2c.
 2. **Model** — options from the chosen provider's `models[]` (at most 20, already newest first).
+   For omp, a model is required. If the list is empty, ask for a model ID as free text
+   (for example `provider/model`); do not apply a blank answer or invent a default.
    The FIRST option = `newest`, label ending in " (Recommended)" — the newest model the provider's
    CLI offers now (opencode/agy: the newest in the model family currently in use). Still ask;
    do not write it directly.
@@ -86,7 +88,8 @@ opencode, or any provider whose `boundary_warning` is null → skip this step.
     bash '<work_dir>/.workflow/run.sh' provider{{MAIN_HOST_OPTION}} --session '<MAIN_SESSION_ID>' --task '<provider>|<model>|<effort>|<routes>'
 
 Separator `|` — not `/`, because opencode model ids contain `/`.
-An empty model or effort → that field is cleared. For opencode, an empty model is REFUSED at
+An empty effort clears it. An empty model is refused for omp and cleared otherwise.
+For opencode, an empty model is REFUSED at
 call time (`model_unset`): without `-m`, opencode uses the model last used on this machine.
 
 The `<routes>` field:
