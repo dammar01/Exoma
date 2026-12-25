@@ -31,39 +31,7 @@ def _run_cli(*args: str) -> subprocess.CompletedProcess:
     )
 
 
-def _check_doctor_text() -> None:
-    import io
-    from unittest.mock import patch
-
-    from exoma.core.audit.diagnostics import doctor_text
-
-    meta = {"status": "NOT_READY", "issues": ["a is missing"], "recommended_fixes": ["Run init first", "line one\nline two"],
-            "doctor_report": None, "project_root": "/p"}
-    assert_true(doctor_text({"ok": False, "meta": meta}) == (
-        "NOT_READY  /p\n\nIssues\n  - a is missing\n\nRecommended fixes\n  1. Run init first\n  2. line one\n     line two\n"),
-        doctor_text({"ok": False, "meta": meta}))
-    ready = {**meta, "status": "READY", "issues": [], "recommended_fixes": [], "doctor_report": "/p/doctor.json"}
-    assert_true(doctor_text({"ok": True, "meta": ready}) == "READY  /p\n\nFull report: /p/doctor.json\n", "no empty headings")
-
-    class Terminal(io.StringIO):
-        def isatty(self) -> bool:
-            return True
-
-    def shown(stream, *extra: str) -> str:
-        with patch.object(main, "run", return_value={"ok": False, "content": "x", "meta": meta}), patch.object(sys, "stdout", stream):
-            try:
-                main.main(["doctor", *extra])
-            except SystemExit as exc:
-                assert_true(exc.code == 1, f"NOT_READY exits 1, got {exc.code}")
-        return stream.getvalue()
-
-    assert_true(shown(Terminal()).startswith("NOT_READY  /p"), "a terminal gets text")
-    for stream, extra in ((io.StringIO(), ()), (Terminal(), ("--pretty",))):
-        assert_true(json.loads(shown(stream, *extra))["meta"]["status"] == "NOT_READY", "a pipe or --pretty gets JSON")
-
-
 def _test_cli_script_reaches_its_exit_code() -> None:
-    _check_doctor_text()
     # `status` for a job that does not exist: no provider, no workspace write, and it still
     # travels the full print-then-exit path at the bottom of the `__main__` block.
     proc = _run_cli("--command", "status", "--job-id", "job_cli_probe_does_not_exist")
@@ -137,3 +105,35 @@ def _test_cli_script_reaches_its_exit_code() -> None:
         _, verify_ptr = archive_and_pointer_result(verified, project_root=root, session_id="s1", command="await")
         assert_true(verify_ptr["ok"] is True and verify_ptr["meta"]["verdict"] == "fail",
                     f"a verify pointer carries its verdict beside ok: {verify_ptr}")
+    _check_doctor_text()
+
+
+def _check_doctor_text() -> None:
+    import io
+    from unittest.mock import patch
+
+    from exoma.core.audit.diagnostics import doctor_text
+
+    meta = {"status": "NOT_READY", "issues": ["a is missing"], "recommended_fixes": ["Run init first", "line one\nline two"],
+            "doctor_report": None, "project_root": "/p"}
+    assert_true(doctor_text({"ok": False, "meta": meta}) == (
+        "NOT_READY  /p\n\nIssues\n  - a is missing\n\nRecommended fixes\n  1. Run init first\n  2. line one\n     line two\n"),
+        doctor_text({"ok": False, "meta": meta}))
+    ready = {**meta, "status": "READY", "issues": [], "recommended_fixes": [], "doctor_report": "/p/doctor.json"}
+    assert_true(doctor_text({"ok": True, "meta": ready}) == "READY  /p\n\nFull report: /p/doctor.json\n", "no empty headings")
+
+    class Terminal(io.StringIO):
+        def isatty(self) -> bool:
+            return True
+
+    def shown(stream, *extra: str) -> str:
+        with patch.object(main, "run", return_value={"ok": False, "content": "x", "meta": meta}), patch.object(sys, "stdout", stream):
+            try:
+                main.main(["doctor", *extra])
+            except SystemExit as exc:
+                assert_true(exc.code == 1, f"NOT_READY exits 1, got {exc.code}")
+        return stream.getvalue()
+
+    assert_true(shown(Terminal()).startswith("NOT_READY  /p"), "a terminal gets text")
+    for stream, extra in ((io.StringIO(), ()), (Terminal(), ("--pretty",))):
+        assert_true(json.loads(shown(stream, *extra))["meta"]["status"] == "NOT_READY", "a pipe or --pretty gets JSON")
