@@ -12,8 +12,10 @@ from pathlib import Path
 
 from exoma.core.workspace.workspace_paths import (
     LOCK_TTL_SECONDS,
+    WORKSPACE_FILES,
     atomic_write_json,
     atomic_write_text,
+    is_workspace,
     now_iso,
     read_json_file,
     workflow_paths,
@@ -731,8 +733,18 @@ def run_doctor(
     checks: dict[str, object] = {}
 
     checks["project_root_valid"] = project_root.exists()
-    if not paths["workflow_dir"].exists():
-        issues.append(".workflow directory missing")
+    # Without a workspace doctor only reads: a probe or a report would create `.workflow/`
+    # in a project that never asked for one.
+    in_workspace = is_workspace(project_root)
+
+    def workspace_writable(path: Path) -> tuple[bool | str, str | None]:
+        return check_writable(path) if in_workspace else ("skipped: no workspace", None)
+
+    if not in_workspace:
+        issues.append(
+            f".workflow has none of {', '.join(WORKSPACE_FILES)}"
+            if paths["workflow_dir"].exists() else ".workflow directory missing"
+        )
         recommended_fixes.append("Run init first")
     else:
         from exoma.core.runtime.migrations import LAYOUT_VERSION, _EDITABLE, _SCRIPT_STEMS, pending_migration
@@ -809,7 +821,7 @@ def run_doctor(
             issues.append(str(exc))
             recommended_fixes.append(f"Fix invalid JSON at {path}")
 
-    runtime_writable, runtime_error = check_writable(paths["runtime_dir"] / ".touch")
+    runtime_writable, runtime_error = workspace_writable(paths["runtime_dir"] / ".touch")
     try:
         (paths["runtime_dir"] / ".touch").unlink()
     except FileNotFoundError:
@@ -843,7 +855,7 @@ def run_doctor(
             "Or start the host with EXOMA_HOME set to a directory it can write"
         )
 
-    prompt_writable, prompt_error = check_writable(paths["prompt"])
+    prompt_writable, prompt_error = workspace_writable(paths["prompt"])
     checks["prompt_writable"] = prompt_writable
     if prompt_error:
         issues.append(f"prompt.txt not writable: {prompt_error}")
@@ -898,7 +910,7 @@ def run_doctor(
             f"Graph refresh lock {refresh['path']} has no live worker behind it: run `--command clean` to remove it"
         )
 
-    reports_writable, reports_error = check_writable(paths["doctor_report"])
+    reports_writable, reports_error = workspace_writable(paths["doctor_report"])
     checks["reports_folder_writable"] = reports_writable
     if reports_error:
         issues.append(f"reports folder not writable: {reports_error}")
@@ -1637,7 +1649,8 @@ def run_doctor(
         "recommended_fixes": recommended_fixes,
         "checks": checks,
     }
-    atomic_write_json(paths["doctor_report"], payload)
+    if in_workspace:
+        atomic_write_json(paths["doctor_report"], payload)
     return {
         # NEEDS_UPGRADE is still ok: the workspace runs, it is just built by an older
         # build. Only real issues make doctor fail.
@@ -1647,7 +1660,7 @@ def run_doctor(
             "status": status,
             "issues": issues,
             "recommended_fixes": recommended_fixes,
-            "doctor_report": str(paths["doctor_report"]),
+            "doctor_report": str(paths["doctor_report"]) if in_workspace else None,
             "project_root": str(project_root),
         },
     }

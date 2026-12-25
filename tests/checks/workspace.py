@@ -495,6 +495,29 @@ def _check_mcp_scan_names_an_unreadable_config(root: Path) -> None:
     )
 
 
+def _check_doctor_writes_only_in_a_workspace() -> None:
+    from exoma.core.audit.diagnostics import run_doctor
+    from exoma.core.workspace.workspace_paths import is_workspace
+
+    with tempfile.TemporaryDirectory(prefix="exoma-doctor-ro-") as tmp:
+        empty, stray = Path(tmp) / "empty", Path(tmp) / "stray"
+        empty.mkdir()
+        (stray / ".workflow" / "data").mkdir(parents=True)
+        for root in (empty, stray):
+            before = sorted(str(p) for p in root.rglob("*"))
+            result = run_doctor(root, "does-not-exist", "doctor-ro")
+            assert_true(not is_workspace(root) and sorted(str(p) for p in root.rglob("*")) == before, f"{root.name}: nothing written")
+            meta = result["meta"]
+            assert_true(result["ok"] is False and meta["status"] == "NOT_READY" and meta["doctor_report"] is None, f"{root.name}: {meta}")
+            assert_true(meta["recommended_fixes"][0] == "Run init first", f"{root.name}: init is the first fix: {meta['recommended_fixes'][:2]}")
+            assert_true(not any("not writable" in issue for issue in meta["issues"]), "an unchecked folder is not reported as unwritable")
+        ready = Path(tmp) / "ready"
+        ready.mkdir()
+        ensure_workflow_workspace(ready)
+        report = run_doctor(ready, "does-not-exist", "doctor-rw")["meta"]["doctor_report"]
+        assert_true(report and Path(report).is_file(), "a workspace still gets its report")
+
+
 def _test_init_upgrade_and_session_guard() -> None:
     """init must not hand back a stale workspace, and the entry script must refuse
     a default session on a delegated command.
@@ -507,6 +530,8 @@ def _test_init_upgrade_and_session_guard() -> None:
     from exoma.core.runtime.upgrade import needs_upgrade, workspace_versions
     from exoma.core.workspace.workspace_paths import workflow_paths
     from exoma.utils import osutil
+
+    _check_doctor_writes_only_in_a_workspace()
 
     root = Path(tempfile.mkdtemp(prefix="init-upgrade-"))
     try:
