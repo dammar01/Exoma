@@ -911,7 +911,9 @@ A workspace is a folder whose `.workflow/` holds `config.json`, `second_agent.js
 (`data/` alone does not count: the hooks' own writes create it). A project without one is left
 alone on every host: the approval, pre-flight, execution, status and task telemetry hooks write
 nothing into it and refuse nothing, including a stray `.workflow/` that an earlier release left
-there with a marker still in it.
+there with a marker still in it. The one exception is `graphify-out/`: the user created that
+folder, so the graph refresh hook keeps it current in any project that has a graph, and records
+no row outside a workspace.
 
 A Claude Code session is bound to the nearest workspace at or above the folder it starts in. The
 search never crosses another repository's boundary: the folder holding `.git` is the last one
@@ -1835,7 +1837,7 @@ The Python runtime never runs `graphify init`, `build`, or `watch`. `graphify up
 - graphify rewrites `graph.json` in place, so while the lock is held the runtime treats the graph as unavailable, and the main agent is asked to treat it as stale. The lock counts as held while its `beat` is < 120 seconds old, whatever the lock's age; a refresh of any length never reads as stale. A lock without `beat` (written before agent-workflow 3.9.0) uses the old rule: pid alive and < 15 minutes old. A lock that exists but cannot be read counts as held while its mtime is < 120 seconds old. Every lock write goes to a temporary file and is then renamed;
 - a hung graphify holds the graph for as long as its worker lives. `--command doctor` reports that lock (`checks.graph_refresh_lock`: `state`, `age`, `beat_age`, `pid`, `graphify_pid`) and gives advice when the refresh has been running ≥ 1 hour or the lock is stale; this is advice, not an issue, because the delegated flow still runs without leads. `--command clean` only deletes a stale lock (no `beat` within 120 seconds) and never kills a process: stop the graphify process yourself, wait for the lock to go stale, then run `clean`. If the worker dies while graphify is still alive, the lock goes stale within 120 seconds even though graphify may still be writing;
 - a refresh counts as `refreshed` when `graph.json` was rewritten and parses as JSON, whatever the exit code (graphify exits 1 on large graphs because of the HTML visualization); a rewrite that does not parse is recorded as `corrupt`;
-- every run that passes the first gate on a project that already has `graph.json` writes a `kind: graph_refresh` row with `hook: "sh"` to `.workflow/data/quality.jsonl` (when that directory exists) with `outcome` (`skipped_fresh`, `skipped_running`, `no_graphify`, `refreshed`, `corrupt`, `error`; `timeout` only appears in older rows and is still counted), `hook_ms` (what the turn paid), `scan_ms`, `files_visited`, `dirs_skipped`, and for a refresh `graphify_ms`, `graphify_exit`, `graph_rewritten`. `--command report` summarizes it in `graph_refresh`.
+- every run that passes the first gate on a project that already has `graph.json` writes a `kind: graph_refresh` row with `hook: "sh"` to `.workflow/data/quality.jsonl` (in a workspace, when that directory exists) with `outcome` (`skipped_fresh`, `skipped_running`, `no_graphify`, `refreshed`, `corrupt`, `error`; `timeout` only appears in older rows and is still counted), `hook_ms` (what the turn paid), `scan_ms`, `files_visited`, `dirs_skipped`, and for a refresh `graphify_ms`, `graphify_exit`, `graph_rewritten`. `--command report` summarizes it in `graph_refresh`.
 
 The hook fails open, never rejects a response, never creates a new graph or runs `init`/`build`/`watch`. The Stop hook's outer timeout stays 60 seconds.
 

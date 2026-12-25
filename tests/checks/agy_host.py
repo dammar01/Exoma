@@ -92,7 +92,8 @@ def _agy_workspace_contract() -> None:
         root = make_workspace(Path(tmp) / "norunner")
         (root / ".workflow" / "run.sh").unlink()
         out = _run(home, "PreInvocation", _payload(root, "conv-n1", "/.explore x", invocationNum=0))
-        assert_true(".workflow/run.sh is missing" in json.dumps(out), f"the agent is told what to run: {out}")
+        assert_true(".workflow/run.sh is missing" in json.dumps(out) and "/.init" in json.dumps(out),
+                    f"the agent is told what to run: {out}")
         assert_true(not list(root.rglob("delegated.marker")), "nothing is armed without a runner")
 
 

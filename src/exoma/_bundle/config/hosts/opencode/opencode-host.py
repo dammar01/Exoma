@@ -110,6 +110,9 @@ def _binding_text(entry, reused, contract=None):
                  "refer to those here.")
     if entry.get("hint"):
         text += "\n" + entry["hint"]
+    # Judged on every call: `init` run during the turn makes the notice false.
+    if entry.get("notice") and wp.missing_runner_notice(entry["cwd"], _profile()):
+        text += "\n" + entry["notice"]
     if contract:
         text += "\n\n" + contract
     return text
@@ -155,7 +158,8 @@ def user_prompt_submit(payload):
         notice = wp.missing_runner_notice(root, _profile()) if resolved else None
         wp.set_delegated_marker(None if notice else resolved, rt, {**provenance, "prompt_excerpt": raw[:160]})
     # The hint belongs to this turn only; the system hook re-reads it on every model call.
-    entry["hint"] = wp.intent_hint(hinted, root, main_id, wp.runner_command(root, _profile())) if hinted else notice
+    entry["hint"] = wp.intent_hint(hinted, root, main_id, wp.runner_command(root, _profile())) if hinted else None
+    entry["notice"] = notice
     _write_entry(_entry_path(sid), entry)
     return {"context": _binding_text(entry, reused)}
 

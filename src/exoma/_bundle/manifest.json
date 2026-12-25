@@ -301,8 +301,8 @@
     },
     {
       "path": "hosts/claude/hooks/graph-refresh.py",
-      "sha256": "0ffa6d5fea95511fedc4876d460a1326010d2e4cfc205408939b6d9192925114",
-      "bytes": 13394,
+      "sha256": "2886963a963299f30111f628578ad4c6173f722f9c32ed251b201b2b3afe3a7f",
+      "bytes": 13821,
       "merge": "replace",
       "component": "runtime"
     },
@@ -574,8 +574,8 @@
     },
     {
       "path": "hosts/opencode/opencode-host.py",
-      "sha256": "51bd029e422db6b5c78fa759619dac641c60c6459eaf86f1efcf6b3270f82705",
-      "bytes": 14005,
+      "sha256": "bf67d22b066181cc5271aa0b84f2758f69b5a1a7ef01ce3f1ef265dbd66f6ab8",
+      "bytes": 14233,
       "merge": "replace",
       "component": "runtime"
     },

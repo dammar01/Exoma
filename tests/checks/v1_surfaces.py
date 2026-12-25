@@ -57,8 +57,20 @@ def _opencode_workspace_contract() -> None:
         root = make_workspace(Path(tmp) / "norunner")
         (root / ".workflow" / "run.sh").unlink()
         out = _opencode_hook(home, "UserPromptSubmit", {"session_id": "ses_n1", "cwd": str(root), "prompt": "/.explore x"})
-        assert_true(".workflow/run.sh is missing" in out.get("context", ""), f"the agent is told what to run: {out}")
+        assert_true(".workflow/run.sh is missing" in out.get("context", "") and "/.init" in out["context"],
+                    f"the agent is told what to run: {out}")
         assert_true(not list(root.rglob("delegated.marker")), "nothing is armed without a runner")
+        # The notice rides every model call of the turn only while the runner is missing.
+        call = {"session_id": "ses_n1", "cwd": str(root)}
+        assert_true("run.sh is missing" in _opencode_hook(home, "System", call)["context"], "still missing, still said")
+        (root / ".workflow" / "run.sh").write_text("#!/usr/bin/env bash\n", encoding="utf-8", newline="\n")
+        context = _opencode_hook(home, "System", call)["context"]
+        assert_true("run.sh is missing" not in context and "[SESSION BINDING" in context,
+                    f"after init the notice is gone: {context}")
+        hinted = _opencode_hook(home, "UserPromptSubmit", {**call, "prompt": "saat saya analisa, ada titik dimana terlogout"})
+        assert_true("[INTENT HINT]" in hinted["context"]
+                    and "[INTENT HINT]" in _opencode_hook(home, "System", call)["context"],
+                    "any other hint stays for the turn")
 
 
 def _test_opencode_host_contract() -> None:

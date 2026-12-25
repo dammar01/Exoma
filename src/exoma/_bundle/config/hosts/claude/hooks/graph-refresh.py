@@ -10,6 +10,12 @@
 # Never blocks the response (always exit 0).
 import os, sys, json, shutil, subprocess, time
 
+try:
+    from workflow_policy import is_workspace
+except Exception:
+    # A partial install without the shared helper: .workflow/data alone decides, as before.
+    is_workspace = None
+
 SOURCE_EXT = (
     ".py", ".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx",
     ".php", ".go", ".rs", ".java", ".rb",
@@ -111,7 +117,7 @@ except Exception:
     pass
 finally:
     data = os.path.join(root, ".workflow", "data")
-    if os.path.isdir(data):
+    if sys.argv[8] == "1" and os.path.isdir(data):
         row = {"kind": "graph_refresh", "recorded_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
                "hook": "sh", "outcome": outcome, "hook_ms": hook_ms, "scan_ms": scan_ms,
                "files_visited": visited, "dirs_skipped": skipped, "graphify_ms": graphify_ms,
@@ -212,10 +218,15 @@ def hand_off(lock_path, token, worker):
             os.remove(staged)
 
 
+def takes_rows(root):
+    # A stray .workflow/data in a project that never used Exoma is not its stream.
+    return is_workspace is None or is_workspace(root)
+
+
 def write_row(root, fields):
     # Fail-open: a workspace without .workflow/data gets no row.
     data = os.path.join(root, ".workflow", "data")
-    if not os.path.isdir(data):
+    if not os.path.isdir(data) or not takes_rows(root):
         return
     row = {"kind": "graph_refresh", "recorded_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "hook": "sh"}
     row.update(fields)
@@ -317,7 +328,7 @@ try:
         flags["start_new_session"] = True
     worker = subprocess.Popen(
         [sys.executable, "-c", WORKER, root, str(hook_ms()), str(scan_ms), str(visited), str(skipped), token,
-         str(beat_interval())],
+         str(beat_interval()), "1" if takes_rows(root) else "0"],
         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
         close_fds=True, **flags,
     )
