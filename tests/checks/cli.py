@@ -32,7 +32,8 @@ def _run_cli(*args: str) -> subprocess.CompletedProcess:
 
 
 def _check_command_help() -> None:
-    for spelling in (("doctor", "--help"), ("--command", "doctor", "-h"), ("-c", "doctor", "--help")):
+    for spelling in (("doctor", "--help"), ("--command", "doctor", "-h"), ("-c", "doctor", "--help"),
+                     ("--command=doctor", "--help")):
         shown = _run_cli(*spelling)
         assert_true(shown.returncode == 0 and "usage: exoma doctor" in shown.stdout,
                     f"{spelling} shows doctor's help: {shown.stdout[:200]!r}")
@@ -43,6 +44,10 @@ def _check_command_help() -> None:
     init = _run_cli("init", "--help").stdout
     assert_true("--host" in init and "--model" not in init, "init lists --host")
     assert_true("usage: exoma inspect" in _run_cli("inspect", "--help").stdout, "inspect, parsed before the rest, names itself")
+    provider = _run_cli("provider", "--help").stdout
+    assert_true("--prompt-file" in provider and "PROVIDER|MODEL" in provider, "provider explains its own --prompt")
+    missing = _run_cli("explore", "--prompt", "-h")
+    assert_true(missing.returncode == 2 and "expected one argument" in missing.stderr, "a missing value stays a usage error")
     submit = _run_cli("submit", "--help")
     assert_true(submit.returncode == 0 and "Runtime command" in submit.stdout and "--job-command" in submit.stdout,
                 "a runtime command keeps full help")
@@ -67,6 +72,8 @@ def _check_usage_errors() -> None:
     other = _run_cli("zzz")
     assert_true(other.returncode == 2 and "unknown command 'zzz'." in other.stderr and "Did you mean" not in other.stderr
                 and "exoma --help" in other.stderr, other.stderr)
+    version = _run_cli("version")
+    assert_true(version.returncode == 2 and "Did you mean 'exoma --version'?" in version.stderr, version.stderr)
     option = _run_cli("--pretty")
     assert_true(option.returncode == 2 and "Traceback" not in option.stderr, "an option without a command stays a usage error")
 

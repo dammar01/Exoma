@@ -62,12 +62,12 @@ def snapshot(project_root, session_id, job_id=None, job_dir=None):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="exoma inspect", description="List the jobs of a session.")
-    parser.add_argument("--work-dir", required=True)
-    parser.add_argument("--session", required=True)
-    parser.add_argument("--job-id")
-    parser.add_argument("--pretty", action="store_true")
-    parser.add_argument("--command", "-c", choices=["inspect"])
-    parser.add_argument("--main-host")
+    parser.add_argument("--work-dir", required=True, help="project directory")
+    parser.add_argument("--session", required=True, help="main session ID")
+    parser.add_argument("--job-id", help="show this job only")
+    parser.add_argument("--pretty", action="store_true", help="pretty print output")
+    parser.add_argument("--command", "-c", choices=["inspect"], help=argparse.SUPPRESS)
+    parser.add_argument("--main-host", help="accepted for the runner script; has no effect here")
     args = parser.parse_args(argv)
     result = snapshot(args.work_dir, args.session, args.job_id)
     print(json.dumps(result, indent=2 if args.pretty else None))

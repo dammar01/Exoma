@@ -1083,6 +1083,8 @@ def _normalize_argv(argv: list[str]) -> list[str]:
     """`exoma <command> ...` is `--command <command> ...`; the flag form stays accepted."""
     if argv and argv[0] in COMMANDS:
         return ["--command", argv[0], *argv[1:]]
+    if argv and argv[0].startswith("--command="):
+        return ["--command", argv[0].partition("=")[2], *argv[1:]]
     return argv
 
 
@@ -1108,7 +1110,7 @@ def main(argv: list[str] | None = None) -> None:
         raise SystemExit(0)
 
     if (len(argv) >= 2 and argv[0] in ("--command", "-c") and argv[1] in COMMANDS
-            and any(arg in ("--help", "-h") for arg in argv[2:])):
+            and cli_help.asks_for_help(argv[2:])):
         cli_help.command_parser(argv[1]).print_help()
         raise SystemExit(0)
 

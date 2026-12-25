@@ -17,7 +17,7 @@ _HOSTS = ("claude", "agy", "codex", "opencode")
 
 # Option name -> (short alias, add_argument keywords), in the order help lists them.
 _OPTIONS: dict[str, tuple[str | None, dict]] = {
-    "prompt": ("-p", {"default": None, "help": "the task, or the argument of the command"}),
+    "prompt": ("-p", {"default": None, "help": "the task; for a runtime command, its argument"}),
     "prompt-file": (None, {"default": None, "help": "path to file containing the prompt (alternative to --prompt)"}),
     "session": ("-s", {"default": "default", "help": "main session ID"}),
     "fresh-session": (None, {"action": "store_true",
@@ -39,11 +39,12 @@ _OPTIONS: dict[str, tuple[str | None, dict]] = {
                          "help": "presentation host for first-party guidance only; does not select a provider "
                                  "or grant permission"}),
     "host": (None, {"choices": _HOSTS, "default": None,
-                    "help": "init only: the main-agent host running it, which picks that host's provider "
+                    "help": "the main-agent host running init, which picks that host's provider "
                             "seed (second_agent.seed.<host>.json) for the new project"}),
 }
 
 _DELEGATED = ("prompt", "prompt-file", "session", "fresh-session", "work-dir", "model", "main-host", "pretty")
+_NEEDS_TASK = " Needs --prompt or --prompt-file."
 
 # Command -> (description, options it reads). A command missing here is a runtime command.
 COMMAND_HELP: dict[str, tuple[str, tuple[str, ...]]] = {
@@ -51,21 +52,28 @@ COMMAND_HELP: dict[str, tuple[str, tuple[str, ...]]] = {
     "upgrade": ("Refresh an existing project's .workflow directory.", ("work-dir", "pretty")),
     "doctor": ("Check whether this machine and project are ready.", ("session", "work-dir", "main-host", "pretty")),
     "clean": ("Remove stale jobs, facts and locks from a workspace.", ("work-dir", "pretty")),
-    "provider": ("Show or change the project's second agent.", ("prompt", "work-dir", "pretty")),
-    "explore": ("Map code: entry points, files and owners.", _DELEGATED),
-    "plan": ("Plan a change from evidence, without editing code.", _DELEGATED),
-    "analyze": ("Explain behavior in depth, without editing code.", _DELEGATED),
-    "verify": ("Check a change and report a verdict.", _DELEGATED),
-    "verify-browser": ("Check a flow in a real browser.", _DELEGATED),
-    "sweep": ("Scan the uncommitted diff without the second agent.", ("session", "work-dir", "pretty")),
-    "inspect": ("List the jobs of a session.", ("session", "work-dir", "pretty")),
+    "provider": ("Show or change the project's second agent.", ("prompt", "prompt-file", "work-dir", "pretty")),
+    "explore": ("Map code: entry points, files and owners." + _NEEDS_TASK, _DELEGATED),
+    "plan": ("Plan a change from evidence, without editing code." + _NEEDS_TASK, _DELEGATED),
+    "analyze": ("Explain behavior in depth, without editing code." + _NEEDS_TASK, _DELEGATED),
+    "verify": ("Check a change and report a verdict." + _NEEDS_TASK, _DELEGATED),
+    "verify-browser": ("Check a flow in a real browser." + _NEEDS_TASK, _DELEGATED),
+    "sweep": ("Scan the uncommitted diff without the second agent. Needs --session.", ("session", "work-dir", "pretty")),
+    "inspect": ("List the jobs of a session. Needs --session and --work-dir.",
+                ("session", "work-dir", "job-id", "main-host", "pretty")),
     "report": ("Summarize the workspace's quality data.", ("work-dir", "pretty")),
     "audit": ("Show the audit trail.", ("work-dir", "pretty")),
-    "status": ("Show a job's status.", ("job-id", "pretty")),
-    "result": ("Show a finished job's result.", ("job-id", "pretty")),
-    "cancel": ("Cancel a running job.", ("prompt", "session", "work-dir", "job-id", "pretty")),
+    "status": ("Show a job's status. Needs --job-id.", ("job-id", "pretty")),
+    "result": ("Show a finished job's result. Needs --job-id.", ("job-id", "pretty")),
+    "cancel": ("Cancel a running job. Needs --job-id.", ("prompt", "session", "work-dir", "job-id", "pretty")),
 }
 _RUNTIME_DESCRIPTION = "Runtime command used by the generated .workflow scripts."
+# Where a command reads a shared option its own way.
+_OPTION_HELP = {
+    ("provider", "prompt"): "PROVIDER, 'PROVIDER|MODEL' or 'PROVIDER|MODEL|EFFORT' to select; omit it to list the choices",
+    ("provider", "prompt-file"): "path to a file containing the selection (alternative to --prompt)",
+    ("cancel", "prompt"): "reason to record for the cancellation",
+}
 _EPILOGS = {
     "upgrade": "Create a workspace with exoma init. Update the installed package with exoma update.",
 }
@@ -87,24 +95,34 @@ Examples
 
 def unknown_command_message(name: str, known: Iterable[str]) -> str:
     """What to print for a first word that is no command, naming the closest one if any."""
-    close = get_close_matches(name, known, n=1, cutoff=0.6)
+    # "session" is the closest spelling, but never what a person typing "version" wants.
+    close = ["exoma --version"] if name == "version" else get_close_matches(name, known, n=1, cutoff=0.6)
     hint = f" Did you mean '{close[0]}'?" if close else ""
     return f"exoma: unknown command '{name}'.{hint}\nRun exoma --help to see every command."
 
 
-def add_options(parser: argparse.ArgumentParser, names: Iterable[str] | None = None) -> None:
+def asks_for_help(arguments: Sequence[str]) -> bool:
+    """Whether `--help` or `-h` is a flag here, not the missing value of the option before it."""
+    takes_value = {flag for name, (alias, keywords) in _OPTIONS.items() if "action" not in keywords
+                   for flag in (f"--{name}", alias) if flag}
+    return any(argument in ("--help", "-h") and before not in takes_value
+               for before, argument in zip(["", *arguments], arguments))
+
+
+def add_options(parser: argparse.ArgumentParser, names: Iterable[str] | None = None, command: str = "") -> None:
     """Add the named options, or every option, in the table's order."""
     wanted = set(_OPTIONS if names is None else names)
     for name, (alias, keywords) in _OPTIONS.items():
         if name in wanted:
-            parser.add_argument(f"--{name}", *([alias] if alias else []), **keywords)
+            text = _OPTION_HELP.get((command, name), keywords.get("help"))
+            parser.add_argument(f"--{name}", *([alias] if alias else []), **{**keywords, "help": text})
 
 
 def command_parser(command: str) -> argparse.ArgumentParser:
     """The parser whose help describes one command."""
     description, names = COMMAND_HELP.get(command, (_RUNTIME_DESCRIPTION, None))
     parser = argparse.ArgumentParser(prog=f"exoma {command}", description=description, epilog=_EPILOGS.get(command))
-    add_options(parser, names)
+    add_options(parser, names, command)
     return parser
 
 
