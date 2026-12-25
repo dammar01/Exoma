@@ -32,6 +32,7 @@ if (sys.argv[1:2] == ["inspect"] or "--command=inspect" in sys.argv[1:] or
 import subprocess  # noqa: F401
 from pathlib import Path
 
+from exoma import cli_help
 from exoma.config.routing import INTERNAL_COMMANDS
 from exoma.core.evidence.contract import make_error
 from exoma.core.provider.executor import Executor
@@ -49,8 +50,6 @@ from exoma.config.settings import (
     # so that indirection has something to find — not unused, just used elsewhere.
     DEFAULT_CONTENT_PREVIEW_CHARS,  # noqa: F401
     DEFAULT_SLIM_CONTENT_MIN_CHARS,  # noqa: F401
-    DEFAULT_JOB_POLL_INTERVAL_SECONDS,
-    DEFAULT_JOB_POLL_TIMEOUT_SECONDS,
     DEFAULT_PROBE_TIMEOUT_SECONDS,
     load_provider_config,
     load_provider_config_for,
@@ -1084,13 +1083,13 @@ def _normalize_argv(argv: list[str]) -> list[str]:
     """`exoma <command> ...` is `--command <command> ...`; the flag form stays accepted."""
     if argv and argv[0] in COMMANDS:
         return ["--command", argv[0], *argv[1:]]
+    if argv and argv[0].startswith("--command="):
+        return ["--command", argv[0].partition("=")[2], *argv[1:]]
     return argv
 
 
 def main(argv: list[str] | None = None) -> None:
-    import argparse
     import json
-    from textwrap import fill
 
     # A Windows pipe defaults to the ANSI codepage, so the text reports (`install --check`,
     # `session export`) reached the agent with every em dash as a replacement character.
@@ -1110,102 +1109,19 @@ def main(argv: list[str] | None = None) -> None:
         print(f"exoma {TOOL_VERSION}")
         raise SystemExit(0)
 
-    if (argv[:2] in (["--command", "upgrade"], ["-c", "upgrade"])
-            and any(arg in ("--help", "-h") for arg in argv[2:])):
-        help_parser = argparse.ArgumentParser(
-            prog="exoma upgrade", description="Refresh an existing project's .workflow directory.",
-            epilog="Create a workspace with exoma init. Update the installed package with exoma update.",
-        )
-        help_parser.add_argument("--work-dir", "-w", metavar="DIR", help="project directory (default: current directory)")
-        help_parser.add_argument("--pretty", action="store_true", help="indent JSON output")
-        help_parser.print_help()
+    if (len(argv) >= 2 and argv[0] in ("--command", "-c") and argv[1] in COMMANDS
+            and cli_help.asks_for_help(argv[2:])):
+        cli_help.command_parser(argv[1]).print_help()
         raise SystemExit(0)
 
-    parser = argparse.ArgumentParser(
-        prog="exoma", usage="exoma COMMAND [OPTIONS]", formatter_class=argparse.RawDescriptionHelpFormatter,
-        description="""Commands
-  Installation    install, update, check
-  Workspace       init, upgrade, doctor, clean, provider
-  Workflow        explore, plan, analyze, verify, verify-browser, sweep
-  Jobs & reports  jobs clean-stale, inspect, status, result, cancel, report,
-                  audit, session export
-
-Examples
-  exoma update                  Update the package and any current workspace
-  exoma upgrade --work-dir DIR  Refresh an existing workspace
-  exoma jobs clean-stale        Clean stale jobs and show totals
-  exoma jobs clean-stale --dry-run
-                                Preview cleanup totals""",
-        epilog="Use exoma COMMAND --help for options or exoma --version for the version.\n\n"
-               + fill("Runtime commands: " + ", ".join(command for command in COMMANDS if command not in
-                      {"init", "upgrade", "doctor", "clean", "provider", "explore", "plan", "analyze",
-                       "verify", "verify-browser", "sweep", "inspect", "status", "result", "cancel", "report", "audit"}),
-                      width=78, subsequent_indent="  "),
-    )
-    parser.add_argument(
-        "--command",
-        "-c",
-        required=True,
-        choices=COMMANDS,
-        metavar="COMMAND",
-        help="alternate spelling for a workflow or runtime command",
-    )
-    parser.add_argument("--prompt", "-p", default=None)
-    parser.add_argument(
-        "--prompt-file",
-        default=None,
-        help="path to file containing the prompt (alternative to --prompt)",
-    )
-    parser.add_argument("--session", "-s", default="default")
-    parser.add_argument(
-        "--fresh-session",
-        action="store_true",
-        help="force a new main session ID and bypass evidence reuse",
-    )
-    parser.add_argument(
-        "--work-dir",
-        "-w",
-        default=None,
-        help="project directory context for cache keys (default: cwd)",
-    )
-    parser.add_argument(
-        "--model",
-        "-m",
-        default=None,
-        help="model override for the selected second_agent provider (e.g. provider/model_key for OpenCode)",
-    )
-    parser.add_argument(
-        "--job-id", default=None, help="job ID for status/result/worker"
-    )
-    parser.add_argument(
-        "--job-command",
-        default="explore",
-        choices=["explore", "plan", "analyze", "verify", "verify-browser"],
-        help="workflow command to execute asynchronously via submit",
-    )
-    parser.add_argument(
-        "--poll-interval",
-        type=float,
-        default=DEFAULT_JOB_POLL_INTERVAL_SECONDS,
-        help="seconds between job status polls for await mode",
-    )
-    parser.add_argument(
-        "--poll-timeout",
-        type=int,
-        default=DEFAULT_JOB_POLL_TIMEOUT_SECONDS,
-        help="max seconds to wait in await mode; 0 means wait forever",
-    )
-    parser.add_argument("--pretty", action="store_true", help="pretty print output")
-    parser.add_argument("--delegation-request", help="bind an await to a selected delegation generation")
-    parser.add_argument("--main-host", choices=("claude", "agy", "codex", "opencode"), default=None,
-                        help="presentation host for first-party guidance only; does not select a provider or grant permission")
-    parser.add_argument(
-        "--host",
-        choices=("claude", "agy", "codex", "opencode"),
-        default=None,
-        help="init only: the main-agent host running it, which picks that host's provider "
-        "seed (second_agent.seed.<host>.json) for the new project",
-    )
+    parser = cli_help.overview_parser(COMMANDS)
+    if not argv:
+        # The option list belongs to `exoma --help`; a first run needs the commands.
+        print(f"{parser.format_usage()}\n{parser.description}\n\n{parser.epilog}", file=sys.stderr)
+        raise SystemExit(2)
+    if not argv[0].startswith("-"):
+        print(cli_help.unknown_command_message(argv[0], (*COMMANDS, *_DELEGATED_ENTRY_POINTS)), file=sys.stderr)
+        raise SystemExit(2)
     args = parser.parse_args(argv)
     if args.delegation_request and args.command != "await":
         parser.error("--delegation-request applies to await only")

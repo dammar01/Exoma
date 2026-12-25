@@ -1506,6 +1506,9 @@ use `await` as in the example above. `sweep` and other local commands finish dir
 | `--host` | | `init` only: primary host picking its `second_agent.seed.<host>.json` |
 | `--pretty` | | indented JSON |
 
+`exoma COMMAND --help` lists the options that command reads. `exoma` without a command prints the
+command overview, and an unknown command names the closest match; both go to stderr and exit 2.
+
 `--prompt-file` avoids shell escaping problems with long or multi-line tasks — a problem that takes a different shape in PowerShell and in POSIX shells.
 
 ### `exoma facts`
