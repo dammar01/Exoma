@@ -15,7 +15,7 @@ and what remains open, so a reader can tell a decision from a limitation.
 | The working tree | The second agent edits, creates or reverts files during a read-only call | A delegated call is meant to gather evidence, not change code; an unattributed change ends up in a later commit |
 | The primary agent's decisions | Evidence that cites files or lines that do not exist | A plan built on a fabricated anchor looks grounded and is not |
 
-The primary agent (Claude Code, Agy, Codex, or OpenCode) is in scope only as a consumer of evidence. Its own file
+The primary agent (Claude Code, Agy, Codex, OpenCode, or OMP) is in scope only as a consumer of evidence. Its own file
 access is governed by its host's permissions, not by Exoma; Exoma's hooks add the workflow's
 own rules (execution scope, project root, commit approval) on top, as far as each host lets them
 ([reference, Hosts](reference.md#hosts)).
@@ -82,7 +82,7 @@ These are choices, not gaps waiting for a fix:
 
 These remain open, and nothing on this page should be read as covering them:
 
-- **Host edits are not fully attributable on any host.** Claude Code, Agy, and Codex host
+- **Host edits are not fully attributable on any host.** Claude Code, Agy, Codex, OpenCode and OMP host
   hooks check supported write tools before they run. Changed-file and scope reports compare
   working-tree content snapshots at execution begin/end, so further edits to an already-dirty
   file are included. Git-ignored files and `.workflow/` are outside those snapshots, Git
@@ -130,6 +130,11 @@ configured mode from recorded failures: no recorded failure is not proof that a 
 An intentionally disabled gate is distinguished from a failure. If no interpreter can run
 the launcher, the Python fallback cannot report that failure. Projects with no owning
 `.workflow/` have no execution checks to perform and receive no unavailable warning.
+
+For [OMP as the primary host](reference.md#omp-host), enforcement depends on the native
+extension receiving tool events. The extension checks explicit file targets, including every
+file in a native multi-file edit. It cannot mediate arbitrary code inside shell or evaluation
+tools. Loading a skill without the extension supplies instructions, not enforcement.
 
 For Codex as the primary host, runner approval is controlled by the host's current policy.
 Normal permitted execution needs no escalation arguments. Escalation requires both a need

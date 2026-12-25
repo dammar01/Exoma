@@ -233,6 +233,7 @@ from tests.checks.session_persistence import (  # noqa: E402
 from tests.checks.workflow_layout import _test_workflow_layout  # noqa: E402
 from tests.checks.workspace_migration import _test_workspace_migration  # noqa: E402
 from tests.checks.installer_stale import _test_installer_leaves_no_stale_files  # noqa: E402
+from tests.checks.omp_host import _test_omp_host_contract  # noqa: E402
 from tests.checks.opencode_launch import _test_opencode_prompt_never_reaches_cmd  # noqa: E402
 from tests.checks.statusline import _test_statusline_failed_calls_are_not_estimates  # noqa: E402
 from tests.checks.verify_gaps import (  # noqa: E402
@@ -392,6 +393,7 @@ SUITES: dict[str, tuple] = {
     "codex-host": (_test_codex_host_contract, "Codex hooks bind sessions, route delegation, gate tools, and skip second-agent processes"),
     "codex-host-install": (_test_codex_host_install, "Codex host and provider blocks coexist; install and uninstall preserve user text and hooks"),
     "codex-auto-review-context": (check_codex_auto_review, "owned additive reviewer context: preserved user policy, choice, one config transaction, rollback and uninstall"),
+    "omp-host": (_test_omp_host_contract, "omp extension gates, runner collection, profile isolation and uninstall"),
     "opencode-host": (_test_opencode_host_contract, "OpenCode hooks bind on the first prompt, gate tools through the shared policy, and skip second-agent processes"),
     "opencode-host-install": (_test_opencode_host_install, "OpenCode host installs beside its provider block, passes --check, and is withdrawn cleanly"),
     "host-contract-render": (_test_contract_renders_per_host, "one contract source rendered per host: no Claude-only text, placeholder or HOST marker outside Claude's"),

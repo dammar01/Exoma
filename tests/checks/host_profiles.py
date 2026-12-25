@@ -36,8 +36,8 @@ def _contract_keys():
         "agy": base.AGY_CONTRACT,
         "codex": base.CODEX_CONTRACT,
         "opencode": base.OPENCODE_CONTRACT,
+        "omp": base.OMP_CONTRACT,
     }
-
 
 def _render(host, only_command=False):
     from exoma.installer import base
@@ -387,12 +387,13 @@ def _test_runner_call_single_source():
         # The adapters build their refusals and hints from the profile, not from their own
         # bash discovery (the three copies of find_bash are gone).
         for script in (HOOKS / "agy-host.py", BUNDLE / "hosts" / "codex" / "codex-host.py",
-                       BUNDLE / "hosts" / "opencode" / "opencode-host.py"):
+                       BUNDLE / "hosts" / "opencode" / "opencode-host.py",
+                       BUNDLE / "hosts" / "omp" / "omp-host.py"):
             text = script.read_text(encoding="utf-8")
             assert_true("runner_command(" in text and "load_host_profile(" in text
                         and "def find_bash" not in text and "def _bash_path" not in text,
                         f"{script.name}: runner call and bash come from the host profile")
-    for host in ("agy", "codex", "opencode"):
+    for host in ("agy", "codex", "opencode", "omp"):
         assert_true(any(name == "host-profile.json" for name in hosts.HOOK_DATA_FILES)
                     and any(key.endswith(f"/hooks/{hosts.HOST_PROFILE_FILE}") and key.startswith(f"hosts/{host}/")
                             for _src, _dest, key in base._targets((host,))),

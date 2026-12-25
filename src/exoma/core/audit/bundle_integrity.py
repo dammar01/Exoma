@@ -5,7 +5,6 @@ and stays clear of judgement about what to do next.
 """
 
 import hashlib
-import os
 import re
 from pathlib import Path
 
@@ -13,6 +12,7 @@ from exoma.config.bundle_keys import HOSTS_DIR, host_dir, provider_dir
 from exoma.config.hosts import HOOK_DATA_FILES
 from exoma.config.providers import PROVIDER_BUNDLES
 from exoma.core.workspace.workspace_paths import read_json_file
+from exoma.utils.osutil import agent_home
 
 
 def _expand_home(template: str, project_root: Path | str | None = None) -> str:
@@ -23,11 +23,15 @@ def _expand_home(template: str, project_root: Path | str | None = None) -> str:
     degrades to home, so a caller without a workspace still resolves to a real path
     instead of a literal `{{PROJECT_ROOT}}` directory.
     """
-    text = str(template).replace("{{HOME}}", os.path.expanduser("~"))
+    text = str(template).replace("{{HOME}}", str(agent_home()))
+    if "{{OMP_HOME}}" in text:
+        from exoma.installer.base import omp_home
+
+        text = text.replace("{{OMP_HOME}}", str(omp_home(agent_home())))
     if "{{PROJECT_ROOT}}" in text:
         text = text.replace(
             "{{PROJECT_ROOT}}",
-            str(project_root) if project_root else os.path.expanduser("~"),
+            str(project_root) if project_root else str(agent_home()),
         )
     return text
 
@@ -61,6 +65,9 @@ def _installed_path_for(
 # files here reported drift on every single run, which trained the reader to ignore it.
 # The Agy /.doctor fragment: appended to the Agy doctor skill at install (installer/base.py).
 _RENDERED_INTO_ANOTHER_FILE = {f"{host_dir('agy')}/doctor.agy.md"}
+# A source template is not a usable native extension: its machine-specific launcher and
+# hook path must match the renderer even when its bytes still match the manifest hash.
+_RENDERED_EXTENSIONS = {f"{host_dir(host)}/exoma.js" for host in ("opencode", "omp")}
 
 
 def _is_agent_roster_path(rel) -> bool:
@@ -101,7 +108,7 @@ def _installed_config_alias(installed: Path):
 
 def _install_mode() -> dict:
     try:
-        mode = read_json_file(Path(os.path.expanduser("~")) / ".claude" / ".workflow-install-mode.json")
+        mode = read_json_file(agent_home() / ".claude" / ".workflow-install-mode.json")
     except (OSError, ValueError):
         return {}
     return mode if isinstance(mode, dict) else {}
@@ -116,7 +123,7 @@ def _installed_hosts() -> set[str]:
     """The recorded hosts, or hosts recovered from registrations when mode is missing."""
     hosts = _install_mode().get("hosts")
     return ({h for h in hosts if isinstance(h, str)} if isinstance(hosts, list)
-            else set(_fallback_hosts(Path(os.path.expanduser("~")))))
+            else set(_fallback_hosts(agent_home())))
 
 
 def _fallback_hosts(home: Path) -> list[str]:
@@ -139,6 +146,9 @@ def _fallback_hosts(home: Path) -> list[str]:
             chosen.append("codex")
     if (home / ".config" / "opencode" / "plugins" / "exoma.js").is_file():
         chosen.append("opencode")
+    from exoma.installer.base import omp_home
+    if (omp_home(home) / "extensions" / "exoma.js").is_file():
+        chosen.append("omp")
     return chosen
 
 
@@ -315,7 +325,7 @@ def _bundle_integrity(
         )
         return result
 
-    home = os.path.expanduser("~")
+    home = str(agent_home())
     only_command = _installed_intent_mode()
     result["intent_mode"] = "command_only" if only_command else "auto_intent"
     hosts = _installed_hosts()
@@ -423,6 +433,7 @@ def _bundle_integrity(
 
         matches_source = (
             rel not in whole_instructions
+            and rel not in _RENDERED_EXTENSIONS
             and hashlib.sha256(text.encode("utf-8")).hexdigest() == entry.get("sha256")
         )
         if not matches_source and not _matches_rendered(dist_config_dir, rel, text, project_root, only_command):
@@ -430,17 +441,20 @@ def _bundle_integrity(
             result["drift"].append({"path": rel, "reason": "content_differs"})
 
     # Shared browser references have a Claude source and distinct rendered copies
-    # on other hosts. Verify each chosen installation using the installer's mapping.
-    from exoma.installer.base import _agy_targets, _codex_targets, _render_text
+    # on other hosts. OMP also takes its contract, policy and skills from those sources;
+    # their Claude entries were skipped above, so audit the chosen host's rendered copies.
+    from exoma.installer.base import _agy_targets, _codex_targets, _omp_targets, _render_text
 
     manifest_paths = {entry["path"] for entry in files}
-    for host, mapping in (("agy", _agy_targets), ("codex", _codex_targets)):
+    for host, mapping in (("agy", _agy_targets), ("codex", _codex_targets), ("omp", _omp_targets)):
         if host not in hosts:
             continue
         for source, installed, key in mapping():
-            if "/references/" not in key or not source.is_relative_to(dist_config_dir):
+            if (host != "omp" and "/references/" not in key) or not source.is_relative_to(dist_config_dir):
                 continue
-            if source.relative_to(dist_config_dir).as_posix() not in manifest_paths:
+            source_rel = source.relative_to(dist_config_dir).as_posix()
+            # OMP's own source files were already compared through their manifest targets.
+            if source_rel not in manifest_paths or (host == "omp" and source_rel.startswith(host_dir("omp") + "/")):
                 continue
             try:
                 actual = installed.read_text(encoding="utf-8")
@@ -475,7 +489,7 @@ def _bundle_integrity(
         *(f"{stem}.{ext}" for stem in ("session-bind", "intent-gate-set", "intent-gate-check") for ext in ("sh", "py")),
     ]
     hook_target = _installed_path_for(f"{host_dir('claude')}/hooks", targets, project_root)
-    if hook_target is not None:
+    if "claude" in hosts and hook_target is not None:
         result["hooks_installed"] = all(
             (hook_target / h).is_file() for h in required_hooks
         )
@@ -554,8 +568,6 @@ def _host_status(home: Path | None = None) -> dict:
     A lost mode file also adds Codex when ~/.codex/hooks.json registers Exoma's lifecycle
     hooks, so a Codex install is not dropped from the report.
     """
-    from exoma.utils.osutil import agent_home
-
     home = Path(home or agent_home())
     try:
         mode = read_json_file(home / ".claude" / ".workflow-install-mode.json")
@@ -661,4 +673,20 @@ def _host_status(home: Path | None = None) -> dict:
             if not (opencode / rel).is_file():
                 missing.append("~/.config/opencode/" + rel)
         result["hosts"]["opencode"] = {"missing": missing, "plugin_load": "restart opencode after an install"}
+    if "omp" in chosen:
+        from exoma.installer.base import omp_home
+
+        omp = omp_home(home)
+        missing = []
+        for rel in ("extensions/exoma.js", "exoma/CONTRACT.md", "exoma/hooks/omp-host.py",
+                    *(f"exoma/hooks/{name}" for name in HOOK_DATA_FILES),
+                    "skills/exoma-doctor/SKILL.md", "skills/exoma-execute/SKILL.md"):
+            if not (omp / rel).is_file():
+                missing.append(str(omp / rel))
+        result["hosts"]["omp"] = {
+            "missing": missing,
+            "registration_status": "incomplete" if missing else "complete",
+            "trust_status": "unknown", "observation_status": "unconfirmed",
+            "extension_load": "restart omp after an install; file presence does not prove extension activity",
+        }
     return result

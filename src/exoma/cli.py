@@ -32,6 +32,7 @@ if (sys.argv[1:2] == ["inspect"] or "--command=inspect" in sys.argv[1:] or
 import subprocess  # noqa: F401
 from pathlib import Path
 
+from exoma.config.hosts import HOSTS
 from exoma.config.routing import INTERNAL_COMMANDS
 from exoma.core.evidence.contract import make_error
 from exoma.core.provider.executor import Executor
@@ -147,6 +148,13 @@ def _is_registered_session(project_root: Path, session_id: str) -> bool:
         Path.home() / ".config" / "opencode" / "exoma" / "sessions",
         Path.home() / ".gemini" / "antigravity-cli" / "exoma" / "sessions",
     )
+    if session_id.startswith("main_omp_"):
+        from exoma.installer.base import omp_home
+
+        try:
+            binding_dirs = (omp_home() / "exoma" / "sessions", *binding_dirs)
+        except ValueError:
+            pass
     for directory in binding_dirs:
         try:
             if not directory.is_dir():
@@ -160,7 +168,7 @@ def _is_registered_session(project_root: Path, session_id: str) -> bool:
             except (OSError, ValueError):
                 continue
             if isinstance(data, dict) and data.get("main_session_id") == session_id:
-                return True
+                return data.get("host") != "omp" or data.get("cwd") == str(project_root.resolve())
     for reg_path in (home / ".claude" / "session_registry.json", Path.home() / ".claude" / "session_registry.json"):
         try:
             if not reg_path.is_file():
@@ -1197,11 +1205,11 @@ Examples
     )
     parser.add_argument("--pretty", action="store_true", help="pretty print output")
     parser.add_argument("--delegation-request", help="bind an await to a selected delegation generation")
-    parser.add_argument("--main-host", choices=("claude", "agy", "codex", "opencode"), default=None,
+    parser.add_argument("--main-host", choices=HOSTS, default=None,
                         help="presentation host for first-party guidance only; does not select a provider or grant permission")
     parser.add_argument(
         "--host",
-        choices=("claude", "agy", "codex", "opencode"),
+        choices=HOSTS,
         default=None,
         help="init only: the main-agent host running it, which picks that host's provider "
         "seed (second_agent.seed.<host>.json) for the new project",

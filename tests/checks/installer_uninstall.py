@@ -15,6 +15,7 @@ from pathlib import Path
 
 import contextlib
 import io
+from unittest.mock import patch
 
 from exoma.installer import rollback as rollback_mod
 from exoma.installer import uninstall as uninstall_mod
@@ -192,9 +193,30 @@ def _test_installer_uninstall() -> None:
 
         _check_unpaired_markers(root)
         _check_settings_before_hooks(root)
+        _check_withdraw_other_hosts(root)
     finally:
         _reset_receipt()
         shutil.rmtree(root, ignore_errors=True)
+
+
+def _check_withdraw_other_hosts(root: Path) -> None:
+    """Selecting OMP withdraws old hosts without deleting their user instructions."""
+    from exoma.installer import base
+
+    home = root / "withdraw-home"
+    with patch.object(base, "HOME", home), patch.object(uninstall_mod, "HOME", home):
+        for host, relative, key in (
+            ("claude", ".claude/CLAUDE.md", base.CLAUDE_INSTRUCTIONS),
+            ("opencode", ".config/opencode/AGENTS.md", base.OPENCODE_HOST_INSTRUCTIONS),
+        ):
+            dest = home / relative
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            start, end = base.MARKERS[key]
+            dest.write_text(f"User instructions\n\n<!-- {start} -->\nmanaged\n<!-- {end} -->\n", encoding="utf-8")
+            _reset_receipt()
+            clean, rules = uninstall_mod.withdraw_host(host, [], Plan(), True, root / "withdraw-backup")
+            assert_true(clean and rules == [] and dest.read_text(encoding="utf-8") == "User instructions\n",
+                        f"withdrawing {host} preserves user instructions and removes only its host block")
 
 
 def _check_unpaired_markers(root: Path) -> None:

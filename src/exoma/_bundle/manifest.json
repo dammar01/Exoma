@@ -427,8 +427,8 @@
     },
     {
       "path": "hosts/claude/hooks/workflow_policy.py",
-      "sha256": "cb4bf235c1b5c9699d92f946906b11721d2dda7f9ad46c497816ea6b45002658",
-      "bytes": 106419,
+      "sha256": "f23a36a6245a26f4ef5537bd6a72cbbfd5b2a469a081803fe92c2c4112c5da2f",
+      "bytes": 106433,
       "merge": "replace",
       "component": "runtime"
     },
@@ -580,6 +580,20 @@
       "component": "runtime"
     },
     {
+      "path": "hosts/omp/exoma.js",
+      "sha256": "913d54a9650976dbe9a96713e0bf6bbf655785f16c5fc4bf7edd202fe7dd335d",
+      "bytes": 3227,
+      "merge": "replace",
+      "component": "runtime"
+    },
+    {
+      "path": "hosts/omp/omp-host.py",
+      "sha256": "23ad21a35c31fd319dd0d8863794a512d73660dd338a4113e3a51623a3e129a2",
+      "bytes": 11097,
+      "merge": "replace",
+      "component": "runtime"
+    },
+    {
       "path": "providers/opencode/opencode.template.json",
       "sha256": "2c12ae9088cb7b559876a501a17eca23e4eab54cb5e8c24dab2574d7f18992ff",
       "bytes": 2090,
@@ -611,6 +625,8 @@
     "hosts/opencode/AGENTS.md": "{{HOME}}/.config/opencode/AGENTS.md",
     "hosts/opencode/exoma.js": "{{HOME}}/.config/opencode/plugins/exoma.js",
     "hosts/opencode/opencode-host.py": "{{HOME}}/.config/opencode/exoma/hooks/opencode-host.py",
+    "hosts/omp/exoma.js": "{{OMP_HOME}}/extensions/exoma.js",
+    "hosts/omp/omp-host.py": "{{OMP_HOME}}/exoma/hooks/omp-host.py",
     "providers/opencode/AGENTS.md": "{{HOME}}/.config/opencode/AGENTS.md",
     "providers/opencode/agents": "{{HOME}}/.config/opencode/agents",
     "providers/opencode/opencode.template.json": "{{HOME}}/.config/opencode/opencode.json",
