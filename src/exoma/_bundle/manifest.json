@@ -427,8 +427,8 @@
     },
     {
       "path": "hosts/claude/hooks/workflow_policy.py",
-      "sha256": "1d48e5248900017ca8e162560286b60a9ec1609d761433161bfea340a1d47fec",
-      "bytes": 107673,
+      "sha256": "3994e3194ba53e2329c7076ae1ed98bb14dbbee60c1847f4b2d5e40d986cb94d",
+      "bytes": 107656,
       "merge": "replace",
       "component": "runtime"
     },

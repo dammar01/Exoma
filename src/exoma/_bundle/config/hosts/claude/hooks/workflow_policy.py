@@ -121,10 +121,10 @@ def workspace_root(start):
     repository's boundary: the folder holding `.git` is the last one looked at."""
     if not start:
         return None
-    current = os.path.abspath(start)
+    current = os.path.realpath(start)
     while True:
         if is_workspace(current):
-            return os.path.realpath(current)
+            return current
         if os.path.exists(os.path.join(current, ".git")):
             return None
         parent = os.path.dirname(current)

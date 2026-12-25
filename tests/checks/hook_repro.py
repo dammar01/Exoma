@@ -473,6 +473,19 @@ def _runner_symlink(r: _Repro) -> None:
     assert_true(code == 0, f"escalation: the project's own runner still passes: {code}")
 
 
+def _link_dir(link: Path, target: Path) -> bool:
+    """A directory junction on Windows (no privilege needed), a symlink elsewhere."""
+    try:
+        if os.name == "nt":
+            subprocess.run(["cmd", "/c", "mklink", "/J", str(link), str(target)], check=True,
+                           capture_output=True, **no_console())
+        else:
+            os.symlink(target, link, target_is_directory=True)
+    except (OSError, subprocess.CalledProcessError):
+        return False
+    return True
+
+
 def _workspace_roots(r: _Repro) -> None:
     """Which folder is an Exoma workspace, and which one a session is bound to."""
     from exoma._bundle.config.hosts.claude.hooks import workflow_policy as wp
@@ -498,6 +511,27 @@ def _workspace_roots(r: _Repro) -> None:
         (only / ".workflow").mkdir(parents=True)
         (only / ".workflow" / name).write_text("broken", encoding="utf-8")
         assert_true(wp.is_workspace(str(only)), f"{name} alone still marks a workspace")
+
+    # A linked folder belongs where it points, not to the folders above the link.
+    pkg = base / "other" / "pkg"
+    pkg.mkdir(parents=True)
+    (base / "other" / ".git").mkdir()
+    out_of_workspace, into_workspace = repo / "link", base / "alias"
+    if not (_link_dir(out_of_workspace, pkg) and _link_dir(into_workspace, sub)):
+        print("  hook-repro: no symlink or junction could be made; linked-folder cases skipped")
+        return
+    assert_true(wp.workspace_root(str(out_of_workspace)) is None,
+                "a link out of a workspace does not inherit its gate")
+    assert_true(same(wp.bound_root({"cwd": str(out_of_workspace)}, None), pkg),
+                "and the bound folder stays the linked one")
+    assert_true(same(wp.workspace_root(str(into_workspace)), repo),
+                "a link into a workspace belongs to that workspace")
+    for sid, link, expected in (("link-out", out_of_workspace, pkg), ("link-in", into_workspace, repo)):
+        _, out, _ = r.run("session-bind", {"session_id": sid, "cwd": str(link), "source": "startup",
+                                           "hook_event_name": "SessionStart"})
+        context = json.loads(out)["hookSpecificOutput"]["additionalContext"]
+        root_line = next(l for l in context.splitlines() if l.startswith("MAIN_SESSION_PROJECT_ROOT="))
+        assert_true(root_line.split("=", 1)[1] == os.path.realpath(expected), f"{sid} binds the real folder: {root_line}")
 
 
 def _subfolder_session_stays_guarded(r: _Repro) -> None:
