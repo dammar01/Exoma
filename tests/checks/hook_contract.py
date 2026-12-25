@@ -633,9 +633,13 @@ def _case_execution_gate(ws: _Workspace, run) -> None:
     registry = json.loads(ws.registry.read_text(encoding="utf-8"))
     registry["bound-subdir"] = {"main_session_id": "subdir-session", "cwd": str(subdirectory)}
     ws.registry.write_text(json.dumps(registry), encoding="utf-8")
-    code, out, _ = run({**payload, "session_id": "bound-subdir", "cwd": str(subdirectory)})
-    assert_true(code == 0 and "unavailable" in out,
-                "a subfolder binding is reported unavailable, not silently rebound to another runtime")
+    off = config.read_text(encoding="utf-8")
+    config.write_text("{}", encoding="utf-8")
+    code, _, _ = run({**bash_ev("git commit -m x"), "session_id": "bound-subdir", "cwd": str(subdirectory)})
+    config.write_text(off, encoding="utf-8")
+    assert_true(code == 2, f"a subfolder binding is guarded as its workspace, got {code}")
+    # The refusal is logged in the workspace's runtime; drop it so doctor's totals below stay this session's.
+    (ws.project / ".workflow" / "data" / "sessions" / "subdir-session" / "runtime" / "gate-blocks.jsonl").unlink()
     assert_true(not (subdirectory / ".workflow").exists(), "reporting never creates another workflow")
     code, out, _ = run(["invalid-payload"])
     assert_true(code == 0 and "hook_exception" in out, "unexpected payloads fail open visibly")

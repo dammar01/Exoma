@@ -114,6 +114,14 @@ def assert_true(condition: bool, message: str) -> None:
         raise AssertionError(message)
 
 
+def make_workspace(root: Path) -> Path:
+    """The files that make `root` an Exoma workspace to the hooks."""
+    (root / ".workflow" / "data").mkdir(parents=True, exist_ok=True)
+    (root / ".workflow" / "config.json").write_text("{}", encoding="utf-8")
+    (root / ".workflow" / "run.sh").write_text("#!/usr/bin/env bash\n", encoding="utf-8", newline="\n")
+    return root
+
+
 def no_console() -> dict:
     """Kwargs that keep a test's child process from opening a console window on Windows.
 

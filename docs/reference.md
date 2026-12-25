@@ -907,6 +907,13 @@ host keeps only its payload parsing — which of its tools is a `write`, `shell`
 format. A Claude hook that cannot import that
 module (a partial install) exits 0 without acting, like every other state it cannot read.
 
+A Claude Code session is bound to the nearest workspace at or above the folder it starts in: a
+folder whose `.workflow/` holds `config.json`, `second_agent.json` or `run.sh` (`data/` alone
+does not count). The search never crosses another repository's boundary: the folder holding
+`.git` is the last one checked. With no workspace, the session stays bound to its starting
+folder. The approval, pre-flight, execution and status hooks resolve the root the same way, so
+a subfolder recorded by an older release is guarded as its workspace.
+
 | Capability | Claude Code | Agy (as calibrated, CASE-030) | Codex CLI | OpenCode |
 |---|---|---|---|---|
 | Instructions | `~/.claude/CLAUDE.md` block | `~/.gemini/GEMINI.md` block `EXOMA-HOST`, pointing to its rendered `CONTRACT.md` | `~/.codex/AGENTS.md` block `EXOMA-CODEX-HOST`, pointing to `~/.codex/exoma/CONTRACT.md`; separate from the Codex provider block | `~/.config/opencode/AGENTS.md` block `EXOMA-OPENCODE-HOST`; the rendered `~/.config/opencode/exoma/CONTRACT.md` is carried in the system prompt by the plugin (no `read` call); separate from the opencode provider block |

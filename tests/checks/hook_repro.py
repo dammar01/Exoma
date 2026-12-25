@@ -21,7 +21,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from tests.checks.support import assert_true
+from tests.checks.support import assert_true, make_workspace
 from exoma.utils import osutil
 from tests.checks.support import no_console
 
@@ -473,6 +473,57 @@ def _runner_symlink(r: _Repro) -> None:
     assert_true(code == 0, f"escalation: the project's own runner still passes: {code}")
 
 
+def _workspace_roots(r: _Repro) -> None:
+    """Which folder is an Exoma workspace, and which one a session is bound to."""
+    from exoma._bundle.config.hosts.claude.hooks import workflow_policy as wp
+
+    base = r.base / "roots"
+    repo = make_workspace(base / "repo")
+    (repo / ".git").mkdir()
+    sub = repo / "packages" / "api"
+    sub.mkdir(parents=True)
+    nested = repo / "vendor" / "lib"
+    (nested / ".git").mkdir(parents=True)
+    stray = base / "stray"
+    (stray / ".workflow" / "data" / "sessions").mkdir(parents=True)
+
+    same = lambda a, b: a is not None and Path(a).resolve() == Path(b).resolve()
+    assert_true(wp.is_workspace(str(repo)) and not wp.is_workspace(str(stray)), "a folder with only data/ is no workspace")
+    assert_true(same(wp.workspace_root(str(sub)), repo), "a subfolder belongs to the workspace above it")
+    assert_true(wp.workspace_root(str(nested)) is None, "the search stops at another repository")
+    assert_true(same(wp.bound_root({"cwd": str(sub)}, None), repo), "an entry bound to a subfolder resolves to the workspace")
+    assert_true(same(wp.bound_root({"cwd": str(stray)}, None), stray), "without a workspace the bound cwd stays")
+    for name in wp.WORKSPACE_FILES:
+        only = base / f"only-{name}"
+        (only / ".workflow").mkdir(parents=True)
+        (only / ".workflow" / name).write_text("broken", encoding="utf-8")
+        assert_true(wp.is_workspace(str(only)), f"{name} alone still marks a workspace")
+
+
+def _subfolder_session_stays_guarded(r: _Repro) -> None:
+    sub = r.project / "packages" / "api"
+    sub.mkdir(parents=True)
+    at = lambda hook, **p: r.run(hook, {"session_id": "sub1", "cwd": str(sub), **p})
+    _, out, _ = at("session-bind", source="startup", hook_event_name="SessionStart")
+    context = json.loads(out)["hookSpecificOutput"]["additionalContext"]
+    root_line = next(l for l in context.splitlines() if l.startswith("MAIN_SESSION_PROJECT_ROOT="))
+    assert_true(Path(root_line.split("=", 1)[1]) == r.project.resolve(), f"the binding names the workspace root: {root_line}")
+    commit = dict(hook_event_name="PreToolUse", tool_name="Bash", tool_input={"command": "git commit -m x"})
+    assert_true(at("execution-gate", **commit)[0] == 2, "an unrequested commit is refused before any prompt")
+    at("intent-gate-set", prompt="hello", hook_event_name="UserPromptSubmit")
+    assert_true(at("execution-gate", **commit)[0] == 2, "and after an ordinary prompt")
+    at("intent-gate-set", prompt="commit this", hook_event_name="UserPromptSubmit")
+    assert_true(at("execution-gate", **commit)[0] == 0, "the user's own request passes")
+    assert_true(not (sub / ".workflow").exists(), "no workspace appears in the subfolder")
+    # A registry written by an older release still names the subfolder.
+    path = r.home / ".claude" / "session_registry.json"
+    registry = json.loads(path.read_text(encoding="utf-8"))
+    registry["sub1"]["cwd"] = str(sub)
+    path.write_text(json.dumps(registry), encoding="utf-8")
+    at("intent-gate-set", prompt="hello again", hook_event_name="UserPromptSubmit")
+    assert_true(at("execution-gate", **commit)[0] == 2, "an older subfolder binding is still guarded")
+
+
 def check_repro_matrix() -> None:
     bash = osutil.find_bash()
     if not bash:
@@ -498,6 +549,8 @@ def check_repro_matrix() -> None:
         _registry_concurrency(r)
         _runner_symlink(r)
         _pin_beside_settings(r)
+        _workspace_roots(r)
+        _subfolder_session_stays_guarded(r)
         left = {p.name for p in HOOKS.iterdir() if p.name != "__pycache__"} - shipped
         assert_true(not left, f"running the hooks wrote into src/exoma/_bundle/config/hosts/claude/hooks: {sorted(left)}")
     finally:

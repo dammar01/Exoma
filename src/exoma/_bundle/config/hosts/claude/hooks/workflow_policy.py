@@ -107,6 +107,39 @@ def workflow_data_dir(root):
     return data
 
 
+# What `exoma --command init` or a hand setup leaves. data/ alone is not one of them: the
+# hooks' own writes create it, so it cannot say the user set this folder up.
+WORKSPACE_FILES = ("config.json", "second_agent.json", "run.sh")
+
+
+def is_workspace(root):
+    return any(os.path.isfile(os.path.join(root, ".workflow", name)) for name in WORKSPACE_FILES)
+
+
+def workspace_root(start):
+    """The nearest workspace at or above `start` (realpath), or None. Never crosses another
+    repository's boundary: the folder holding `.git` is the last one looked at."""
+    if not start:
+        return None
+    current = os.path.abspath(start)
+    while True:
+        if is_workspace(current):
+            return os.path.realpath(current)
+        if os.path.exists(os.path.join(current, ".git")):
+            return None
+        parent = os.path.dirname(current)
+        if parent == current:
+            return None
+        current = parent
+
+
+def bound_root(entry, payload_cwd):
+    """The root of a bound session: the workspace owning its registry `cwd` (an older
+    release recorded the raw cwd, which may be a subfolder), else that path unchanged."""
+    path = str(entry.get("cwd") or "") or str(payload_cwd or "")
+    return workspace_root(path) or path
+
+
 def _session_component(value):
     """Mirror utils.path_guard.safe_path_component for standalone hook installs.
 

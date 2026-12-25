@@ -18,7 +18,7 @@ import os, sys, json, datetime
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 try:
     from workflow_policy import (  # noqa: E402
-        explicit_command, intent_hint, is_second_agent_turn, load_host_profile, load_intent_map, log_gate_skip,
+        bound_root, explicit_command, intent_hint, is_second_agent_turn, load_host_profile, load_intent_map, log_gate_skip,
         nl_command, record_approvals, runtime_dir as _runtime_dir, set_delegated_marker, user_text,
         without_reminders,
     )
@@ -144,7 +144,7 @@ try:
         note_unarmed("session_not_bound", payload, prompt, cwd, home)
         sys.exit(0)
     main_id = str(entry.get("main_session_id") or "")
-    root = str(entry.get("cwd") or "") or str(cwd or "")
+    root = bound_root(entry, cwd)
     if not main_id or not root:
         note_unarmed("session_not_bound", payload, prompt, cwd, home)
         sys.exit(0)

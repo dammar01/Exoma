@@ -93,7 +93,7 @@ def skip(reason, *, intentional=False):
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 try:
     from workflow_policy import (  # noqa: E402
-        commit_refusal, execute_test_refusal, log_refusal as _log_refusal,
+        bound_root, commit_refusal, execute_test_refusal, log_refusal as _log_refusal,
         log_gate_skip as _log_gate_skip, read_json, runtime_dir as _runtime_dir,
         verify_shell_refusal, write_refusal, claude_is_bash, load_host_profile,
     )
@@ -131,9 +131,7 @@ try:
     reg = read_json(os.path.join(home, ".claude", "session_registry.json")) or {}
     entry = reg.get(claude_sid) or {}
     main_id = str(entry.get("main_session_id") or "")
-    # Enforcement and approval writers must keep the same bound root. Ancestor lookup
-    # is only for reporting a skipped check; changing enforcement alone splits state.
-    root = str(entry.get("cwd") or "") or str(payload.get("cwd") or "")
+    root = bound_root(entry, payload.get("cwd"))
     CONTEXT["root"] = root
     if not main_id or not root or not os.path.isdir(os.path.join(root, ".workflow")):
         skip("session_or_workspace_unavailable")

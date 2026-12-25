@@ -164,7 +164,7 @@ try:
     if not entry:
         sys.exit(0)
     main_id = str(entry.get("main_session_id") or "")
-    root = str(entry.get("cwd") or "") or str(cwd or "")
+    root = wp.bound_root(entry, cwd)
     if not main_id or not root:
         sys.exit(0)
 

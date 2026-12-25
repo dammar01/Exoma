@@ -520,10 +520,9 @@ older `root` rows. Intentional enforcement `off` is recorded separately without 
 `unconfirmed` observation proves neither that hooks ran nor that they are trusted. A missing
 Python interpreter prevents this fallback from running at all. The global hook stays
 silent outside an Exoma workspace. Subdirectory observations use the owning workflow's
-root digest, stopping discovery at a separate repository boundary. This discovery is
-for reporting only: enforcement continues to use the session's bound root, matching
-the approval writers. It does not repair subfolder approval bindings; start the host
-session at the project root when execution approvals and scope enforcement are required.
+root digest, stopping discovery at a separate repository boundary. Claude sessions are
+bound to the nearest workspace under the same boundary rule, and the approval writers and
+enforcement share that root ([reference, Hosts](reference.md#hosts)).
 
 Codex runner invocation follows the host's current permissions. Escalation is conditional,
 and forbidden escalation arguments are omitted. A host denial before process creation is
