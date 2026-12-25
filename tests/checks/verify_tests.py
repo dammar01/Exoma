@@ -98,6 +98,7 @@ def _test_verify_runtime_tests() -> None:
     if sys.platform == "linux":
         _check_linux_zombie_state()
     _check_inherited_output_deadlines()
+    _check_interrupt_during_bounded_wait()
     _check_attached_windows_console()
 
 
@@ -1357,6 +1358,50 @@ def _check_inherited_output_deadlines() -> None:
     )
     assert_true(code == 4 and out == "a\nb\n" and err == "bad\ufffd",
                 "capture defaults retain exit codes, newline normalization and replacement decoding")
+
+
+def _check_interrupt_during_bounded_wait() -> None:
+    """Ctrl+C during a timed wait must propagate and clean up, not deadlock.
+
+    Python 3.11 Windows computes a negative fallback timeout inside Popen.wait(timeout)
+    after an interrupt; WaitForSingleObject then treats it as INFINITE. Trigger SIGINT
+    while the child is still running, before the bounded wait itself expires.
+    """
+    import subprocess
+
+    from exoma.utils import osutil
+
+    with tempfile.TemporaryDirectory(prefix="bounded-sigint-") as temp:
+        root = Path(temp)
+        child = "import time; time.sleep(60)"
+        supervisor = (
+            "import signal, sys, threading, time\n"
+            "from exoma.utils import osutil\n"
+            "def interrupt():\n"
+            "    time.sleep(0.05)\n"
+            "    signal.raise_signal(signal.SIGINT)\n"
+            "threading.Thread(target=interrupt, daemon=True).start()\n"
+            "started = time.monotonic()\n"
+            "try:\n"
+            f"    osutil.run_bounded([sys.executable, '-c', {child!r}], 10, "
+            "on_tick=lambda _: None, tick_seconds=0.1)\n"
+            "except KeyboardInterrupt:\n"
+            "    print('INTERRUPTED ' + format(time.monotonic() - started, '.2f'), flush=True)\n"
+            "else:\n"
+            "    print('NOT_INTERRUPTED', flush=True)\n"
+        )
+        stdout, stderr = root / "out", root / "err"
+        with stdout.open("wb") as out, stderr.open("wb") as err:
+            proc = subprocess.Popen([sys.executable, "-c", supervisor], stdout=out, stderr=err,
+                                    **osutil.hidden_run_kwargs())
+            try:
+                proc.wait(timeout=15)
+            except subprocess.TimeoutExpired:
+                osutil.terminate_tree(proc)
+                assert_true(False, "Ctrl+C during a timed wait deadlocked in wait/cleanup")
+        output, errors = stdout.read_text(encoding="utf-8"), stderr.read_text(encoding="utf-8")
+        assert_true(proc.returncode == 0 and "INTERRUPTED" in output,
+                    f"Ctrl+C during a timed wait must propagate after cleanup: {output} {errors}")
 
 
 def _check_attached_windows_console() -> None:
