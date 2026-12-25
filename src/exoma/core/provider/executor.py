@@ -1222,18 +1222,20 @@ class Executor:
         task: str,
         session_id: str,
         context: dict,
+        state: dict | None = None,
     ) -> dict | None:
         """Serve a fresh, identical prior evidence artifact instead of re-delegating.
 
         Returns a complete result dict on a hit, or None to fall through to delegation.
         Fail-open: the reuse path must never be why a call breaks — on ANY error we return
         None and normal delegation proceeds. The freshness guarantee lives in
-        evidence_store.find_fresh (exact query + all anchors unchanged).
+        evidence_store.lookup_with_details (exact query + all anchors unchanged, or the same
+        question about exactly the same code `state`).
         """
         try:
             self._reuse_outcome = "error"
             details = evidence_store.lookup_with_details(
-                project_root, command, task, context
+                project_root, command, task, context, state
             )
             hit, self._reuse_outcome = details["entry"], details["reason"]
             if not hit:
@@ -1306,7 +1308,9 @@ class Executor:
                         "source_origin": "evidence_artifact",
                         "decision": "reused",
                         "reuse_classification": evidence_store.classify_reuse_outcome("hit"),
-                        "retrieval_reason": "exact_context_match",
+                        "retrieval_reason": (
+                            "same_code_state" if details.get("match") else "exact_context_match"
+                        ),
                         "freshness": "fresh",
                         "source_version": details.get("context_hash"),
                         "branch": details.get("branch"),
@@ -1323,7 +1327,7 @@ class Executor:
                     "artifact_path": ap,
                     "evidence_id": eid,
                     "anchors": cited_count,
-                    # Always equal to `anchors` on this path — reuse requires every anchor
+                    # Always equal to `anchors` on this path — either match requires every anchor
                     # to have been certified — but reported anyway so a consumer can read
                     # one field shape whether the evidence is fresh or recalled.
                     "certified_anchors": certified_count,
@@ -1338,6 +1342,8 @@ class Executor:
                     "command": command,
                 },
             }
+            if details.get("match"):
+                result["meta"]["reuse_match"] = details["match"]
             _attach_redactions(result["meta"], reuse_redactions)
             if hit.get("digest") is not None:
                 # Copied before the ratio is written into it: the stored digest belongs to
@@ -2394,6 +2400,7 @@ class Executor:
                 task,
                 session_id,
                 evidence_context,
+                state_before,
             )
             if reused is not None:
                 return self._finalize_runtime_result(
@@ -2429,12 +2436,13 @@ class Executor:
             else None
         )
         state_changed = state_before != state_after
+        unvouched: list[str] = []
         if route["role"] in ("exploration", "reasoning") and not state_changed:
             # What Git cannot see: no repository, ignored files, edits inside a submodule.
             if files_before is None:
                 state_changed = state_before is None  # nothing saw the code hold still
             else:
-                state_changed = file_snapshot.changed(
+                state_changed, unvouched = file_snapshot.compare(
                     project_root,
                     files_before,
                     [file for file, _ in fact_store._extract_filelines(result.get("content") or "")],
@@ -2442,6 +2450,8 @@ class Executor:
                 )
         if state_changed:
             result.setdefault("meta", {})["state_changed_during_run"] = True
+        if unvouched:
+            result.setdefault("meta", {})["unvouched_files"] = unvouched
         if prior_evidence:
             result.setdefault("meta", {})["prior_evidence"] = evidence_pool.summary(prior_evidence)
         if normalized_command == "verify":
@@ -2677,6 +2687,7 @@ class Executor:
                     branch=getattr(self, "_current_branch", None),
                     commit=getattr(self, "_current_head", None),
                     served_claims=evidence_pool.claims_of(prior_evidence),
+                    unvouched=unvouched,
                 )
                 result.setdefault("meta", {})["facts_ingested"] = added
                 fact_stats.update(
@@ -2685,6 +2696,7 @@ class Executor:
                     ingest_rejected_length=ingest_stats.get("rejected_length", 0),
                     ingest_duplicates=ingest_stats.get("duplicates", 0),
                     ingest_rejected_echo=ingest_stats.get("rejected_echo", 0),
+                    ingest_rejected_unvouched=ingest_stats.get("rejected_unvouched", 0),
                 )
             except Exception as exc:
                 result.setdefault("meta", {})["fact_ingest_error"] = {
@@ -2720,6 +2732,7 @@ class Executor:
                     extra_watched=extra_watched,
                     state=state_before,
                     state_changed_during_run=state_changed,
+                    unvouched=unvouched,
                 )
                 certified_count, cited_count, scanned_all = _anchor_counts(entry)
                 eid = evidence_store.evidence_id_for(entry)

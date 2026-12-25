@@ -99,8 +99,19 @@ def _other_case(before: dict, rel: str, signature: tuple[int, int, int]) -> bool
     return any(found == signature and key.casefold() == folded for key, found in before.items())
 
 
-def _differs(root: Path, before: dict, rel: str) -> bool:
-    """Whether `rel`, or the first link on the way to it, is not what was recorded."""
+def _skipped(rel: str) -> bool:
+    """Whether `capture` never looks at `rel`, so its absence there means nothing."""
+    parents = rel.split("/")[:-1]
+    return any(part in _SKIP_DIRS for part in parents) or any(
+        rel.startswith(f"{path}/") for path in _SKIP_PATHS
+    )
+
+
+def _verdict(root: Path, before: dict, rel: str) -> str | None:
+    """`changed`, `unvouched`, or None when `rel` is what was recorded.
+
+    Judged at `rel` itself or at the first link on the way to it.
+    """
     parts = rel.split("/")
     for end in range(1, len(parts) + 1):
         here = "/".join(parts[:end])
@@ -108,24 +119,28 @@ def _differs(root: Path, before: dict, rel: str) -> bool:
         try:
             info = os.lstat(root / here)
         except (OSError, ValueError):
-            return before.get(_key(rel)) is not None or recorded is not None
+            return "changed" if recorded is not None or _key(rel) in before else None
         if end == len(parts) or _is_link(info):
             if stat.S_ISDIR(info.st_mode) and not _is_link(info):
-                return recorded is not None
+                return "changed" if recorded is not None else None
             now = _signature(info)
-            return recorded != now and not (recorded is None and _other_case(before, here, now))
-    return False
+            if recorded == now or (recorded is None and _other_case(before, here, now)):
+                return None
+            return "unvouched" if recorded is None and _skipped(here) else "changed"
+    return None
 
 
-def changed(
+def compare(
     project_root: Path, before: dict, cited: Iterable[str], seeds: Iterable[str] = ()
-) -> bool:
-    """Whether a file the answer rests on differs from `before`.
+) -> tuple[bool, list[str]]:
+    """(whether a file the answer rests on changed, cited files nobody can vouch for).
 
-    A cited file that exists but was not recorded counts as changed: it is new, or in a
-    skipped directory, and nothing can vouch for it. `seeds` are the files the call was
-    pointed at; an unrecorded one is no citation and says nothing.
+    A cited file that exists but was not recorded is new, which counts as changed, unless it
+    lies in a directory the snapshot skips: then nothing is known about it, and only what
+    cites it is in doubt. `seeds` are the files the call was pointed at; an unrecorded one is
+    no citation and says nothing.
     """
+    unvouched: list[str] = []
     try:
         root = Path(project_root).resolve()
         for paths, required in ((cited, True), (seeds, False)):
@@ -136,8 +151,14 @@ def changed(
                     # The file as named, and the one behind any link in that name.
                     spellings |= {resolved, _relative(root, str((root / resolved).resolve()))}
                 for rel in spellings - {None}:
-                    if (required or _key(rel) in before) and _differs(root, before, rel):
-                        return True
+                    if not required and _key(rel) not in before:
+                        continue
+                    verdict = _verdict(root, before, rel)
+                    if verdict == "changed":
+                        return True, []
+                    name = resolved or rel
+                    if verdict == "unvouched" and name not in unvouched:
+                        unvouched.append(name)
     except (OSError, ValueError, RuntimeError):  # RuntimeError: a link loop, before Python 3.13
-        return True
-    return False
+        return True, []
+    return False, unvouched

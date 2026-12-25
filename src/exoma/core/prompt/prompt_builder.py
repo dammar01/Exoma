@@ -421,7 +421,7 @@ def build_prompt(
                 *(
                     _exploration_format()
                     if role == ROLE_EXPLORATION
-                    else _reasoning_format()
+                    else _reasoning_format(plan=command == "plan")
                 ),
                 *(["", *_e2e_spec_format()] if command == "e2e_spec" else []),
                 *(
@@ -736,7 +736,7 @@ def _digest_format() -> list[str]:
     ]
 
 
-def _reasoning_format() -> list[str]:
+def _reasoning_format(*, plan: bool = False) -> list[str]:
     return [
         "[EVIDENCE]",
         "confidence: low | medium | high",
@@ -769,6 +769,13 @@ def _reasoning_format() -> list[str]:
         "scope_not_covered:",
         SCOPE_GAP_LINE,
         "",
+        # A plan has steps to propose; without a place for them they were written as a list
+        # under `grounded`, where a step without evidence lowers the answer's confidence.
+        *(
+            ["proposed_steps:", "- <one step of the proposed change, in order> | none", ""]
+            if plan
+            else []
+        ),
         "implications:",
         "- <list>",
         "",

@@ -1057,6 +1057,28 @@ def _test_scenario_liveness_and_graph(temp_root, work_dir):
         "a trailing confidence line must not be absorbed into a claim",
     )
 
+    # A prose heading after a blank line groups what follows; a group that cites nothing goes.
+    planned = "grounded:\n- claim [a.py:1]\n\nRencana (belum diimplementasikan):\n- edit a\n- edit b\n"
+    for text in (planned, planned.replace("Rencana (belum diimplementasikan):", "**Steps:**")):
+        assert_true(fact_store._parse_block(text, "grounded") == ["claim [a.py:1]"],
+                    f"a prose heading must not lend its bullets to `grounded`: {fact_store._parse_block(text, 'grounded')}")
+    assert_true(
+        fact_store._parse_block("grounded:\n- a [x.py:1]\n\n**Callers:**\n- b [y.py:2]\n- c\n\nNext:\n- d\n", "grounded")
+        == ["a [x.py:1]", "b [y.py:2]", "c"],
+        "claims sorted under a heading stay claims, cited or not",
+    )
+    assert_true(
+        fact_store._parse_block("grounded:\n- it returns one of\nthese values:\n  a, b [a.py:1]\n", "grounded")
+        == ["it returns one of these values: a, b [a.py:1]"],
+        "a wrapped line that ends in a colon is still its bullet",
+    )
+
+    assert_true(
+        fact_store._parse_block("durable_facts:\n- [invariant] X never happens\n\nCallers (a.py:5):\n- b [y.py:2]\n---\n", "durable_facts")
+        == ["[invariant] X never happens", "b [y.py:2]"],
+        "a cited heading must not anchor the fact above it, and a rule is no fact",
+    )
+
     # Graph leads: absent graph degrades to None, never an exception.
     assert_true(
         graph_index.leads(temp_root, "anything") is None,

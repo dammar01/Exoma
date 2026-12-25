@@ -13,6 +13,7 @@ from exoma.core.evidence.fact_store import (
     _line_hash,
     _read_lines,
     current_anchor_line,
+    fact_statuses,
     resolve_project_file,
 )
 from exoma.core.workspace.workspace_paths import (
@@ -154,6 +155,17 @@ def _task_hash(command: str, task: str | None) -> str:
     payload = {"command": str(command or "").strip().lower(), "task": task or ""}
     encoded = json.dumps(payload, ensure_ascii=False, sort_keys=True).encode("utf-8")
     return hashlib.sha256(encoded).hexdigest()[:24]
+
+
+# What an unchanged tree makes irrelevant: facts are learned from the code, leads are
+# computed from it. Route, config version, fan-out, branch and promoted knowledge stay.
+_DERIVED_CONTEXT = ("known_facts", "fact_statuses", "graph_leads")
+
+
+def _same_state_hash(command: str, task: str | None, context: dict | None) -> str:
+    """Hash of the question without the parts of the context derived from the code."""
+    kept = {key: value for key, value in (context or {}).items() if key not in _DERIVED_CONTEXT}
+    return _query_hash(command, task, kept)
 
 
 def _content_hash(content: str) -> str:
@@ -386,6 +398,49 @@ def _is_fresh(project_root: Path, entry: dict) -> bool:
     return True
 
 
+def _content_signatures(project_root: Path, content: str, context: dict | None) -> dict[str, str]:
+    """Content signature of every file the answer cites or was pointed at.
+
+    Unlike `watched_signatures` this is never cut short: the rule it serves has no other look
+    at a file Git does not see.
+    """
+    files = {resolve_project_file(project_root, m.group(1)) for m in _FILELINE.finditer(content)}
+    files.update(_extract_context_watched(project_root, context))
+    return {file: _file_sig(project_root, file) for file in sorted(files - {None})}
+
+
+def _same_state_entry(
+    project_root: Path, rows: list[dict], key: str, state: dict
+) -> dict | None:
+    """The newest answer to this question, if the code, unchanged, still supports it.
+
+    Only the newest: one that cannot be served still replaced those before it.
+
+    The exact rule re-checks a bounded number of anchors under an identical context. Here the
+    whole tree is known to be the same, so neither the number of anchors nor what was learned
+    since matters. Git does not see everything: each cited file and each file the call was
+    pointed at must also hold the same content. And a fact the answer was given must still
+    stand as it did, or the answer may rest on something since found wrong.
+    """
+    for entry in reversed(rows):
+        same = entry.get("same_state")
+        if not isinstance(same, dict) or same.get("key") != key:
+            continue
+        if not same.get("files") or entry.get("state") != state or read_artifact(project_root, entry) is None:
+            return None
+        provenance = entry.get("repo_provenance") or {}
+        recorded = {**(provenance.get("watched_signatures") or {}), **same["files"]}
+        if any(_file_sig(project_root, path) != sig for path, sig in recorded.items()):
+            return None
+        served = same.get("facts") or []
+        if served:
+            now = fact_statuses(project_root)
+            if any(now.get(fact) != status for fact, _, status in (s.rpartition(":") for s in served)):
+                return None
+        return entry
+    return None
+
+
 def evidence_id_for(entry: dict | None) -> str | None:
     """Stable identifier for an evidence artifact row, derived from artifact_hash."""
     if not isinstance(entry, dict):
@@ -406,16 +461,19 @@ _MAX_WATCHED_PATHS = 100
 def _norm_rel_path(project_root: Path, raw_path: str | None) -> str | None:
     if not isinstance(raw_path, str) or not raw_path.strip():
         return None
-    rel = raw_path.strip().replace("\\", "/").lstrip("./")
+    # Only whole `./` segments: `.venv/x.py` and `.github/x.yml` keep their dot.
+    rel = raw_path.strip().replace("\\", "/")
+    while rel.startswith("./"):
+        rel = rel[2:].lstrip("/")
     p = Path(rel)
-    if p.is_absolute() or ".." in p.parts:
+    if p.is_absolute() or p.root or ".." in p.parts:
         try:
             root = Path(project_root).resolve()
-            resolved = Path(raw_path).resolve()
+            resolved = (root / rel).resolve()
             if not resolved.is_relative_to(root):
                 return None
             return resolved.relative_to(root).as_posix()
-        except (OSError, ValueError):
+        except (OSError, ValueError, RuntimeError):
             return None
     return Path(rel).as_posix()
 
@@ -583,12 +641,15 @@ def record(
     extra_watched: list[str] | None = None,
     state: dict | None = None,
     state_changed_during_run: bool = False,
+    unvouched: list[str] | None = None,
 ) -> dict:
     """Index one delegated evidence artifact. Returns the stored entry.
 
     `state` is the code state the whole run saw (evidence_pool.capture_state), the key the
     session pool selects on. `state_changed_during_run` marks an answer whose code changed
-    under it: kept in the index, never served.
+    under it: kept in the index, never served. `unvouched` are cited files nobody can say
+    held still (file_snapshot.compare): the pool leaves out what cites them, and the answer
+    as a whole is not served again.
     """
     _, content_redactions = redact(content)
     if content_redactions:
@@ -652,6 +713,21 @@ def record(
         entry["state_changed_during_run"] = True
     elif state:
         entry["state"] = dict(state)
+    if unvouched and not state_changed_during_run:
+        entry["unvouched"] = list(unvouched)
+        entry["anchors_complete"] = False  # what every reader of the row refuses reuse on
+    # The key goes on every row, so an answer that cannot be served still hides older ones.
+    entry["same_state"] = {"key": _same_state_hash(command, task, context)}
+    if (
+        "state" in entry
+        and "unvouched" not in entry
+        and scan["scanned_all"]
+        and scan["certified"] == scan["cited"] > 0
+    ):
+        entry["same_state"].update(
+            files=_content_signatures(project_root, content, context),
+            facts=list((context or {}).get("fact_statuses") or []),
+        )
     with _EvidenceLock(project_root):
         rows = _load(project_root)
         rows.append(entry)
@@ -680,8 +756,42 @@ def lookup_with_details(
     command: str,
     task: str | None,
     context: dict | None = None,
+    state: dict | None = None,
 ) -> dict:
-    """Look up fresh evidence and return structured attribution details alongside hit/reason."""
+    """Look up fresh evidence and return structured attribution details alongside hit/reason.
+
+    The exact rule comes first. When it misses and `state` (evidence_pool.capture_state) is
+    known, an answer given about exactly this code may still serve: `match: same_state`.
+    """
+    details = _lookup_exact(project_root, command, task, context)
+    if details["entry"] is not None or not state:
+        return details
+    entry = _same_state_entry(
+        project_root, load_rows(project_root), _same_state_hash(command, task, context), state
+    )
+    if entry is None:
+        return details
+    provenance = entry.get("repo_provenance") or {}
+    return {
+        **details,
+        "entry": entry,
+        "reason": "hit",
+        "match": "same_state",
+        "reuse_classification": classify_reuse_outcome("hit"),
+        "evidence_id": evidence_id_for(entry),
+        "branch": provenance.get("branch"),
+        "commit": provenance.get("head_commit"),
+        "captured_at": entry.get("captured_at"),
+        "session": entry.get("session"),
+    }
+
+
+def _lookup_exact(
+    project_root: Path,
+    command: str,
+    task: str | None,
+    context: dict | None = None,
+) -> dict:
     qh = _query_hash(command, task, context)
     th = _task_hash(command, task)
     ch = _context_hash(context)

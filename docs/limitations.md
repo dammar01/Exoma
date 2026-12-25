@@ -26,6 +26,12 @@ guarantees more than it does.
   in an earlier call. In a Git project of more than 50000 files it also misses edits to ignored
   files and uncommitted edits inside a submodule, because only Git is asked there. Such
   an answer can be reused although it describes the old code.
+- **A repeated question may get the earlier answer.** While the code is unchanged, facts learned
+  since do not cause a new one, and an ignored file or submodule edit the answer used but did not
+  cite goes unnoticed. Use `--fresh-session` to ask again.
+- **A summary can outlive its claims.** Claims citing files in skipped directories (`.venv`,
+  `node_modules`) are left out of the session evidence pool; the answer's summary is served whole
+  and may still mention them.
 - **Runtime correctness and semantic correctness are distinct.** The runtime validates
   structure, routing, scope, and test-command outcomes, but the semantic correctness of claims
   and of the contract output owned by `main_agent` (`[OPTIONS]`, confidence, attribution) still

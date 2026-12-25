@@ -65,13 +65,16 @@ def _payload_bytes(entries: list[dict]) -> int:
     return len(json.dumps(entries, indent=JSON_INDENT).encode("utf-8"))
 
 
-def _certified_claims(project_root: Path, content: str, cache: dict) -> list[str]:
-    """Grounded claims whose every `file:line` resolves to a real line."""
+def _certified_claims(
+    project_root: Path, content: str, cache: dict, unvouched: list[str]
+) -> list[str]:
+    """Grounded claims whose every `file:line` resolves to a real line of a vouched file."""
     kept = []
     for claim in fact_store._parse_block(content, "grounded"):
         refs = fact_store._extract_filelines(claim)
         if refs and all(
             evidence_store._cached_anchor_hash(project_root, file, line, cache) is not None
+            and (fact_store.resolve_project_file(project_root, file) or file) not in unvouched
             for file, line in refs
         ):
             kept.append(claim)
@@ -89,7 +92,7 @@ def _entry(project_root: Path, row: dict, cache: dict) -> tuple[dict, list[str]]
         issue["kind"] in STRUCTURAL_KINDS for issue in contract_warnings(row["command"], content)
     ):
         return None
-    claims = _certified_claims(project_root, content, cache)
+    claims = _certified_claims(project_root, content, cache, row.get("unvouched") or [])
     if not claims:
         return None
     digest = dict(row["digest"]) if isinstance(row.get("digest"), dict) else {}

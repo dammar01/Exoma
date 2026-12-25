@@ -402,15 +402,42 @@ _SECTION_HEADER = re.compile(r"^[a-z][a-z0-9_]{0,30}:(\s|$)")
 _BULLET = re.compile(r"^[-*•]\s*")
 
 
+def is_prose_heading(line: str, after_blank: bool) -> bool:
+    """Whether `line` opens a group of its own, such as `Next steps (not done yet):`.
+
+    Providers write headings the contract does not name. The blank line before it is what
+    tells a heading from a wrapped line that happens to end in a colon.
+    """
+    if not after_blank or not line or line[0].isspace():
+        return False
+    text = line.strip().strip("*_# ")
+    return text.endswith(":") and not (_BULLET.match(line) and not line.startswith("**"))
+
+
+def drop_uncited_group(out: list[str], start: int) -> None:
+    """Remove the bullets from `start` on when a prose heading opened them and none cites a line.
+
+    Most such headings sort claims by topic, and those stay. A list without a single
+    `file:line` is something else, usually the steps of a plan. `start` 0 is the part right
+    under the section's own header, which always stays: there a missing citation is a defect
+    to report.
+    """
+    if start and not any(_FILELINE.search(item) for item in out[start:]):
+        del out[start:]
+
+
 def _parse_block(content: str, header: str) -> list[str]:
     """Bullet lines under `header:`, up to the next section header.
 
     Blank lines, sub-bullets, fenced blocks, and alternate bullet markers do not end
-    the section; only a genuine new section does.
+    the section; only a genuine new section does. A prose heading groups the bullets below
+    it (`drop_uncited_group`).
     """
     out: list[str] = []
     collecting = False
     in_fence = False
+    after_blank = False
+    group = 0  # where the bullets of the current prose heading start
     header_prefix = header.lower() + ":"
 
     for line in content.splitlines():
@@ -430,7 +457,8 @@ def _parse_block(content: str, header: str) -> list[str]:
                     out.append(_BULLET.sub("", inline).strip())
             continue
 
-        if not stripped:
+        if not re.search(r"\w", stripped):  # empty, or a rule such as `---`
+            after_blank = True
             continue  # blank lines separate bullets, they do not end the section
         # Unindented on purpose: an indented `key:` is sub-structure of the current
         # bullet, only a column-0 key opens the next section.
@@ -438,13 +466,20 @@ def _parse_block(content: str, header: str) -> list[str]:
             break
         if stripped.startswith("[") and stripped.endswith("]"):
             break  # a bracketed block marker, e.g. [DIGEST]
+        if is_prose_heading(line, after_blank):
+            drop_uncited_group(out, group)
+            group = len(out)
+            after_blank = False
+            continue
+        after_blank = False
         if _BULLET.match(stripped):
             out.append(_BULLET.sub("", stripped).strip())
             continue
-        if out:
+        if len(out) > group:
             # Continuation of the previous bullet (wrapped line).
             out[-1] = f"{out[-1]} {stripped}".strip()
 
+    drop_uncited_group(out, group)
     return [o for o in out if o and o.lower() != "none"]
 
 
@@ -891,6 +926,7 @@ def ingest(
     branch: str | None = None,
     commit: str | None = None,
     served_claims: list[str] | None = None,
+    unvouched: list[str] | None = None,
 ) -> int:
     """Promote qualifying claims from one run's output into the fact store. Returns count added.
 
@@ -901,14 +937,19 @@ def ingest(
     hash the first anchor and ignore the rest, so a claim citing one real line and one
     file that does not exist was stored whole — and served later with the false half
     attached. `stats`, when given, receives the counts the telemetry reports:
-    `rejected_anchor`, `rejected_length`, `duplicates`, `rejected_echo`.
+    `rejected_anchor`, `rejected_length`, `duplicates`, `rejected_echo`,
+    `rejected_unvouched`.
 
     `served_claims` are claims this call was handed as leads (evidence_pool). One that
     comes back at the same anchor is an echo of the earlier answer, not a finding of this
     run, and is not promoted.
+
+    `unvouched` are cited files nobody can say held still during the run
+    (file_snapshot.compare). A claim citing one would be anchored to a line it may not
+    describe, so it is refused; the other claims are judged as usual.
     """
     counts = stats if stats is not None else {}
-    for key in ("rejected_anchor", "rejected_length", "duplicates", "rejected_echo"):
+    for key in ("rejected_anchor", "rejected_length", "duplicates", "rejected_echo", "rejected_unvouched"):
         counts.setdefault(key, 0)
     max_chars = _policy_int(project_root, "fact_max_claim_chars", MAX_CLAIM_CHARS)
     with _FactLock(project_root):
@@ -940,6 +981,9 @@ def ingest(
             # Stored under the path the citation resolved to, so `cli.py:54` and
             # `src/exoma/cli.py:54` are one file for dedupe and staleness, not two.
             refs = [(resolve_project_file(project_root, f) or f, n) for f, n in refs]
+            if any(f in (unvouched or ()) for f, _ in refs):
+                counts["rejected_unvouched"] += 1
+                return
             hashes = [_anchor_hash(project_root, f, n) for f, n in refs]
             if any(h is None for h in hashes):
                 # ingest-time verify: any anchor gone/invalid → skip stale-at-birth
@@ -1021,6 +1065,11 @@ def _fact_key(fact: dict) -> str:
 def fact_key(fact: dict) -> str:
     """Public alias for `_fact_key`, used by attribution telemetry."""
     return _fact_key(fact)
+
+
+def fact_statuses(project_root: Path) -> dict[str, str]:
+    """Lifecycle status of every stored fact, by the key `fact_key` gives it."""
+    return {_fact_key(fact): _fact_status(fact) for fact in _load_facts(project_root)}
 
 
 def served_fact_refs(facts: list[dict]) -> list[dict]:

@@ -259,29 +259,33 @@ def _snapshot_rules(base: Path) -> None:
     root = base / "snapshot"
     (root / "pkg").mkdir(parents=True)
     (root / ".workflow" / "data").mkdir(parents=True)
-    for name in ("pkg/mod.py", ".workflow/config.json", ".workflow/data/log.txt"):
+    (root / ".venv" / "lib").mkdir(parents=True)
+    skipped = [".workflow/data/log.txt", ".venv/lib/dep.py"]
+    for name in ("pkg/mod.py", ".workflow/config.json", *skipped):
         (root / name).write_text("one\n", encoding="utf-8")
     before = file_snapshot.capture(root)
 
     def changed(*cited: str, seeds=()) -> bool:
-        return file_snapshot.changed(root, before, cited, seeds)
+        return file_snapshot.compare(root, before, cited, seeds)[0]
 
     assert_true(not changed("pkg/mod.py", "mod.py", str(root / "pkg" / "mod.py"), ".workflow/config.json"),
                 "an unchanged file is unchanged however it is cited")
     assert_true(not changed("nowhere.py", "../outside.py"), "a citation of nothing says nothing")
-    assert_true(changed(".workflow/data/log.txt"), "a file the snapshot skipped cannot be vouched for")
+    assert_true(file_snapshot.compare(root, before, ["pkg/mod.py", *skipped]) == (False, skipped),
+                "a file the snapshot skipped is not vouched for, which is not the same as changed")
     assert_true(not changed(seeds=[".workflow/data/log.txt"]), "a skipped lead is not a citation")
     (root / "fresh.py").write_text("new\n", encoding="utf-8")
     assert_true(changed("fresh.py"), "a file created during the call was not there to be read")
+    assert_true(changed("fresh.py", *skipped) and changed(*skipped, "fresh.py"), "a proven change outweighs the unknown")
     (root / "pkg" / "mod.py").write_text("longer\n", encoding="utf-8")
     if (root / "PKG" / "Mod.py").exists():
         # macOS: the file system ignores case, but `normcase` does not fold it there.
         with patch.object(file_snapshot, "_key", lambda rel: rel):
             exact = file_snapshot.capture(root)
-            assert_true(not file_snapshot.changed(root, exact, ["PKG/Mod.py"]),
+            assert_true(not file_snapshot.compare(root, exact, ["PKG/Mod.py"])[0],
                         "another spelling of an unchanged file is that file")
             (root / "pkg" / "mod.py").write_text("longer still\n", encoding="utf-8")
-            assert_true(file_snapshot.changed(root, exact, ["PKG/Mod.py"]), "and its edit is seen")
+            assert_true(file_snapshot.compare(root, exact, ["PKG/Mod.py"])[0], "and its edit is seen")
     assert_true(changed("mod.py") and changed(seeds=["pkg/mod.py"]), "a short citation and a lead both see the edit")
     (root / "pkg" / "mod.py").unlink()
     assert_true(changed("pkg/mod.py"), "a deleted file changed")
@@ -304,6 +308,125 @@ def _snapshot_rules(base: Path) -> None:
     (root / "loop").symlink_to("loop")
     before = file_snapshot.capture(root)
     assert_true(not changed("loop/mod.py", seeds=["loop/mod.py"]), "a link loop names no file and stops nothing")
+
+
+def _skipped_files_cost_only_their_claims(base: Path) -> None:
+    """A citation nobody can vouch for is left out; the rest of the answer still counts."""
+    root = _project(base, "skipped")
+    (root / ".gitignore").write_text(".workflow/\n.venv/\n", encoding="utf-8")
+    (root / ".venv" / "lib").mkdir(parents=True)
+    (root / ".venv" / "lib" / "dep.py").write_text("LIMIT = 40\n", encoding="utf-8")
+    dep = "`LIMIT` is forty in the installed package [.venv/lib/dep.py:1]"
+    mixed = _answer(f"{ONE}\n- {dep}", durable=f"[invariant] {TWO}\n- [config] {dep}")
+
+    first = _call(root, "analyze", "what does it do", _Provider(mixed))
+    assert_true("state_changed_during_run" not in first["meta"]
+                and first["meta"]["unvouched_files"] == [".venv/lib/dep.py"],
+                f"nothing changed, and the result names what is not vouched for: {first['meta']}")
+    assert_true([f["line"] for f in fact_store._load_facts(root)] == [6]
+                and first["meta"]["facts"]["ingest_rejected_unvouched"] == 1,
+                f"only the project fact is learned: {fact_store._load_facts(root)} {first['meta']['facts']}")
+    _call(root, "plan", "plan it", _Provider(_answer(TWO)))
+    assert_true([e["grounded"] for e in _sidecar(root)] == [[ONE]], f"only the project claim is served: {_sidecar(root)}")
+    again = _Provider(mixed)
+    _call(root, "analyze", "what does it do", again)
+    assert_true(len(again.prompts) == 1, "the whole answer is not served again: part of it is unproven")
+
+    def edit() -> None:
+        (root / "app.py").write_text("def one():\n    return 100\n\n\ndef two():\n    return 2\n", encoding="utf-8")
+
+    changed = _call(root, "analyze", "asked while editing", _Provider(mixed, during=edit))
+    assert_true(changed["meta"].get("state_changed_during_run") is True and "unvouched_files" not in changed["meta"],
+                f"a proven change still refuses the whole answer: {changed['meta']}")
+
+
+def _same_code_same_answer(base: Path) -> None:
+    """An identical question is served again while the code is the same, whatever was learned since."""
+    def fill(root: Path) -> str:
+        (root / "many.py").write_text("\n".join(f"value_{i} = {i}" for i in range(1, 60)) + "\n", encoding="utf-8")
+        return "\n- ".join(f"value_{i} holds {i} [many.py:{i}]" for i in range(1, 51))
+
+    def ask(root: Path, answer: str, **kwargs) -> tuple[dict, bool]:
+        provider = _Provider(answer)
+        result = _call(root, "analyze", "what does many hold", provider, **kwargs)
+        return result, not provider.prompts
+
+    def learn(root: Path, claim: str = "`value_9` in many holds nine [many.py:9]") -> None:
+        fact_store.ingest(root, f"durable_facts:\n- [invariant] {claim}\n", "learner")
+
+    root = _project(base, "same-code")
+    many = _answer(fill(root))
+    learn(root)
+    assert_true(not ask(root, many)[1], "the first answer is asked for")
+    learn(root, "`many` holds one value a line [many.py:1]")
+    result, reused = ask(root, many)
+    assert_true(reused and result["evidence_ref"]["reused"] is True and result["evidence_ref"]["anchors"] == 50
+                and result["meta"]["reuse_match"] == "same_state",
+                f"new facts and more than 40 anchors do not cost a second call: {result['meta']}")
+    assert_true(not ask(root, many, allow_reuse=False)[1], "asking for a fresh answer still gets one")
+
+    # A fact the answer was given, judged differently since.
+    facts = fact_store._load_facts(root)
+    for fact in facts:
+        fact["lifecycle"]["status"] = fact_store.STATUS_QUARANTINED
+    fact_store._save_facts(root, facts)
+    assert_true(not ask(root, many)[1], "an answer built on a fact now quarantined is not served")
+
+    _git(root, "checkout", "-q", "-b", "other")
+    assert_true(not ask(root, many)[1], "another branch is another question")
+    assert_true(ask(root, many)[1], "and has its own answer")
+    (root / "app.py").write_text("changed = 1\n", encoding="utf-8")
+    assert_true(not ask(root, many)[1], "any Git-visible edit ends it")
+
+    # A cited file Git does not see is compared by content.
+    hidden = _project(base, "same-hidden")
+    (hidden / ".gitignore").write_text(".workflow/\nlocal/\n", encoding="utf-8")
+    (hidden / "local").mkdir()
+    (hidden / "local" / "gen.py").write_text("a = 1\nb = 2\n", encoding="utf-8")
+    answer = _answer(fill(hidden) + "\n- `a` is one here [local/gen.py:1]")
+    ask(hidden, answer)
+    assert_true(ask(hidden, answer)[1], "control: an untouched ignored file")
+    (hidden / "local" / "gen.py").write_text("a = 1\nb = 3\n", encoding="utf-8")
+    assert_true(not ask(hidden, answer)[1], "an edit of a cited ignored file ends it, on any line")
+
+    # So is a file the call was only pointed at, however many others are watched.
+    led = _project(base, "same-led")
+    (led / ".gitignore").write_text(".workflow/\nlocal/\n", encoding="utf-8")
+    (led / "local").mkdir()
+    (led / "local" / "zz.py").write_text("c = 1\nd = 2\n", encoding="utf-8")
+    learn(led, "`one` follows the generated default [local/zz.py:1]")
+    question = "what does `one` do"
+    with patch.object(evidence_store, "_MAX_WATCHED_PATHS", 1):
+        _call(led, "analyze", question, _Provider(_answer(ONE)))
+    learn(led, "`one` is the first function [app.py:1]")  # the exact query no longer matches
+    row = evidence_store.load_rows(led)[-1]
+    find = lambda: evidence_store._same_state_entry(led, [row], row["same_state"]["key"], evidence_pool.capture_state(led))
+    assert_true(find() is not None, "control: the fact's file is untouched")
+    (led / "local" / "zz.py").write_text("c = 1\nd = 3\n", encoding="utf-8")
+    assert_true(find() is None, "an edit of an ignored file behind a served fact ends it")
+
+    # The newest answer is the one that counts, also when it cannot be served itself.
+    replaced = _project(base, "same-replaced")
+    many = _answer(fill(replaced))
+    ask(replaced, many)
+    ask(replaced, _answer(f"{ONE}\n- gone [nowhere.py:1]"), allow_reuse=False)
+    assert_true(not ask(replaced, many)[1], "an answer that was replaced does not come back")
+
+    plain = _project(base, "same-plain", git=False)
+    if evidence_pool.capture_state(plain) is None:
+        many = _answer(fill(plain))
+        ask(plain, many)
+        assert_true(not ask(plain, many)[1], "without Git nothing says the code is the same")
+
+    # Rows written before this rule have no key for it.
+    old = _project(base, "same-old")
+    many = _answer(fill(old))
+    ask(old, many)
+    rows = evidence_store.load_rows(old)
+    for row in rows:
+        row.pop("same_state", None)
+    evidence_store._save(old, rows)
+    assert_true(not ask(old, many)[1], "an older row is only served by the exact rule")
 
 
 def _bounds_and_quality(base: Path) -> None:
@@ -374,6 +497,8 @@ def _test_evidence_pool() -> None:
         _edit_during_the_run_is_never_served(base)
         _edits_git_cannot_see(base)
         _snapshot_rules(base)
+        _skipped_files_cost_only_their_claims(base)
+        _same_code_same_answer(base)
         _bounds_and_quality(base)
     finally:
         shutil.rmtree(base, ignore_errors=True)

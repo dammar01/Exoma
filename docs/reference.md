@@ -69,7 +69,9 @@ Every result has the shape `{ok, content, meta}`. Other fields are conditional:
 | `meta.claims[].ref_status` | exploration/reasoning results with grounded claims | one status per ref: `certified`, `unverified` (a `file:line` this project cannot open; also raises a `claim_ref_unverified` contract warning). A citation is read from the project root; a relative one that does not resolve there is matched by path suffix against the project's files (dependency, build, cache and `.workflow/` directories excluded; no index past 20000 files) and certifies only when exactly one file ends with it on a path-component boundary, ignoring case on Windows (the stored path keeps the on-disk spelling). Absolute paths and `..` get no fallback, `not_a_file` |
 | `meta.uncertified_anchors` | a citation failed to certify | up to 10 `file:line` refs that did not hash to a line in this project |
 | `meta.scope_warnings` | `scope_not_covered` lists non-capping gaps | `[{category, detail}]` for `live_state`, `external`, `out_of_scope` bullets. Only `in_scope_unreachable` and untagged bullets cap confidence at `medium` |
-| `meta.facts` | exploration/reasoning calls | fact lifecycle counts: `candidates`, `injected`, `rejected_stale`, `rejected_irrelevant`, `ingested`, `ingest_rejected_anchor`, `ingest_rejected_length`, `ingest_duplicates` (already stored), `ingest_rejected_echo` (a claim the session evidence pool served to this call), and, once one occurs, `rejected_scope`, `rejected_quarantined`, `rejected_conflict`, `demoted_served` |
+| `meta.facts` | exploration/reasoning calls | fact lifecycle counts: `candidates`, `injected`, `rejected_stale`, `rejected_irrelevant`, `ingested`, `ingest_rejected_anchor`, `ingest_rejected_length`, `ingest_duplicates` (already stored), `ingest_rejected_echo` (a claim the session evidence pool served to this call), `ingest_rejected_unvouched` (a claim citing a file in `meta.unvouched_files`), and, once one occurs, `rejected_scope`, `rejected_quarantined`, `rejected_conflict`, `demoted_served` |
+| `meta.unvouched_files` | an exploration/reasoning answer cites files the [file snapshot](#evidence-reuse-and-boundary) skips | those files. Claims citing them stay in the answer but enter neither the session evidence pool nor the fact store, and the answer is not reused |
+| `meta.reuse_match` | a reused answer matched on code state | `same_state`; absent when the exact query matched |
 | `meta.policy` | every delegated call | the effective `auto_verify_after_execute`, `verify_mode`, `subagent_fanout_enabled` |
 | `meta.error_type`, `meta.next_action` | `ok: false` | both required; `error_type` from the closed set below |
 
@@ -2551,7 +2553,7 @@ Cross-session evidence is indexed in `.workflow/data/evidence.jsonl` with a cros
 atomic rewrite. An entry may only point to an immutable artifact
 `sessions/<id>/logs/<prompt_id>/output.raw.md`; the artifact hash and every `file:line` anchor
 must still match. An anchor that does not resolve or exceeds the limit makes the evidence
-ineligible for reuse. Old entries pointing to `response.last.md` are discarded.
+ineligible for reuse by the exact query. Old entries pointing to `response.last.md` are discarded.
 The cache query is case-sensitive and also binds the effective route/model, config version,
 fan-out mode, graph leads, and the facts used. `--fresh-session` disables the reuse
 lookup for that invocation.
@@ -2575,10 +2577,24 @@ Git does not see everything, and may not be there at all, so size and timestamps
 files are also recorded before the call (`core/evidence/file_snapshot.py`). Afterwards the files
 the answer cites, and the files its leads and facts pointed at, are compared; a difference has the
 same effect. This covers projects without Git, ignored files and uncommitted submodule edits.
-`.git`, `node_modules`, `venv`, `.venv`, `__pycache__` and `.workflow/data` are not recorded: an
-answer that cites a file in one of them counts as changed. Past 50000 files nothing is recorded;
+`.git`, `node_modules`, `venv`, `.venv`, `__pycache__` and `.workflow/data` are not recorded, so
+nothing is known about a file cited there. That is not a change: the answer is not reused, the
+claims citing such a file are left out of the session evidence pool and the fact store, and the
+other claims are kept. The files are named in `meta.unvouched_files`. A cited file that is new
+anywhere else counts as changed. Past 50000 files nothing is recorded;
 then Git alone decides, and without Git the answer is not reused. See
 [Known limitations](limitations.md#epistemic-and-semantic-boundaries) for what stays unseen.
+
+**Same question, same code.** When the exact query misses, an answer to the same task may still be
+served if all of this holds: the command, route/model, config version, fan-out mode, branch and
+promoted knowledge are the same; the Git tree id is the one the answer was recorded under; every
+citation was scanned and certified; each cited file, and each file its leads and facts named, has the
+same content (this is what covers ignored files and submodules); and every fact the answer was
+given still exists with the same lifecycle status. Only the newest answer to the task counts: one
+that cannot be served still replaces those before it. Graph leads and facts learned since do not count:
+both derive from code that has not changed. The limit of 40 stored anchors does not apply here,
+the scan limit of 200 does. The quality checks above apply as usual. It needs Git, and rows written
+before this rule are only served by the exact query. `--fresh-session` skips both lookups.
 
 <a id="session-evidence-pool"></a>
 ### Session evidence pool

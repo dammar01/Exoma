@@ -595,6 +595,46 @@ def _weak_evidence_is_not_reused() -> None:
         shutil.rmtree(root, ignore_errors=True)
 
 
+def _grounded_ends_where_the_claims_end() -> None:
+    """`grounded` holds the claims made there: not a later list, not half of a wrapped one."""
+    from exoma.core.evidence.contract import contract_warnings, readable_claims
+
+    def unbacked(grounded: str) -> list[str]:
+        body = _whole_evidence("PLACEHOLDER").replace("- PLACEHOLDER", grounded)
+        return [w["detail"] for w in contract_warnings("plan", body) if w["kind"] == "grounded_without_evidence"]
+
+    steps = "- edit the parser\n- add a test"
+    assert_true(unbacked(f"- claim [a.py:1]\n\nRencana (belum diimplementasikan):\n{steps}") == [],
+                "steps under a prose heading are not grounded claims")
+    assert_true(unbacked(f"- claim [a.py:1]\n\nproposed_steps:\n{steps}") == [], "nor under the official one")
+    assert_true(unbacked("- a claim long enough to wrap\n  onto a second line [a.py:1]") == [],
+                "an anchor on the wrapped line backs its claim")
+    assert_true(len(unbacked("- claim [a.py:1]\n- a claim with no evidence\n\nRencana:\n- edit")) == 1,
+                "a claim without evidence is still reported")
+    assert_true(len(unbacked("- claim [a.py:1]\n\n**Callers:**\n- caller [b.py:2]\n- a caller with no evidence")) == 1,
+                "also under a heading that sorts claims")
+    for bullet in ("*", "•", "2."):
+        assert_true(len(unbacked(f"- a claim with no evidence\n{bullet} other [a.py:1]")) == 1,
+                    f"a `{bullet}` line lends no evidence to the claim above it")
+    assert_true(unbacked("- claim [a.py:1]\n\nRencana:\n1. `a.py`:\n   - edit it\n2. `b.py`:\n   - edit that") == [],
+                "numbered steps with details are not claims either")
+    assert_true(unbacked("- claim [a.py:1]\n  * a detail of it") == [], "an indented detail belongs to its claim")
+    whole = "```\n[EVIDENCE]\ngrounded:\n- a claim with no evidence\n- claim [a.py:1]\nassumptions: none\n```\n"
+    assert_true(len(readable_claims(whole)) == 2, f"a reply wrapped in a fence keeps its claims: {readable_claims(whole)}")
+    quoted = readable_claims("grounded:\n- claim [a.py:1]\n```\nx = {\nkey: value\n```\n- next [a.py:2]\n")
+    assert_true([c["text"] for c in quoted] == ["claim", "next"], f"quoted code is neither claim nor heading: {quoted}")
+    cited = readable_claims("grounded:\n- claim [a.py:1]\n\nThe caller [b.py:2] does two things:\n- one\n")
+    assert_true("b.py:2" in str(cited), f"a line that cites is evidence, not a heading: {cited}")
+    assert_true(len(unbacked("- X never happens\n\nCallers (a.py:5):\n- caller [b.py:1]")) == 1,
+                "a cited heading lends no evidence to the claim above it")
+    for rule in ("---", "* * *", "***"):
+        assert_true(unbacked(f"- claim [a.py:1]\n{rule}\n- other [a.py:2]") == [], f"`{rule}` is a rule, not a claim")
+    grouped = readable_claims("grounded:\n\n**Callers:**\n- caller [b.py:2]\n\nSteps:\n- edit\n")
+    assert_true(grouped == [{"text": "caller", "refs": ["b.py:2"]}], f"a leading heading hides nothing: {grouped}")
+    assert_true(readable_claims("grounded:\n- claim [a.py:1]\nexternal: none\n- stray\n")
+                == [{"text": "claim", "refs": ["a.py:1"]}], "an inline `key: value` ends the section")
+
+
 def _reused_evidence_reports_its_anchor_ratio() -> None:
     """A recalled digest says how much of it could be verified, in the block read first."""
     from exoma.core.evidence import evidence_store
@@ -1074,6 +1114,7 @@ def _test_workflow_contracts() -> None:
     _short_citations_resolve_only_when_unique()
     _scope_gaps_cap_only_what_the_answer_needed()
     _confidence_caps_keep_their_reasons()
+    _grounded_ends_where_the_claims_end()
     _reused_evidence_reports_its_anchor_ratio()
     _weak_evidence_is_not_reused()
     _partial_anchor_evidence_is_priced_in()

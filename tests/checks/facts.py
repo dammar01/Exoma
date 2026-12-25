@@ -191,11 +191,25 @@ def _test_fact_selection() -> None:
     """
     _fact_ingest_relevance_and_prune()
     _fact_rejected_recurring_claim()
+    _watched_paths_keep_their_dot()
     _fact_relevance_prefers_identifiers()
     _fact_role_limits()
     _fact_eviction_archive_and_dedupe()
     _fact_scope_conflict_and_lifecycle()
     _fact_rank_decay_and_quarantine()
+
+
+def _watched_paths_keep_their_dot() -> None:
+    """Paths are compared as they are on disk, or a changed file is looked for elsewhere."""
+    from exoma.core.evidence import evidence_store
+
+    with _fact_workspace("watched-dot-") as (root, _paths):
+        for raw, want in (
+            (".github/ci.yml", ".github/ci.yml"), ("./src/a.py", "src/a.py"), ("././.env.py", ".env.py"),
+            (str(root / "src" / "a.py"), "src/a.py"), ("src/../a.py", "a.py"), ("../a.py", None),
+        ):
+            got = evidence_store._norm_rel_path(root, raw)
+            assert_true(got == want, f"{raw!r} is watched as {want!r}: {got!r}")
 
 
 def _fact_rejected_recurring_claim() -> None:

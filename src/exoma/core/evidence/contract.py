@@ -7,7 +7,12 @@ rides at the top level for main_agent to relay.
 import re
 
 from exoma.config.verification_policy import VERIFICATION_TAG_VALUES, expected_verification_section
-from exoma.core.evidence.fact_store import _FILELINE
+from exoma.core.evidence.fact_store import (
+    _FILELINE,
+    _SECTION_HEADER,
+    drop_uncited_group,
+    is_prose_heading,
+)
 
 ERROR_TYPES = {
     "cancelled",
@@ -309,20 +314,68 @@ def validate_fields(command: str, content: str) -> list[str]:
 _SECTION_HEAD = re.compile(r"^\s*([a-z_]+)\s*:\s*$", re.MULTILINE)
 
 
+# The bullets the contract asks for, at column 0 also `*` and `•`. An indented `*` is a detail
+# of the claim above.
+_CLAIM_BULLET = re.compile(r"^(?:\s*-+|[*•](?!\*))\s*")
+# A numbered line is a step or a title, never a claim, and no part of the claim above it.
+_NUMBERED = re.compile(r"^\d{1,3}[.)]\s")
+
+
 def _section(content: str, name: str) -> list[str]:
-    """Bullet lines under a `name:` heading, up to the next heading."""
+    """Bullets under a `name:` heading, wrapped lines joined, up to the next heading.
+
+    What ends the section is what ends it for the fact store (`fact_store._parse_block`).
+    """
     lines = (content or "").splitlines()
     out: list[str] = []
-    collecting = False
+    collecting = in_fence = after_blank = False
+    group = 0  # where the bullets of the current prose heading start
+    wraps = False  # whether a plain line continues the last bullet
     for line in lines:
+        text = line.strip()
+        if text.startswith("```"):
+            # Counted from the section on: a fence around the whole reply hides nothing.
+            in_fence = collecting and not in_fence
+            continue
         head = _SECTION_HEAD.match(line)
         if head:
             if collecting:
                 break
             collecting = head.group(1).lower() == name
             continue
-        if collecting and line.strip().startswith("-"):
-            out.append(line.strip().lstrip("-").strip())
+        if not collecting:
+            continue
+        if in_fence:
+            # Quoted code is no heading and no wrapped line. Its `-` lines still count: a
+            # reader that dropped them would report less than the reply contains.
+            if text.startswith("-"):
+                out.append(text.lstrip("-").strip())
+            continue
+        if not re.search(r"\w", text):  # empty, or a rule such as `---`
+            after_blank = True
+            continue
+        if _SECTION_HEADER.match(line) or (text.startswith("[") and text.endswith("]")):
+            break
+        heading = is_prose_heading(line, after_blank)
+        after_blank = False
+        if heading and _FILELINE.search(line):
+            out.append(text)  # it cites a line: a claim of its own, not support for the last
+            wraps = True
+            continue
+        if heading:
+            drop_uncited_group(out, group)
+            group = len(out)
+            wraps = False
+            continue
+        bullet = _CLAIM_BULLET.match(line)
+        if bullet:
+            out.append(line[bullet.end():].strip())
+            wraps = True
+        elif _NUMBERED.match(line):
+            wraps = False
+        elif wraps:
+            out[-1] = f"{out[-1]} {text}"
+    drop_uncited_group(out, group)
     return out
 
 

@@ -66,6 +66,8 @@ scope_covered:
 scope_not_covered:
 - [in_scope_unreachable|live_state|external|out_of_scope] <asked for but out of reach / cross-system not injected> | none
   (tag required; only in_scope_unreachable — or no tag — lowers confidence)
+proposed_steps:      # plan only
+- <one step of the proposed change, in order; never under grounded> | none
 uncertainties:
 - <ONLY what stays unanswered after the search. A statement of a fact gap, NOT a question for the user.>
 
@@ -80,7 +82,7 @@ confidence: low | medium | high
 
 Output Contract Rule: every field appears. Empty → write the reason, never skip it.
 
-Evidence artifact: your output is archived as an artifact + indexed (`.workflow/data/evidence.jsonl`). main_agent reads the `digest` first and opens the full evidence only when needed. A later IDENTICAL call may be served again from this artifact WITHOUT a re-run ONLY when all quality and freshness checks pass: no structural contract warnings, a valid `[DIGEST]` with confidence `medium` or `high` (never `low`), complete scope, and every stored `file:line` anchor (up to 40 stored per artifact; up to 200 scanned) still matches the current file. Write each path from the project root (`src/pkg/mod.py:54`, not `mod.py:54`): a shorter path is certified only when exactly one project file ends with it. A claim without an anchor cannot be revalidated → its reuse value is zero.
+Evidence artifact: your output is archived as an artifact + indexed (`.workflow/data/evidence.jsonl`). main_agent reads the `digest` first and opens the full evidence only when needed. A later IDENTICAL call may be served again from this artifact WITHOUT a re-run ONLY when all quality and freshness checks pass: no structural contract warnings, a valid `[DIGEST]` with confidence `medium` or `high` (never `low`), complete scope, and every stored `file:line` anchor (up to 40 stored per artifact; up to 200 scanned) still matches the current file. In a Git project it may also be served while the branch, the code and every cited file are unchanged; then all scanned anchors count, not only the first 40. Write each path from the project root (`src/pkg/mod.py:54`, not `mod.py:54`): a shorter path is certified only when exactly one project file ends with it. A claim without an anchor cannot be revalidated → its reuse value is zero.
 
 Forbidden:
 - Output uncertainties without searching first
