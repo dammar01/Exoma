@@ -1666,6 +1666,24 @@ def run_doctor(
     }
 
 
+def doctor_text(result: dict) -> str:
+    """The doctor result as a person reads it in a terminal: status, issues, then fixes."""
+    meta = result["meta"]
+    blocks = [f"{meta['status']}  {meta['project_root']}"]
+    if meta["issues"]:
+        blocks.append("\n".join(["Issues", *(_list_item("  - ", issue) for issue in meta["issues"])]))
+    if meta["recommended_fixes"]:
+        fixes = (_list_item(f"  {n}. ", fix) for n, fix in enumerate(meta["recommended_fixes"], 1))
+        blocks.append("\n".join(["Recommended fixes", *fixes]))
+    if meta["doctor_report"]:
+        blocks.append(f"Full report: {meta['doctor_report']}")
+    return "\n\n".join(blocks) + "\n"
+
+
+def _list_item(marker: str, text: str) -> str:
+    return marker + str(text).replace("\n", "\n" + " " * len(marker))
+
+
 def run_sweep(project_root: Path, session_id: str | None = None) -> dict:
     from exoma.core.runtime.state import load_workspace_state, update_command_cache
 
