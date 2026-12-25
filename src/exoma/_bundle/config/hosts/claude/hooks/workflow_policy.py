@@ -133,6 +133,15 @@ def workspace_root(start):
         current = parent
 
 
+def missing_runner_notice(root, profile=None):
+    """What to tell the agent when a delegated command cannot be run in this workspace, or None.
+    Arming the gate then would demand a runner that does not exist and refuse `init`."""
+    if os.path.isfile(os.path.join(root, ".workflow", "run.sh")):
+        return None
+    return ("[EXOMA] .workflow/run.sh is missing in %s, so no command can be delegated. "
+            "Run %s first, then repeat the request.") % (root, format_command("init", profile))
+
+
 def bound_root(entry, payload_cwd):
     """The root of a bound session: the workspace owning its registry `cwd` (an older
     release recorded the raw cwd, which may be a subfolder), else that path unchanged."""

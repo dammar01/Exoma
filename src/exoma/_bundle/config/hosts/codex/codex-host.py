@@ -26,7 +26,7 @@ def _root(cwd):
         return None
     path = Path(cwd).resolve()
     for candidate in (path, *path.parents):
-        if (candidate / ".workflow").is_dir():
+        if wp.is_workspace(str(candidate)):
             return candidate
     return None
 
@@ -41,7 +41,7 @@ def _bound(session_id):
     data = wp.read_json(str(path)) if path else None
     if not isinstance(data, dict) or not data.get("main_session_id") or not data.get("cwd"):
         return None
-    if not (Path(data["cwd"]) / ".workflow").is_dir():
+    if not wp.is_workspace(data["cwd"]):
         return None
     return data
 
@@ -127,9 +127,10 @@ def user_prompt_submit(payload):
         return _context(lazy_context, "UserPromptSubmit") if lazy_context else {}
     resolved = wp.explicit_command(text, intent.get("prefix_regex"))
     hinted = None if resolved or _profile().get("auto_intent") is False else wp.nl_command(text, intent)
-    wp.set_delegated_marker(resolved, rt, {**provenance, "prompt_excerpt": raw[:160]})
+    notice = wp.missing_runner_notice(root, _profile()) if resolved else None
+    wp.set_delegated_marker(None if notice else resolved, rt, {**provenance, "prompt_excerpt": raw[:160]})
     hint = wp.intent_hint(hinted, root, main_id, wp.runner_command(root, _profile()), _profile()) if hinted else None
-    combined = "\n\n".join(part for part in (lazy_context, hint) if part)
+    combined = "\n\n".join(part for part in (lazy_context, notice or hint) if part)
     return _context(combined, "UserPromptSubmit") if combined else {}
 
 

@@ -14,7 +14,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from tests.checks.support import assert_true
+from tests.checks.support import assert_true, make_workspace
 from exoma.utils.osutil import find_bash
 from tests.checks.support import no_console
 
@@ -139,7 +139,7 @@ def _check_prompt_field() -> None:
         try:
             home, project = base / "home", base / "project"
             (home / ".claude").mkdir(parents=True)
-            (project / ".workflow" / "data").mkdir(parents=True)
+            make_workspace(project)
             registry = {"c1": {"main_session_id": "m1", "cwd": str(project)}}
             (home / ".claude" / "session_registry.json").write_text(json.dumps(registry), encoding="utf-8")
             payload = json.dumps({
@@ -281,6 +281,7 @@ def _check_subagent_stays_gated() -> None:
         try:
             home, project = base / "home", base / "project"
             (home / ".claude").mkdir(parents=True)
+            make_workspace(project)
             runtime = project / ".workflow" / "data" / "sessions" / "m1" / "runtime"
             runtime.mkdir(parents=True)
             registry = {"c1": {"main_session_id": "m1", "cwd": str(project)}}
@@ -320,6 +321,7 @@ def _check_verify_lane() -> None:
         try:
             home, project = base / "home", base / "project"
             (home / ".claude").mkdir(parents=True)
+            make_workspace(project)
             session = project / ".workflow" / "data" / "sessions" / "m1"
             (session / "runtime").mkdir(parents=True)
             registry = {"c1": {"main_session_id": "m1", "cwd": str(project)}}
@@ -526,6 +528,7 @@ class _ArmedGate:
         self.home, self.project = self.base / "home", self.base / root_name
         self.foreign = self.base / "other"
         (self.home / ".claude").mkdir(parents=True)
+        make_workspace(self.project)
         self.runtime = self.project / ".workflow" / "data" / "sessions" / "m1" / "runtime"
         self.runtime.mkdir(parents=True)
         (self.foreign / ".workflow").mkdir(parents=True)
@@ -951,7 +954,7 @@ def _test_intent_gate_non_ascii_root() -> None:
         try:
             home, project = base / "home", base / "proyék"
             (home / ".claude").mkdir(parents=True)
-            (project / ".workflow" / "data").mkdir(parents=True)
+            make_workspace(project)
             registry = {"c1": {"main_session_id": "m1", "cwd": str(project)}}
             (home / ".claude" / "session_registry.json").write_bytes(json.dumps(registry, ensure_ascii=False).encode("utf-8"))
             payload = json.dumps({

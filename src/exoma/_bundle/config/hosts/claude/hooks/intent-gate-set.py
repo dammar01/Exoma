@@ -18,9 +18,9 @@ import os, sys, json, datetime
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 try:
     from workflow_policy import (  # noqa: E402
-        bound_root, explicit_command, intent_hint, is_second_agent_turn, load_host_profile, load_intent_map, log_gate_skip,
-        nl_command, record_approvals, runtime_dir as _runtime_dir, set_delegated_marker, user_text,
-        without_reminders,
+        bound_root, explicit_command, intent_hint, is_second_agent_turn, is_workspace, load_host_profile,
+        load_intent_map, log_gate_skip, missing_runner_notice, nl_command, record_approvals,
+        runtime_dir as _runtime_dir, set_delegated_marker, user_text, without_reminders, workspace_root,
     )
 except Exception:
     # A partial install without the shared helper: arm nothing, never block the prompt.
@@ -100,12 +100,12 @@ def not_user_prompt(payload, prompt, host_sources=_HOST_SOURCES):
 def note_unarmed(reason, payload, prompt, cwd, home):
     """Record a delegated command the user named in an Exoma project that could not arm.
 
-    Only then: a project without .workflow/, or a prompt that names no delegated command,
+    Only then: a project without a workspace, or a prompt that names no delegated command,
     has nothing the gate would have held, and logging those would bury the real case.
     """
     try:
-        root = str(cwd or "")
-        if not root or not os.path.isdir(os.path.join(root, ".workflow")):
+        root = workspace_root(str(cwd or ""))
+        if not root:
             return
         if not_user_prompt(payload, prompt):
             return
@@ -158,6 +158,10 @@ try:
     # Claude Code running as some host's second agent: the runtime's call, not the user's turn.
     if is_second_agent_turn():
         sys.exit(0)
+    # Installed globally, this hook runs in every project: one without a workspace gets no
+    # folder, no log and no gate. Everything below writes.
+    if not is_workspace(root):
+        sys.exit(0)
     source = str(payload.get("source") or "")
     unknown_source = bool(source) and source not in user_sources
     if unknown_source:
@@ -185,14 +189,16 @@ try:
     profile = load_host_profile(hook_dir)
     auto_intent = not (isinstance(profile, dict) and profile.get("auto_intent") is False)
     hinted = None if resolved or not auto_intent else nl_command(text, mp)
-    if hinted:
+    notice = missing_runner_notice(root, profile) if resolved else None
+    context = notice or (intent_hint(hinted, root, main_id) if hinted else None)
+    if context:
         sys.stdout.write(json.dumps({
             "hookSpecificOutput": {
                 "hookEventName": "UserPromptSubmit",
-                "additionalContext": intent_hint(hinted, root, main_id),
+                "additionalContext": context,
             }
         }))
-    set_delegated_marker(resolved, runtime_dir, {
+    set_delegated_marker(None if notice else resolved, runtime_dir, {
         "claude_sid": claude_sid,
         "prompt_excerpt": prompt[:160],
         # Provenance, so the next false arming names its source instead of leaving

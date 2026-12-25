@@ -9,7 +9,7 @@ import tempfile
 import zipfile
 from pathlib import Path
 
-from tests.checks.support import assert_true, no_console
+from tests.checks.support import assert_true, make_workspace, no_console
 
 REPO = Path(__file__).resolve().parents[2]
 BUNDLE = REPO / "src" / "exoma" / "_bundle" / "config"
@@ -39,11 +39,34 @@ def _opencode_hook(home: Path, event: str, payload: dict, role: str | None = Non
     return json.loads(proc.stdout)
 
 
+def _opencode_workspace_contract() -> None:
+    """Only a set-up workspace is bound; one without its runner is told, not armed."""
+    with tempfile.TemporaryDirectory(prefix="exoma-opencode-workspace-") as tmp:
+        home = Path(tmp) / "home"
+        stray = Path(tmp) / "stray"
+        (stray / ".workflow" / "data").mkdir(parents=True)
+        base = {"session_id": "ses_stray", "cwd": str(stray)}
+        for event, extra in (("UserPromptSubmit", {"prompt": "/.explore x"}), ("System", {}),
+                             ("PreToolUse", {"tool_name": "bash", "tool_input": {"command": "git commit -m x"}})):
+            out = _opencode_hook(home, event, {**base, **extra})
+            assert_true(out == {}, f"{event}: a folder holding only .workflow/data is left alone: {out}")
+        assert_true(not (home / ".config" / "opencode" / "exoma" / "sessions").exists()
+                    and [p.name for p in (stray / ".workflow" / "data").iterdir()] == [],
+                    "nothing is bound or written for it")
+
+        root = make_workspace(Path(tmp) / "norunner")
+        (root / ".workflow" / "run.sh").unlink()
+        out = _opencode_hook(home, "UserPromptSubmit", {"session_id": "ses_n1", "cwd": str(root), "prompt": "/.explore x"})
+        assert_true(".workflow/run.sh is missing" in out.get("context", ""), f"the agent is told what to run: {out}")
+        assert_true(not list(root.rglob("delegated.marker")), "nothing is armed without a runner")
+
+
 def _test_opencode_host_contract() -> None:
+    _opencode_workspace_contract()
     with tempfile.TemporaryDirectory(prefix="exoma-opencode-host-") as tmp:
         home = Path(tmp) / "home"
         project = Path(tmp) / "project"
-        (project / ".workflow").mkdir(parents=True)
+        make_workspace(project)
         sid = "ses_test1"
         first = _opencode_hook(home, "UserPromptSubmit", {"session_id": sid, "cwd": str(project), "prompt": "hello"})
         assert_true("[SESSION BINDING" in first.get("context", ""), "the first prompt binds the session")
@@ -249,7 +272,7 @@ def _test_opencode_host_contract() -> None:
     with tempfile.TemporaryDirectory(prefix="exoma-opencode-quoted-") as tmp:
         home = Path(tmp) / "home"
         project = Path(tmp) / "project"
-        (project / ".workflow").mkdir(parents=True)
+        make_workspace(project)
         sid = "ses_quoted"
         _opencode_hook(home, "UserPromptSubmit", {"session_id": sid, "cwd": str(project),
                                                   "prompt": '"$exoma-explore where is main"'})

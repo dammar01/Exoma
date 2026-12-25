@@ -24,12 +24,16 @@ CONTEXT = {}
 RAW = globals().get("HOOK_RAW") or os.environ.get("CLAUDE_HOOK_RAW", "")
 
 
+# workflow_policy.WORKSPACE_FILES, repeated for skip(), which runs without that module.
+WORKSPACE_FILES = ("config.json", "second_agent.json", "run.sh")
+
+
 def workflow_root(candidate):
     """Find the owning workflow, without crossing another repository's boundary."""
-    current = os.path.abspath(candidate or os.getcwd())
+    current = os.path.realpath(candidate or os.getcwd())
     while True:
-        if os.path.isdir(os.path.join(current, ".workflow")):
-            return os.path.realpath(current)
+        if any(os.path.isfile(os.path.join(current, ".workflow", name)) for name in WORKSPACE_FILES):
+            return current
         if os.path.exists(os.path.join(current, ".git")):
             return None
         parent = os.path.dirname(current)
@@ -93,7 +97,7 @@ def skip(reason, *, intentional=False):
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 try:
     from workflow_policy import (  # noqa: E402
-        bound_root, commit_refusal, execute_test_refusal, log_refusal as _log_refusal,
+        bound_root, commit_refusal, execute_test_refusal, is_workspace, log_refusal as _log_refusal,
         log_gate_skip as _log_gate_skip, read_json, runtime_dir as _runtime_dir,
         verify_shell_refusal, write_refusal, claude_is_bash, load_host_profile,
     )
@@ -133,7 +137,7 @@ try:
     main_id = str(entry.get("main_session_id") or "")
     root = bound_root(entry, payload.get("cwd"))
     CONTEXT["root"] = root
-    if not main_id or not root or not os.path.isdir(os.path.join(root, ".workflow")):
+    if not main_id or not root or not is_workspace(root):
         skip("session_or_workspace_unavailable")
         sys.exit(0)
 

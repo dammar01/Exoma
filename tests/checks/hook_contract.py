@@ -21,7 +21,7 @@ import time
 from pathlib import Path
 
 from tests.checks.hook_repro import check_repro_matrix
-from tests.checks.support import assert_true
+from tests.checks.support import assert_true, make_workspace
 from exoma.utils import osutil
 from tests.checks.support import no_console
 
@@ -64,6 +64,7 @@ class _Workspace:
         (self.home / ".claude").mkdir(parents=True)
         from exoma.core.workspace.workspace_paths import workflow_paths
         self.main_id = main_id
+        make_workspace(self.project)
         self.runtime = workflow_paths(self.project, main_id)["runtime_dir"]
         self.runtime.mkdir(parents=True)
         self.registry = self.home / ".claude" / "session_registry.json"
