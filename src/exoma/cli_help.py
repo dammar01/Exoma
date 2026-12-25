@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 from collections.abc import Iterable, Sequence
+from difflib import get_close_matches
 from textwrap import fill
 
 from exoma.config.settings import DEFAULT_JOB_POLL_INTERVAL_SECONDS, DEFAULT_JOB_POLL_TIMEOUT_SECONDS
@@ -84,6 +85,13 @@ Examples
                                 Preview cleanup totals"""
 
 
+def unknown_command_message(name: str, known: Iterable[str]) -> str:
+    """What to print for a first word that is no command, naming the closest one if any."""
+    close = get_close_matches(name, known, n=1, cutoff=0.6)
+    hint = f" Did you mean '{close[0]}'?" if close else ""
+    return f"exoma: unknown command '{name}'.{hint}\nRun exoma --help to see every command."
+
+
 def add_options(parser: argparse.ArgumentParser, names: Iterable[str] | None = None) -> None:
     """Add the named options, or every option, in the table's order."""
     wanted = set(_OPTIONS if names is None else names)
@@ -107,7 +115,7 @@ def overview_parser(commands: Sequence[str]) -> argparse.ArgumentParser:
         prog="exoma", usage="exoma COMMAND [OPTIONS]", formatter_class=argparse.RawDescriptionHelpFormatter,
         description=_OVERVIEW,
         epilog="Use exoma COMMAND --help for options or exoma --version for the version.\n\n"
-               + fill("Runtime commands: " + runtime, width=78, subsequent_indent="  "),
+               + fill("Runtime commands: " + runtime, width=78, subsequent_indent="  ", break_on_hyphens=False),
     )
     parser.add_argument("--command", "-c", required=True, choices=commands, metavar="COMMAND",
                         help="alternate spelling for a workflow or runtime command")

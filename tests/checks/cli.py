@@ -42,6 +42,7 @@ def _check_command_help() -> None:
     assert_true("--prompt" in explore and "--job-id" not in explore, "explore lists the prompt options")
     init = _run_cli("init", "--help").stdout
     assert_true("--host" in init and "--model" not in init, "init lists --host")
+    assert_true("usage: exoma inspect" in _run_cli("inspect", "--help").stdout, "inspect, parsed before the rest, names itself")
     submit = _run_cli("submit", "--help")
     assert_true(submit.returncode == 0 and "Runtime command" in submit.stdout and "--job-command" in submit.stdout,
                 "a runtime command keeps full help")
@@ -55,8 +56,24 @@ def _check_command_help() -> None:
     assert_true(json.loads(value.stdout)["status"] == "not_found", "--help inside a value is not a help request")
 
 
+def _check_usage_errors() -> None:
+    bare = _run_cli()
+    assert_true(bare.returncode == 2 and not bare.stdout, "no command is a usage error")
+    assert_true("Commands" in bare.stderr and "explore" in bare.stderr and "--poll-interval" not in bare.stderr,
+                f"and shows the short overview: {bare.stderr[:200]!r}")
+    for typed, meant in (("explor", "explore"), ("instal", "install"), ("job", "jobs")):
+        typo = _run_cli(typed)
+        assert_true(typo.returncode == 2 and f"unknown command '{typed}'. Did you mean '{meant}'?" in typo.stderr, typo.stderr)
+    other = _run_cli("zzz")
+    assert_true(other.returncode == 2 and "unknown command 'zzz'." in other.stderr and "Did you mean" not in other.stderr
+                and "exoma --help" in other.stderr, other.stderr)
+    option = _run_cli("--pretty")
+    assert_true(option.returncode == 2 and "Traceback" not in option.stderr, "an option without a command stays a usage error")
+
+
 def _test_cli_script_reaches_its_exit_code() -> None:
     _check_command_help()
+    _check_usage_errors()
     # `status` for a job that does not exist: no provider, no workspace write, and it still
     # travels the full print-then-exit path at the bottom of the `__main__` block.
     proc = _run_cli("--command", "status", "--job-id", "job_cli_probe_does_not_exist")

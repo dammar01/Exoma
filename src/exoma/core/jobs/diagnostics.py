@@ -61,7 +61,7 @@ def snapshot(project_root, session_id, job_id=None, job_dir=None):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(prog="exoma inspect", description="List the jobs of a session.")
     parser.add_argument("--work-dir", required=True)
     parser.add_argument("--session", required=True)
     parser.add_argument("--job-id")

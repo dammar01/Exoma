@@ -1113,6 +1113,13 @@ def main(argv: list[str] | None = None) -> None:
         raise SystemExit(0)
 
     parser = cli_help.overview_parser(COMMANDS)
+    if not argv:
+        # The option list belongs to `exoma --help`; a first run needs the commands.
+        print(f"{parser.format_usage()}\n{parser.description}\n\n{parser.epilog}", file=sys.stderr)
+        raise SystemExit(2)
+    if not argv[0].startswith("-"):
+        print(cli_help.unknown_command_message(argv[0], (*COMMANDS, *_DELEGATED_ENTRY_POINTS)), file=sys.stderr)
+        raise SystemExit(2)
     args = parser.parse_args(argv)
     if args.delegation_request and args.command != "await":
         parser.error("--delegation-request applies to await only")
