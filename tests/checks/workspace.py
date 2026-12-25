@@ -503,7 +503,11 @@ def _check_doctor_writes_only_in_a_workspace() -> None:
         empty, stray = Path(tmp) / "empty", Path(tmp) / "stray"
         empty.mkdir()
         (stray / ".workflow" / "data").mkdir(parents=True)
-        for root in (empty, stray):
+        # A fresh clone of a project that uses promotion: knowledge, but no workspace yet.
+        cloned = Path(tmp) / "cloned"
+        (cloned / "docs" / "project-knowledge").mkdir(parents=True)
+        (cloned / "docs" / "project-knowledge" / ".touch").write_text("mine", encoding="utf-8")
+        for root in (empty, stray, cloned):
             before = sorted(str(p) for p in root.rglob("*"))
             result = run_doctor(root, "does-not-exist", "doctor-ro")
             assert_true(not is_workspace(root) and sorted(str(p) for p in root.rglob("*")) == before, f"{root.name}: nothing written")
@@ -516,6 +520,12 @@ def _check_doctor_writes_only_in_a_workspace() -> None:
         ensure_workflow_workspace(ready)
         report = run_doctor(ready, "does-not-exist", "doctor-rw")["meta"]["doctor_report"]
         assert_true(report and Path(report).is_file(), "a workspace still gets its report")
+        reports = Path(report).parent
+        shutil.rmtree(reports)
+        reports.write_text("in the way", encoding="utf-8")
+        meta = run_doctor(ready, "does-not-exist", "doctor-rw")["meta"]
+        assert_true(meta["doctor_report"] is None and any("reports folder not writable" in issue for issue in meta["issues"]),
+                    f"an unwritable reports folder is an issue, not a crash: {meta['issues']}")
 
 
 def _test_init_upgrade_and_session_guard() -> None:

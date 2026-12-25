@@ -740,6 +740,16 @@ def run_doctor(
     def workspace_writable(path: Path) -> tuple[bool | str, str | None]:
         return check_writable(path) if in_workspace else ("skipped: no workspace", None)
 
+    def workspace_folder_writable(folder: Path) -> tuple[bool | str, str | None]:
+        probe = folder / ".touch"
+        outcome = workspace_writable(probe)
+        if in_workspace:
+            try:
+                probe.unlink()
+            except OSError:
+                pass  # never created: `outcome` already says why
+        return outcome
+
     if not in_workspace:
         issues.append(
             f".workflow has none of {', '.join(WORKSPACE_FILES)}"
@@ -821,11 +831,7 @@ def run_doctor(
             issues.append(str(exc))
             recommended_fixes.append(f"Fix invalid JSON at {path}")
 
-    runtime_writable, runtime_error = workspace_writable(paths["runtime_dir"] / ".touch")
-    try:
-        (paths["runtime_dir"] / ".touch").unlink()
-    except FileNotFoundError:
-        pass
+    runtime_writable, runtime_error = workspace_folder_writable(paths["runtime_dir"])
     checks["runtime_folder_writable"] = runtime_writable
     if runtime_error:
         issues.append(f"runtime folder not writable: {runtime_error}")
@@ -946,11 +952,7 @@ def run_doctor(
     if knowledge_dir is None:
         pass
     elif knowledge_dir.exists():
-        knowledge_writable, knowledge_error = check_writable(knowledge_dir / ".touch")
-        try:
-            (knowledge_dir / ".touch").unlink()
-        except FileNotFoundError:
-            pass
+        knowledge_writable, knowledge_error = workspace_folder_writable(knowledge_dir)
         checks["knowledge_folder_writable"] = knowledge_writable
         if knowledge_error:
             issues.append(f"knowledge folder not writable: {knowledge_error}")
@@ -1649,7 +1651,9 @@ def run_doctor(
         "recommended_fixes": recommended_fixes,
         "checks": checks,
     }
-    if in_workspace:
+    # An unwritable folder is already an issue above; the result still has to reach the caller.
+    write_report = in_workspace and not reports_error
+    if write_report:
         atomic_write_json(paths["doctor_report"], payload)
     return {
         # NEEDS_UPGRADE is still ok: the workspace runs, it is just built by an older
@@ -1660,7 +1664,7 @@ def run_doctor(
             "status": status,
             "issues": issues,
             "recommended_fixes": recommended_fixes,
-            "doctor_report": str(paths["doctor_report"]) if in_workspace else None,
+            "doctor_report": str(paths["doctor_report"]) if write_report else None,
             "project_root": str(project_root),
         },
     }
