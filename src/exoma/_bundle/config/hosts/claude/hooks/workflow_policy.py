@@ -237,6 +237,24 @@ def under(path, base):
         return False  # different drives
 
 
+def spelled_in(path, root):
+    """`path` relative to `root` with the links inside the project as written, or "" when it
+    is not spelled below the root. `root` is a real path, but a tool may name the project
+    through a link or an 8.3 name, so the root is the outermost parent that lands on it."""
+    path = os.path.abspath(path)
+    named_root, parent = None, path
+    while True:
+        if norm(parent) == norm(root):
+            named_root = parent
+        above = os.path.dirname(parent)
+        if above == parent:
+            break
+        parent = above
+    if named_root is None:
+        return ""
+    return os.path.normcase(os.path.relpath(path, named_root)).replace("\\", "/")
+
+
 def in_scope(relative, scope):
     for entry in scope or []:
         entry = str(entry).strip().replace("\\", "/")
@@ -1272,10 +1290,7 @@ def write_refusal(tool, target, cwd, root, pol, rt_dir, host_dirs=()):
     # The plan names paths as the user sees them. Containment above is decided on the
     # resolved path; scope accepts either spelling, so `linked/x.py` in a plan still
     # matches after `linked/` resolves to another in-root directory.
-    lexical = os.path.relpath(
-        os.path.normcase(os.path.abspath(target)), os.path.normcase(os.path.abspath(root))
-    ).replace("\\", "/")
-    if in_scope(relative, scope_keys) or in_scope(lexical, scope_keys):
+    if in_scope(relative, scope_keys) or in_scope(spelled_in(target, root), scope_keys):
         return None
     return "outside_scope", (
         "'%s' targets %s, which is outside the active execution's scope (plan %s).\n"

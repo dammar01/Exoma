@@ -20,7 +20,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from tests.checks.hook_repro import check_repro_matrix
+from tests.checks.hook_repro import _link_dir, check_repro_matrix
 from tests.checks.support import assert_true, make_workspace
 from exoma.utils import osutil
 from tests.checks.support import no_console
@@ -317,19 +317,23 @@ def _case_execution_gate(ws: _Workspace, run) -> None:
     assert_true(write(str(ws.project / "docs" / "x.md")) == 2 and "outside the active execution's scope" in ws.last_stderr,
                 f"and blocks everything else in the root: {ws.last_stderr[:200]!r}")
     assert_true(write(str(ws.project / ".workflow" / "data" / "x.json")) == 0, ".workflow/ is always writable")
-    alias = ws.project / "alias"
+    alias, opened = ws.project / "alias", ws.base / "opened"
     (ws.project / "tests").mkdir(exist_ok=True)
-    try:
-        os.symlink(ws.project / "tests", alias, target_is_directory=True)
-        aliased = True
-    except (OSError, NotImplementedError):
-        aliased = False
-    if aliased:
+    if _link_dir(alias, ws.project / "tests") and _link_dir(opened, ws.project):
         execution.write_text(json.dumps({"status": "active", "plan_id": "p1", "scope": ["alias/"]}), encoding="utf-8")
         assert_true(write(str(alias / "t.py")) == 0,
                     "a scope named through an in-root link matches the path the plan wrote")
-        alias.unlink()
-        execution.write_text(json.dumps({"status": "active", "plan_id": "p1", "scope": ["core/a.py", "tests/"]}), encoding="utf-8")
+        # The project itself may be reached through a link: /var on macOS, a junction, an 8.3 name.
+        assert_true(write(str(opened / "alias" / "t.py")) == 0, "also when the project was opened through a link")
+        blocks = ws.runtime / "gate-blocks.jsonl"
+        logged = blocks.read_text(encoding="utf-8")
+        assert_true(write(str(opened / "docs" / "x.md")) == 2 and "outside the active execution's scope" in ws.last_stderr,
+                    f"which opens nothing else: {ws.last_stderr[:200]!r}")
+        blocks.write_text(logged, encoding="utf-8")  # the totals below stay the same without links
+        for made in (alias, opened):
+            os.rmdir(made) if os.name == "nt" else made.unlink()
+    else:
+        print("  hook-contract: no symlink or junction could be made; the linked-scope cases are skipped")
     execution.write_text(json.dumps({"status": "active", "plan_id": "p1", "scope": ["core/a.py", "tests/"]}), encoding="utf-8")
     config = ws.project / ".workflow" / "config.json"
     config.write_text(json.dumps({"commands": {"verify_test_commands": ["python tests/run.py"]}}), encoding="utf-8")
