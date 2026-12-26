@@ -1,0 +1,370 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Exoma: checks the sources your coding agent relies on</title>
+<meta name="description" content="Open-source workflow for Claude Code, Codex, OpenCode and Agy. It checks cited source lines, waits for your approval before a plan is executed, and keeps written apart from verified.">
+<link rel="canonical" href="https://dammar01.github.io/Exoma/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Exoma">
+<meta property="og:title" content="An agent says it's sure. Exoma checks its sources.">
+<meta property="og:description" content="Open-source workflow for Claude Code, Codex, OpenCode and Agy.">
+<meta property="og:url" content="https://dammar01.github.io/Exoma/">
+<meta property="og:image" content="https://dammar01.github.io/Exoma/assets/social.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Exoma. Reported confidence: high. After the check: medium, because 2 of 135 cited lines could not be verified.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#F5F1EA">
+<link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+<link rel="preload" href="assets/fonts/schibsted-grotesk-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="assets/fonts/red-hat-mono-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="style.css">
+<script src="copy.js" defer></script>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="M4 12.5l5.5 5.5L20 6.5"/></symbol>
+  <symbol id="i-limit" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M7 12h10"/></symbol>
+</svg>
+<a class="skip" href="#top">Skip to content</a>
+<header class="wrap masthead">
+  <a class="name" href="./">Exoma</a>
+  <nav class="pages" aria-label="Pages">
+    <ul>
+      <li><a href="evidence/">Evidence</a></li>
+      <li><a href="safety/">Safety</a></li>
+      <li><a href="#install">Install</a></li>
+      <li><a href="https://github.com/dammar01/Exoma">GitHub</a></li>
+    </ul>
+  </nav>
+</header>
+
+<main>
+<section id="top">
+  <div class="wrap">
+    <h1><span>An agent says it's sure.</span> <span>Exoma checks its sources.</span></h1>
+
+    <div class="start">
+      <p>A second agent, another coding CLI you are signed in to, reads the repository for yours. Exoma looks up the <code>file:line</code> references it cites, and no plan is executed until you approve it.</p>
+      <div class="actions">
+        <div class="command"><code>uv tool install exoma</code><button type="button" hidden aria-label="Copy the install command" data-copied="Copied" data-failed="Selected">Copy</button></div>
+        <a href="#install">See all the steps</a>
+      </div>
+      <p class="fits">Works with Claude Code, Codex, OpenCode and Agy. Open source.</p>
+    </div>
+
+    <div class="record">
+      <svg class="ticks" viewBox="0 2 448 25" role="img" aria-label="135 cited source lines. 133 verified, 2 not verified.">
+        <defs><pattern id="tick" width="10" height="10" patternUnits="userSpaceOnUse"><rect x="0" y="2" width="8" height="5" fill="#A9CFCF"/></pattern></defs>
+        <path d="M0 0H450V20H430V30H0Z" fill="url(#tick)"/>
+        <path d="M430.5 22.5h7v4h-7zM440.5 22.5h7v4h-7z" fill="none" stroke="#E3BD88"/>
+      </svg>
+      <dl>
+        <div><dt>confidence_reported</dt><dd><b>high</b></dd><dd class="says">what the second agent said</dd></div>
+        <div class="verdict"><dt>confidence</dt><dd class="value"><span class="was" aria-hidden="true">high</span><span class="now">medium</span></dd><dd class="says">after Exoma's check</dd></div>
+        <div><dt>confidence_capped_by</dt><dd class="why">2 of 135 cited anchors could not be verified in this project</dd></div>
+      </dl>
+      <p class="legend">Each mark is one source line the second agent cited. The two hollow marks could not be verified.</p>
+    </div>
+    <p class="caption">Medium tells you to check those findings before you approve a plan. From a real analysis of Exoma's own repository. Source:
+      <a class="ref" data-cite="README.md:35" data-quote="confidence_reported:   high" href="https://github.com/dammar01/Exoma/blob/v1.4.4/README.md?plain=1#L35"><span class="nb">README.md:35</span></a>,
+      <a class="ref" data-cite="README.md:37" data-quote="2 of 135 cited anchors could not be verified" href="https://github.com/dammar01/Exoma/blob/v1.4.4/README.md?plain=1#L37"><span class="nb">README.md:37</span></a></p>
+  </div>
+</section>
+
+<section id="claims">
+  <div class="wrap">
+    <h2>Don't take our word for it</h2>
+    <p class="intro">Check this page the way Exoma checks an agent. Every claim in this table links to the line that backs it, and says what it does not guarantee. <a href="https://github.com/dammar01/Exoma/blob/main/tools/site/check_site.py">A script</a> compares the quoted lines with v1.4.4 and fails when one stops matching.</p>
+
+    <div class="sheet">
+      <article class="claim">
+        <h3>Citations that don't check out lower the confidence</h3>
+        <div class="source">
+          <p class="mark"><svg class="icon" aria-hidden="true"><use href="#i-check"/></svg>Source</p>
+          <a class="ref" data-cite="src/exoma/core/evidence/contract.py:1172" data-quote="cited anchors could not be verified in this project" href="https://github.com/dammar01/Exoma/blob/v1.4.4/src/exoma/core/evidence/contract.py#L1172">src/<wbr>exoma/<wbr>core/<wbr>evidence/<wbr><span class="nb">contract.py:1172</span></a>
+          <details><summary>Show the line</summary><pre class="quote">return "medium", f"{total - certified} of {total} cited anchors could not be verified in this project"</pre></details>
+        </div>
+        <div class="limit">
+          <p class="mark"><svg class="icon" aria-hidden="true"><use href="#i-limit"/></svg>Not guaranteed</p>
+          <p>It proves the cited line exists, not that the agent read it correctly.</p>
+          <a class="ref" data-cite="docs/limitations.md:17" data-quote="they do not prove" href="https://github.com/dammar01/Exoma/blob/v1.4.4/docs/limitations.md?plain=1#L17">docs/<wbr><span class="nb">limitations.md:17</span></a>
+        </div>
+      </article>
+
+      <article class="claim">
+        <h3>One approval runs one plan, once</h3>
+        <div class="source">
+          <p class="mark"><svg class="icon" aria-hidden="true"><use href="#i-check"/></svg>Source</p>
+          <a class="ref" data-cite="src/exoma/core/runtime/execution.py:386" data-quote="one `-y` approves one execution" href="https://github.com/dammar01/Exoma/blob/v1.4.4/src/exoma/core/runtime/execution.py#L386">src/<wbr>exoma/<wbr>core/<wbr>runtime/<wbr><span class="nb">execution.py:386</span></a>
+          <details><summary>Show the line</summary><pre class="quote">The token is removed on success so one `-y` approves one execution.</pre></details>
+        </div>
+        <div class="limit">
+          <p class="mark"><svg class="icon" aria-hidden="true"><use href="#i-limit"/></svg>Not guaranteed</p>
+          <p>Edits made through the shell are not blocked. Files changed outside the plan are listed at the end, except Git-ignored files and files in other projects.</p>
+          <a class="ref" data-cite="docs/limitations.md:61" data-quote="Edits through Bash are not held back" href="https://github.com/dammar01/Exoma/blob/v1.4.4/docs/limitations.md?plain=1#L61">docs/<wbr><span class="nb">limitations.md:61</span></a>
+          <a class="ref" data-cite="docs/reference.md:977" data-quote="lists every changed file outside the plan" href="https://github.com/dammar01/Exoma/blob/v1.4.4/docs/reference.md?plain=1#L977">docs/<wbr><span class="nb">reference.md:977</span></a>
+        </div>
+      </article>
+
+      <article class="claim">
+        <h3>Exoma records written and verified separately</h3>
+        <div class="source">
+          <p class="mark"><svg class="icon" aria-hidden="true"><use href="#i-check"/></svg>Source</p>
+          <a class="ref" data-cite="docs/reference.md:1455" data-quote="verification stays `not_run` until a verify runs" href="https://github.com/dammar01/Exoma/blob/v1.4.4/docs/reference.md?plain=1#L1455">docs/<wbr><span class="nb">reference.md:1455</span></a>
+          <details><summary>Show the line</summary><pre class="quote">closes the execution as `implemented`; verification stays `not_run` until a verify runs</pre></details>
+        </div>
+        <div class="limit">
+          <p class="mark"><svg class="icon" aria-hidden="true"><use href="#i-limit"/></svg>Not guaranteed</p>
+          <p>The main agent's own wording in chat is not validated, so it can still say “done”.</p>
+          <a class="ref" data-cite="docs/limitations.md:60" data-quote="is not validated" href="https://github.com/dammar01/Exoma/blob/v1.4.4/docs/limitations.md?plain=1#L60">docs/<wbr><span class="nb">limitations.md:60</span></a>
+          <p>A clean <code>pass</code> is uncommon: 7 of 86 verdicts in one repository. Most of the others were <code>incomplete</code>, which is not the same as broken.</p>
+          <a class="ref" data-cite="docs/evaluation/metrics.md:130" data-quote="7 of 86 verdicts were `pass`" href="https://github.com/dammar01/Exoma/blob/v1.4.4/docs/evaluation/metrics.md?plain=1#L130">docs/<wbr>evaluation/<wbr><span class="nb">metrics.md:130</span></a>
+        </div>
+      </article>
+
+      <article class="claim">
+        <h3>Findings carry over within a session while the code is unchanged</h3>
+        <div class="source">
+          <p class="mark"><svg class="icon" aria-hidden="true"><use href="#i-check"/></svg>Source</p>
+          <a class="ref" data-cite="docs/reference.md:2604" data-quote="while the code is unchanged" href="https://github.com/dammar01/Exoma/blob/v1.4.4/docs/reference.md?plain=1#L2604">docs/<wbr><span class="nb">reference.md:2604</span></a>
+          <details><summary>Show the line</summary><pre class="quote">commands **of the same session** found, while the code is unchanged.</pre></details>
+        </div>
+        <div class="limit">
+          <p class="mark"><svg class="icon" aria-hidden="true"><use href="#i-limit"/></svg>Not guaranteed</p>
+          <p>Whether this saves time or tokens has not been measured.</p>
+          <a class="ref" data-cite="docs/limitations.md:22" data-quote="whether it saves time or tokens has not been measured" href="https://github.com/dammar01/Exoma/blob/v1.4.4/docs/limitations.md?plain=1#L22">docs/<wbr><span class="nb">limitations.md:22</span></a>
+        </div>
+      </article>
+
+      <article class="claim">
+        <h3>You keep the agent you already use</h3>
+        <div class="source">
+          <p class="mark"><svg class="icon" aria-hidden="true"><use href="#i-check"/></svg>Source</p>
+          <a class="ref" data-cite="src/exoma/installer/base.py:36" data-quote="HOSTS = (&quot;claude&quot;, &quot;agy&quot;, &quot;codex&quot;, &quot;opencode&quot;)" href="https://github.com/dammar01/Exoma/blob/v1.4.4/src/exoma/installer/base.py#L36">src/<wbr>exoma/<wbr>installer/<wbr><span class="nb">base.py:36</span></a>
+          <details><summary>Show the line</summary><pre class="quote">HOSTS = ("claude", "agy", "codex", "opencode")</pre></details>
+        </div>
+        <div class="limit">
+          <p class="mark"><svg class="icon" aria-hidden="true"><use href="#i-limit"/></svg>Not guaranteed</p>
+          <p>As the second agent, only OpenCode is stopped from reading secret files such as <code>.env</code>. The others can read every file in the project.</p>
+          <a class="ref" data-cite="docs/security.md:36" data-quote="Secret-file reads denied" href="https://github.com/dammar01/Exoma/blob/v1.4.4/docs/security.md?plain=1#L36">docs/<wbr><span class="nb">security.md:36</span></a>
+        </div>
+      </article>
+    </div>
+  </div>
+</section>
+
+<section id="workflow">
+  <div class="wrap">
+    <h2>One task, from question to verdict</h2>
+    <p class="intro">Each step that calls the second agent takes from under a minute to several minutes. <a class="ref" data-cite="README.md:67" data-quote="from under a minute to several minutes" href="https://github.com/dammar01/Exoma/blob/v1.4.4/README.md?plain=1#L67"><span class="nb">README.md:67</span></a></p>
+    <p class="syntax">Commands are shown as you type them in Claude Code and Agy. In Codex, write <code class="nb">$exoma-plan</code>; in OpenCode, <code class="nb">/exoma-plan</code>. <a class="ref" data-cite="docs/team-guide/getting-started.md:39" data-quote="`$exoma-&lt;command&gt;` in Codex; `/exoma-&lt;command&gt;` in OpenCode" href="https://github.com/dammar01/Exoma/blob/v1.4.4/docs/team-guide/getting-started.md?plain=1#L39"><span class="nb">getting-started.md:39</span></a></p>
+
+    <ol class="steps">
+      <li class="step">
+        <p class="typed">/.explore where is the login endpoint?</p>
+        <p>The second agent reads the repository and returns where things live, with <code>file:line</code> references. <a class="ref" data-cite="docs/team-guide/examples.md:35" data-quote="secondary agent reads the repository" href="https://github.com/dammar01/Exoma/blob/v1.4.4/docs/team-guide/examples.md?plain=1#L35"><span class="nb">examples.md:35</span></a></p>
+        <p class="decide">You decide nothing yet.</p>
+      </li>
+      <li class="step">
+        <p class="typed">/.plan add rate limiting to the login endpoint</p>
+        <p>The second agent gathers evidence. Your agent turns it into steps, affected files, risks and open questions. <a class="ref" data-cite="docs/team-guide/examples.md:36" data-quote="ordered steps, affected files, risks, open questions, options" href="https://github.com/dammar01/Exoma/blob/v1.4.4/docs/team-guide/examples.md?plain=1#L36"><span class="nb">examples.md:36</span></a></p>
+        <p class="decide">You answer the questions and pick an option.</p>
+      </li>
+      <li class="gate">
+        <h3>Execution waits for you</h3>
+        <p class="typed">/.execute -y</p>
+        <p>Your agent then writes the code. While it works, supported file-write tools are refused outside the files in the plan. The result is reported as <code>implemented</code>, not as done. <a class="ref" data-cite="README.md:27" data-quote="supported file-write tools are refused outside that scope" href="https://github.com/dammar01/Exoma/blob/v1.4.4/README.md?plain=1#L27"><span class="nb">README.md:27</span></a>, <a class="ref" data-cite="docs/team-guide/examples.md:37" data-quote="the changes, reported as `implemented`" href="https://github.com/dammar01/Exoma/blob/v1.4.4/docs/team-guide/examples.md?plain=1#L37"><span class="nb">examples.md:37</span></a></p>
+      </li>
+      <li class="step">
+        <p class="typed">/.verify</p>
+        <p>The second agent reviews the change, and Exoma runs the test commands you have allowed. The verdict is <code>pass</code>, <code>fail</code> or <code>incomplete</code>. <a class="ref" data-cite="README.md:77" data-quote="runs only the test commands you allow" href="https://github.com/dammar01/Exoma/blob/v1.4.4/README.md?plain=1#L77"><span class="nb">README.md:77</span></a>, <a class="ref" data-cite="docs/reference.md:2421" data-quote="`verification`: `pass`, `fail`, `incomplete`" href="https://github.com/dammar01/Exoma/blob/v1.4.4/docs/reference.md?plain=1#L2421"><span class="nb">reference.md:2421</span></a></p>
+        <p class="decide">You decide whether it is finished.</p>
+      </li>
+    </ol>
+  </div>
+</section>
+
+<section id="measured" class="on-ink">
+  <div class="wrap">
+    <h2>See it next to Claude Code alone</h2>
+    <p class="intro">In these tests, work with Exoma often finished sooner and usually cost more. They compare Claude Code alone with Claude Code and Exoma 1.4.0, on Exoma's own repository, three runs per case. One repository is a hint, not a general result. A run is accepted when it passes every acceptance check. <a class="ref" data-cite="docs/team-guide/when-to-use.md:64" data-quote="passed every acceptance check" href="https://github.com/dammar01/Exoma/blob/v1.4.4/docs/team-guide/when-to-use.md?plain=1#L64"><span class="nb">when-to-use.md:64</span></a> <a href="evidence/">See every result and its limits</a></p>
+
+    <div class="scroll">
+      <table>
+        <thead>
+          <tr><th scope="col">Task</th><th scope="col">Time without, then with Exoma</th><th scope="col">Cost, compared with Claude Code alone</th><th scope="col">Accepted runs</th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <th scope="row">Two features built over several turns<br><a class="ref" data-cite="docs/evaluation/metrics.md:122" data-quote="43 / 14, 24 / 7 min" href="https://github.com/dammar01/Exoma/blob/v1.4.4/docs/evaluation/metrics.md?plain=1#L122"><span class="nb">metrics.md:122</span></a></th>
+            <td data-label="Time without, then with Exoma"><div class="faster"><span><b>43 to 14</b> min</span><span><b>24 to 7</b> min</span></div></td>
+            <td data-label="Cost, compared with Claude Code alone"><div class="costlier"><span><b>2.03×</b></span><span><b>1.63×</b></span></div></td>
+            <td data-label="Accepted runs"><div>All, on both sides</div></td>
+          </tr>
+          <tr>
+            <th scope="row">Three short requests (the prompt is short, not the work)<br><a class="ref" data-cite="docs/evaluation/metrics.md:125" data-quote="34 / 11, 48 / 14, 37 / 12 min" href="https://github.com/dammar01/Exoma/blob/v1.4.4/docs/evaluation/metrics.md?plain=1#L125"><span class="nb">metrics.md:125</span></a></th>
+            <td data-label="Time without, then with Exoma"><div class="faster"><span><b>34 to 11</b> min</span><span><b>48 to 14</b> min</span><span><b>37 to 12</b> min</span></div></td>
+            <td data-label="Cost, compared with Claude Code alone"><div><span class="costlier"><b>2.30×</b></span><span class="faster"><b>0.93×</b></span><span class="costlier"><b>1.29×</b></span></div></td>
+            <td data-label="Accepted runs"><div>All, on both sides</div></td>
+          </tr>
+          <tr>
+            <th scope="row">One session of analysis, plan, approval, checks and an extension; a model answered Exoma's questions<br><a class="ref" data-cite="docs/evaluation/metrics.md:124" data-quote="Accepted 3/3 on both sides" href="https://github.com/dammar01/Exoma/blob/v1.4.4/docs/evaluation/metrics.md?plain=1#L124"><span class="nb">metrics.md:124</span></a></th>
+            <td data-label="Time without, then with Exoma"><div class="faster"><b>57 to 23</b> min</div></td>
+            <td data-label="Cost, compared with Claude Code alone"><div class="costlier"><b>1.70×</b></div></td>
+            <td data-label="Accepted runs"><div>All, on both sides</div></td>
+          </tr>
+          <tr>
+            <th scope="row">The same session, with those questions left unanswered<br><a class="ref" data-cite="docs/evaluation/metrics.md:123" data-quote="Accepted 3/3 plain, 1/3 Exoma" href="https://github.com/dammar01/Exoma/blob/v1.4.4/docs/evaluation/metrics.md?plain=1#L123"><span class="nb">metrics.md:123</span></a></th>
+            <td data-label="Time without, then with Exoma"><div><b>57 to 15</b> min</div></td>
+            <td data-label="Cost, compared with Claude Code alone"><div class="costlier"><b>1.15×</b></div></td>
+            <td data-label="Accepted runs"><div class="costlier"><b>1 of 3</b> with Exoma, 3 of 3 alone</div></td>
+          </tr>
+          <tr>
+            <th scope="row">Four tasks finished in one turn: two analyses, two edit plans<br><a class="ref" data-cite="docs/evaluation/metrics.md:120" data-quote="Two one-turn analyses" href="https://github.com/dammar01/Exoma/blob/v1.4.4/docs/evaluation/metrics.md?plain=1#L120"><span class="nb">metrics.md:120</span></a>, <a class="ref" data-cite="docs/evaluation/metrics.md:121" data-quote="Two one-turn edit plans" href="https://github.com/dammar01/Exoma/blob/v1.4.4/docs/evaluation/metrics.md?plain=1#L121"><span class="nb">121</span></a></th>
+            <td data-label="Time without, then with Exoma"><div class="costlier"><b>1.0–1.7 to 2.5–4.2</b> min</div></td>
+            <td data-label="Cost, compared with Claude Code alone"><div class="costlier"><b>1.86× to 2.64×</b></div></td>
+            <td data-label="Accepted runs"><div>Not scored this way. Blind quality scores were within one point.</div></td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="findings">
+      <div>
+        <h3>Answer its questions</h3>
+        <p>The only Exoma runs that were not accepted came from the session where its questions went unanswered.</p>
+      </div>
+      <div>
+        <h3>Less code may explain some of the speed</h3>
+        <p>In the three short requests, median lines added were 35, 417 and 445 without Exoma, and 30, 168 and 144 with it. The runs without it also had no user instructions, which may explain part of that gap. <a class="ref" data-cite="docs/evaluation/metrics.md:127" data-quote="median lines added were 35, 417 and 445 for plain Claude Code and 30, 168 and 144 with Exoma" href="https://github.com/dammar01/Exoma/blob/v1.4.4/docs/evaluation/metrics.md?plain=1#L127"><span class="nb">metrics.md:127</span></a></p>
+      </div>
+      <div>
+        <h3>It does not save premium tokens</h3>
+        <p>Five hypotheses said it would. Four were rejected and one was inconclusive. <a class="ref" data-cite="docs/evaluation/metrics.md:116" data-quote="were rejected and one was inconclusive" href="https://github.com/dammar01/Exoma/blob/v1.4.4/docs/evaluation/metrics.md?plain=1#L116"><span class="nb">metrics.md:116</span></a></p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="when">
+  <div class="wrap">
+    <h2>Can't list the files you'll change yet? Start with Exoma</h2>
+    <div class="fit">
+      <div class="use">
+        <h3>Use it when</h3>
+        <ul>
+          <li>This part of the repository is new to you</li>
+          <li>The change crosses modules that depend on each other</li>
+          <li>You want a root cause with source lines you can check</li>
+          <li>The work spans sessions, and findings and scope must carry over</li>
+        </ul>
+        <p><a class="ref" data-cite="docs/team-guide/when-to-use.md:16" data-quote="It adds the most value when" href="https://github.com/dammar01/Exoma/blob/v1.4.4/docs/team-guide/when-to-use.md?plain=1#L16"><span class="nb">when-to-use.md:16</span></a></p>
+      </div>
+      <div class="pass">
+        <h3>Skip it when</h3>
+        <ul>
+          <li>You can already write the list of files to change</li>
+          <li>It is a rename, a text change or a trivial bug fix</li>
+          <li>You need an answer in seconds</li>
+        </ul>
+        <p>Ask your agent directly. <a class="ref" data-cite="docs/team-guide/when-to-use.md:51" data-quote="go direct" href="https://github.com/dammar01/Exoma/blob/v1.4.4/docs/team-guide/when-to-use.md?plain=1#L51"><span class="nb">when-to-use.md:51</span></a></p>
+        <p>The one-turn analyses and edit plans measured above were slower and cost more with Exoma. <a class="ref" data-cite="docs/evaluation/metrics.md:120" data-quote="Two one-turn analyses" href="https://github.com/dammar01/Exoma/blob/v1.4.4/docs/evaluation/metrics.md?plain=1#L120"><span class="nb">metrics.md:120</span></a>, <a class="ref" data-cite="docs/evaluation/metrics.md:121" data-quote="Two one-turn edit plans" href="https://github.com/dammar01/Exoma/blob/v1.4.4/docs/evaluation/metrics.md?plain=1#L121"><span class="nb">metrics.md:121</span></a></p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="install">
+  <div class="wrap">
+    <h2>Preview every change, then install</h2>
+    <p class="intro"><a href="https://github.com/dammar01/Exoma/blob/main/docs/installation.md">Full installation guide</a> <a href="https://github.com/dammar01/Exoma/blob/main/docs/team-guide/troubleshooting.md">If something fails</a></p>
+    <div class="install">
+      <ol>
+        <li>
+          <p>Install the package. Already did it above? Start at step 2.</p>
+          <div class="command"><code>uv tool install exoma</code><button type="button" hidden aria-label="Copy the install command" data-copied="Copied" data-failed="Selected">Copy</button></div>
+          <p class="or">Without uv: <code>pipx install exoma</code></p>
+        </li>
+        <li>
+          <p>See every change it would make. Nothing is written.</p>
+          <div class="command"><code>exoma install claude <span class="nb">--only-command</span> <span class="nb">--dry-run</span></code><button type="button" hidden aria-label="Copy the preview command" data-copied="Copied" data-failed="Selected">Copy</button></div>
+        </li>
+        <li>
+          <p>Apply it. With this option, Exoma routes a request only when you type a command.</p>
+          <div class="command"><code>exoma install claude <span class="nb">--only-command</span></code><button type="button" hidden aria-label="Copy the apply command" data-copied="Copied" data-failed="Selected">Copy</button></div>
+          <p class="or">It asks which second agent to use. If unsure, choose OpenCode, the only one that is stopped from reading secret files. <a class="ref" data-cite="docs/installation.md:100" data-quote="the only provider that also denies secret-file reads" href="https://github.com/dammar01/Exoma/blob/v1.4.4/docs/installation.md?plain=1#L100"><span class="nb">installation.md:100</span></a></p>
+        </li>
+        <li>
+          <p>Open your project in Claude Code and set it up there.</p>
+          <div class="command"><code>/.init</code><button type="button" hidden aria-label="Copy the setup command" data-copied="Copied" data-failed="Selected">Copy</button></div>
+        </li>
+        <li>
+          <p>Check the setup. It must report <code>READY</code>; if not, it lists what to fix. <a class="ref" data-cite="docs/installation.md:149" data-quote="must report **`READY`**" href="https://github.com/dammar01/Exoma/blob/v1.4.4/docs/installation.md?plain=1#L149"><span class="nb">installation.md:149</span></a></p>
+          <div class="command"><code>/.doctor</code><button type="button" hidden aria-label="Copy the check command" data-copied="Copied" data-failed="Selected">Copy</button></div>
+        </li>
+        <li>
+          <p>Ask your first question.</p>
+          <div class="command"><code>/.explore where is the authentication logic?</code><button type="button" hidden aria-label="Copy the first question" data-copied="Copied" data-failed="Selected">Copy</button></div>
+        </li>
+      </ol>
+
+      <div class="changes">
+        <h3>What changes on your machine</h3>
+        <ul>
+          <li>Your agent's <strong>global</strong> configuration, including hooks that run in every project. <a class="ref" data-cite="docs/installation.md:7" data-quote="changes configuration that **every**" href="https://github.com/dammar01/Exoma/blob/v1.4.4/docs/installation.md?plain=1#L7"><span class="nb">installation.md:7</span></a></li>
+          <li>The second agent's own configuration. <a class="ref" data-cite="docs/installation.md:19" data-quote="The secondary agent&#x27;s own configuration** gains a marked block" href="https://github.com/dammar01/Exoma/blob/v1.4.4/docs/installation.md?plain=1#L19"><span class="nb">installation.md:19</span></a></li>
+          <li>In projects you set up, edits outside the project and commits you did not ask for are refused, even when you type no Exoma command. <a class="ref" data-cite="README.md:52" data-quote="some safety gates stay on without a command" href="https://github.com/dammar01/Exoma/blob/v1.4.4/README.md?plain=1#L52"><span class="nb">README.md:52</span></a></li>
+        </ul>
+        <h3>What leaves your machine</h3>
+        <ul>
+          <li>The second agent sends what it reads to its provider. That includes secret files such as <code>.env</code>, unless the second agent is OpenCode. <a href="safety/">Compare the second agents</a> <a class="ref" data-cite="docs/security.md:13" data-quote="The second agent reads them and sends their contents to its provider" href="https://github.com/dammar01/Exoma/blob/v1.4.4/docs/security.md?plain=1#L13"><span class="nb">security.md:13</span></a>, <a class="ref" data-cite="docs/security.md:36" data-quote="Secret-file reads denied" href="https://github.com/dammar01/Exoma/blob/v1.4.4/docs/security.md?plain=1#L36"><span class="nb">security.md:36</span></a></li>
+        </ul>
+        <h3>How to undo it</h3>
+        <ul>
+          <li><code>exoma install <span class="nb">--rollback</span> <span class="nb">--apply</span></code> restores the backed-up files. If any of them changed since the install, it stops and restores nothing. <a class="ref" data-cite="docs/installation.md:324" data-quote="--rollback --apply" href="https://github.com/dammar01/Exoma/blob/v1.4.4/docs/installation.md?plain=1#L324"><span class="nb">installation.md:324</span></a></li>
+          <li><code>exoma install <span class="nb">--uninstall</span></code> shows what would be removed. Add <code class="nb">--apply</code> to remove it. <a class="ref" data-cite="docs/installation.md:326" data-quote="exoma install --uninstall` (dry run)" href="https://github.com/dammar01/Exoma/blob/v1.4.4/docs/installation.md?plain=1#L326"><span class="nb">installation.md:326</span></a></li>
+        </ul>
+        <h3>What you need</h3>
+        <ul>
+          <li>Python 3.11 or newer, and <code>uv</code> or <code>pipx</code></li>
+          <li>bash (Git Bash on Windows)</li>
+          <li>A second-agent CLI that is signed in and has quota: <code>codex</code>, <code>opencode</code>, <code>agy</code> or <code>claude</code></li>
+        </ul>
+      </div>
+    </div>
+
+    <table class="hosts">
+      <caption>Using another agent?</caption>
+      <thead>
+        <tr><th scope="col">Your agent</th><th scope="col">Preview the changes</th><th scope="col">Then</th></tr>
+      </thead>
+      <tbody>
+        <tr><th scope="row">Agy</th><td data-label="Preview the changes"><div class="command"><code>exoma install agy <span class="nb">--only-command</span> <span class="nb">--dry-run</span></code><button type="button" hidden aria-label="Copy the preview command for Agy" data-copied="Copied" data-failed="Selected">Copy</button></div></td><td data-label="Then"><div>Run it again without <code class="nb">--dry-run</code>. In your project, type <code>/.init</code>.</div></td></tr>
+        <tr><th scope="row">Codex</th><td data-label="Preview the changes"><div class="command"><code>exoma install codex <span class="nb">--only-command</span> <span class="nb">--dry-run</span></code><button type="button" hidden aria-label="Copy the preview command for Codex" data-copied="Copied" data-failed="Selected">Copy</button></div></td><td data-label="Then"><div>Run it again without <code class="nb">--dry-run</code>. Trust the hooks with <code>/hooks</code>. In your project, type <code class="nb">$exoma-init</code>.</div></td></tr>
+        <tr><th scope="row">OpenCode</th><td data-label="Preview the changes"><div class="command"><code>exoma install opencode <span class="nb">--only-command</span> <span class="nb">--dry-run</span></code><button type="button" hidden aria-label="Copy the preview command for OpenCode" data-copied="Copied" data-failed="Selected">Copy</button></div></td><td data-label="Then"><div>Run it again without <code class="nb">--dry-run</code>. Restart OpenCode. In your project, type <code class="nb">/exoma-init</code>.</div></td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+</main>
+<p class="vh" role="status"></p>
+
+<footer class="on-ink">
+  <div class="wrap">
+    <p class="last">You keep the final review. Exoma shows you where to look.</p>
+    <p class="note">Exoma does not guarantee correct code.</p>
+    <p class="next"><a href="#install">Start with a preview</a></p>
+    <ul>
+      <li><a href="https://github.com/dammar01/Exoma/blob/main/docs/README.md">Documentation</a></li>
+      <li><a href="https://github.com/dammar01/Exoma/blob/main/docs/security.md">Security</a></li>
+      <li><a href="https://github.com/dammar01/Exoma/blob/main/docs/limitations.md">Limitations</a></li>
+      <li><a href="https://github.com/dammar01/Exoma/blob/main/CONTRIBUTING.md">Contributing</a></li>
+      <li><a href="https://github.com/dammar01/Exoma/blob/main/LICENSE">Apache-2.0 license</a></li>
+    </ul>
+  </div>
+</footer>
+</body>
+</html>
