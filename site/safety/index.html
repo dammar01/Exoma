@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Exoma safety: what the second agent can read, change and send</title>
+<meta name="description" content="Compare what OpenCode, Claude Code, Codex and Agy can read, change and run as the second agent, and see what Exoma cannot stop, before you install.">
+<link rel="canonical" href="https://dammar01.github.io/Exoma/safety/">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="Exoma">
+<meta property="og:title" content="An agent reads your code. You choose which one.">
+<meta property="og:description" content="What each second agent can read, change and send, and what Exoma cannot stop.">
+<meta property="og:url" content="https://dammar01.github.io/Exoma/safety/">
+<meta property="og:image" content="https://dammar01.github.io/Exoma/assets/social.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Exoma. Reported confidence: high. After the check: medium, because 2 of 135 cited lines could not be verified.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#F5F1EA">
+<link rel="icon" href="../assets/favicon.svg" type="image/svg+xml">
+<link rel="preload" href="../assets/fonts/schibsted-grotesk-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="../assets/fonts/red-hat-mono-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="../style.css">
+<script src="../copy.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#top">Skip to content</a>
+<header class="wrap masthead">
+  <a class="name" href="../">Exoma</a>
+  <nav class="pages" aria-label="Pages">
+    <ul>
+      <li><a href="../evidence/">Evidence</a></li>
+      <li><a href="./" aria-current="page">Safety</a></li>
+      <li><a href="../#install">Install</a></li>
+      <li><a href="https://github.com/dammar01/Exoma">GitHub</a></li>
+    </ul>
+  </nav>
+</header>
+
+<main>
+<section id="top">
+  <div class="wrap">
+    <h1><span>An agent reads your code.</span> <span>You choose which one.</span></h1>
+    <div class="start">
+      <p>What the second agent can open, change and run depends on your choice. Compare them here, before you install. If your project holds secrets, choose OpenCode. <a class="ref" data-cite="docs/security.md:161" data-quote="For projects holding secrets the second agent must not read, use `opencode`" href="https://github.com/dammar01/Exoma/blob/v1.4.4/docs/security.md?plain=1#L161"><span class="nb">security.md:161</span></a></p>
+      <div class="actions">
+        <a class="go" href="#choose">Find your setup</a>
+      </div>
+    </div>
+
+    <div class="record">
+      <table class="providers">
+        <thead>
+          <tr><th scope="col">As the second agent</th><th scope="col">Secret files, such as <code>.env</code></th><th scope="col">Changing your files</th><th scope="col">Shell commands</th></tr>
+        </thead>
+        <tbody>
+          <tr><th scope="row">OpenCode</th><td data-label="Secret files"><span class="state yes"><i></i>Blocked</span></td><td data-label="File changes"><span class="state yes"><i></i>Blocked</span></td><td data-label="Shell commands"><span class="state yes"><i></i>Read-only Git only</span></td></tr>
+          <tr><th scope="row">Claude Code</th><td data-label="Secret files"><span class="state no"><i></i>Can read them</span></td><td data-label="File changes"><span class="state yes"><i></i>Blocked</span></td><td data-label="Shell commands"><span class="state yes"><i></i>Blocked</span></td></tr>
+          <tr><th scope="row">Codex</th><td data-label="Secret files"><span class="state no"><i></i>Can read them</span></td><td data-label="File changes"><span class="state yes"><i></i>Blocked</span></td><td data-label="Shell commands"><span class="state no"><i></i>Can run them</span></td></tr>
+          <tr><th scope="row">Agy</th><td data-label="Secret files"><span class="state no"><i></i>Can read them</span></td><td data-label="File changes"><span class="state no"><i></i>Can change them</span></td><td data-label="Shell commands"><span class="state no"><i></i>Can run them</span></td></tr>
+        </tbody>
+      </table>
+      <p class="legend">All four receive your full environment variables, OpenCode included.</p>
+    </div>
+    <p class="caption">Agy's changes are looked for after each call, not prevented. Source: <a class="ref" data-cite="docs/security.md:36" data-quote="Secret-file reads denied" href="https://github.com/dammar01/Exoma/blob/v1.4.4/docs/security.md?plain=1#L36"><span class="nb">security.md:36</span></a>, <a class="ref" data-cite="docs/security.md:37" data-quote="Environment passed to the CLI | Full | Full | Full | Full" href="https://github.com/dammar01/Exoma/blob/v1.4.4/docs/security.md?plain=1#L37"><span class="nb">37</span></a>, <a class="ref" data-cite="docs/security.md:38" data-quote="Writes and edits denied" href="https://github.com/dammar01/Exoma/blob/v1.4.4/docs/security.md?plain=1#L38"><span class="nb">38</span></a>, <a class="ref" data-cite="docs/security.md:39" data-quote="Shell commands restricted" href="https://github.com/dammar01/Exoma/blob/v1.4.4/docs/security.md?plain=1#L39"><span class="nb">39</span></a>, <a class="ref" data-cite="docs/security.md:40" data-quote="Detected after the call" href="https://github.com/dammar01/Exoma/blob/v1.4.4/docs/security.md?plain=1#L40"><span class="nb">40</span></a></p>
+  </div>
+</section>
+
+<section id="sends">
+  <div class="wrap">
+    <h2>What leaves your machine</h2>
+    <div class="sheet">
+      <article class="claim">
+        <h3>The code it reads</h3>
+        <p>What the second agent reads goes to its provider. That is a third party, so a secret it has seen cannot be taken back.</p>
+        <div><a class="ref" data-cite="docs/security.md:13" data-quote="a secret it has seen cannot be taken back" href="https://github.com/dammar01/Exoma/blob/v1.4.4/docs/security.md?plain=1#L13"><span class="nb">security.md:13</span></a></div>
+      </article>
+      <article class="claim">
+        <h3>Your environment variables</h3>
+        <p>The agent's own program gets all of them. Before you start, take out any key it should not see.</p>
+        <div><a class="ref" data-cite="docs/security.md:14" data-quote="Passed to the provider CLI with the rest of the environment" href="https://github.com/dammar01/Exoma/blob/v1.4.4/docs/security.md?plain=1#L14"><span class="nb">security.md:14</span></a><br><a class="ref" data-cite="docs/security.md:74" data-quote="The full environment is passed through" href="https://github.com/dammar01/Exoma/blob/v1.4.4/docs/security.md?plain=1#L74"><span class="nb">security.md:74</span></a></div>
+      </article>
+      <article class="claim">
+        <h3>Secrets in ordinary files</h3>
+        <p>Secret files are recognised by name. A password inside <code>config.py</code> is not caught, even with OpenCode.</p>
+        <div><a class="ref" data-cite="docs/security.md:97" data-quote="Secret detection is by file name" href="https://github.com/dammar01/Exoma/blob/v1.4.4/docs/security.md?plain=1#L97"><span class="nb">security.md:97</span></a><br><a class="ref" data-cite="docs/security.md:98" data-quote="a credential in `config.py`" href="https://github.com/dammar01/Exoma/blob/v1.4.4/docs/security.md?plain=1#L98"><span class="nb">security.md:98</span></a></div>
+      </article>
+    </div>
+  </div>
+</section>
+
+<section id="guards">
+  <div class="wrap">
+    <h2>What Exoma does for you</h2>
+    <div class="sheet">
+      <article class="claim">
+        <h3>It doubts the second agent</h3>
+        <p>Answers count as untrusted until checked. When cited lines cannot be found, the stated confidence goes down.</p>
+        <div><a class="ref" data-cite="docs/security.md:28" data-quote="is untrusted until checked" href="https://github.com/dammar01/Exoma/blob/v1.4.4/docs/security.md?plain=1#L28"><span class="nb">security.md:28</span></a><br><a class="ref" data-cite="docs/security.md:29" data-quote="caps the reported confidence when citations fail" href="https://github.com/dammar01/Exoma/blob/v1.4.4/docs/security.md?plain=1#L29"><span class="nb">security.md:29</span></a></div>
+      </article>
+      <article class="claim">
+        <h3>It waits for your approval</h3>
+        <p>One approval opens one execution. Record the plan again, and the earlier approval no longer counts.</p>
+        <div><a class="ref" data-cite="docs/security.md:156" data-quote="Re-recording a plan revokes earlier approval" href="https://github.com/dammar01/Exoma/blob/v1.4.4/docs/security.md?plain=1#L156"><span class="nb">security.md:156</span></a><br><a class="ref" data-cite="docs/security.md:158" data-quote="Token claiming is single-use" href="https://github.com/dammar01/Exoma/blob/v1.4.4/docs/security.md?plain=1#L158"><span class="nb">security.md:158</span></a></div>
+      </article>
+      <article class="claim">
+        <h3>It keeps edits to the plan</h3>
+        <p>While a plan runs, supported file-write tools are refused outside its files.</p>
+        <div><a class="ref" data-cite="README.md:27" data-quote="supported file-write tools are refused outside that scope" href="https://github.com/dammar01/Exoma/blob/v1.4.4/README.md?plain=1#L27"><span class="nb">README.md:27</span></a></div>
+      </article>
+      <article class="claim">
+        <h3>It tells you what is exposed</h3>
+        <p><code>/.doctor</code> shows the read boundary each time, and lists files whose names look like secrets.</p>
+        <div><a class="ref" data-cite="docs/security.md:77" data-quote="`doctor` reports the read boundary on every" href="https://github.com/dammar01/Exoma/blob/v1.4.4/docs/security.md?plain=1#L77"><span class="nb">security.md:77</span></a><br><a class="ref" data-cite="docs/security.md:78" data-quote="lists the files that match the secret patterns" href="https://github.com/dammar01/Exoma/blob/v1.4.4/docs/security.md?plain=1#L78"><span class="nb">security.md:78</span></a></div>
+      </article>
+    </div>
+  </div>
+</section>
+
+<section id="open" class="on-ink">
+  <div class="wrap">
+    <h2>What it cannot stop</h2>
+    <p class="intro">Exoma keeps cooperating agents on track. It is not a security sandbox. <a class="ref" data-cite="docs/security.md:159" data-quote="they do not make the prompt-based workflow an OS security boundary" href="https://github.com/dammar01/Exoma/blob/v1.4.4/docs/security.md?plain=1#L159"><span class="nb">security.md:159</span></a></p>
+    <div class="findings">
+      <div>
+        <h3>Edits through the shell</h3>
+        <p>A script your agent runs can still write outside the plan, even into another project. This has happened in real use. <a class="ref" data-cite="docs/limitations.md:65" data-quote="so a script can still write into another" href="https://github.com/dammar01/Exoma/blob/v1.4.4/docs/limitations.md?plain=1#L65"><span class="nb">limitations.md:65</span></a>, <a class="ref" data-cite="docs/limitations.md:66" data-quote="Observed in real" href="https://github.com/dammar01/Exoma/blob/v1.4.4/docs/limitations.md?plain=1#L66"><span class="nb">66</span></a></p>
+      </div>
+      <div>
+        <h3>Changes made by Agy</h3>
+        <p>As the second agent, Agy can write. The check afterwards can miss some changes, such as those in ignored files. <a class="ref" data-cite="docs/limitations.md:107" data-quote="Agy can write as `second_agent`" href="https://github.com/dammar01/Exoma/blob/v1.4.4/docs/limitations.md?plain=1#L107"><span class="nb">limitations.md:107</span></a>, <a class="ref" data-cite="docs/limitations.md:113" data-quote="Ignored non-secret files" href="https://github.com/dammar01/Exoma/blob/v1.4.4/docs/limitations.md?plain=1#L113"><span class="nb">113</span></a></p>
+      </div>
+      <div>
+        <h3>A wrong reading of real code</h3>
+        <p>A cited line can exist and still be misunderstood. Open the lines your decision rests on. <a class="ref" data-cite="docs/security.md:110" data-quote="proves that a cited line exists, not that the claim about it is" href="https://github.com/dammar01/Exoma/blob/v1.4.4/docs/security.md?plain=1#L110"><span class="nb">security.md:110</span></a></p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="choose">
+  <div class="wrap">
+    <h2>Find the setup that fits your project</h2>
+    <div class="fit">
+      <div class="use">
+        <h3>Your project holds secrets</h3>
+        <p>Choose <b>OpenCode</b>. It is the only one that is stopped from opening secret files. <a class="ref" data-cite="docs/security.md:161" data-quote="For projects holding secrets the second agent must not read, use `opencode`" href="https://github.com/dammar01/Exoma/blob/v1.4.4/docs/security.md?plain=1#L161"><span class="nb">security.md:161</span></a></p>
+        <p>Keep keys out of your environment variables, ordinary files and Git history too. The block on file changes comes from the settings <code>exoma install</code> adds, so let it finish. The block on secret files is an <code>opencode.json</code> that <code>/.init</code> adds to each project, so keep that file. <a class="ref" data-cite="docs/security.md:44" data-quote="The opencode write boundary lives in the global configuration" href="https://github.com/dammar01/Exoma/blob/v1.4.4/docs/security.md?plain=1#L44"><span class="nb">security.md:44</span></a>, <a class="ref" data-cite="docs/security.md:46" data-quote="covers secret-file *reads*" href="https://github.com/dammar01/Exoma/blob/v1.4.4/docs/security.md?plain=1#L46"><span class="nb">46</span></a></p>
+      </div>
+      <div class="pass">
+        <h3>It holds none, and you trust the provider</h3>
+        <p><b>Claude Code</b> and <b>Codex</b> cannot change your files as the second agent, but they can read every file in the project, and nothing confines their reads to it. Choose <b>Agy</b> only if you also accept that it can write. <a class="ref" data-cite="docs/security.md:68" data-quote="second agent can read every project file and the full environment (agy can also write)" href="https://github.com/dammar01/Exoma/blob/v1.4.4/docs/security.md?plain=1#L68"><span class="nb">security.md:68</span></a>, <a class="ref" data-cite="docs/security.md:92" data-quote="Reads are not confined for `codex`, `agy` or `claude`" href="https://github.com/dammar01/Exoma/blob/v1.4.4/docs/security.md?plain=1#L92"><span class="nb">92</span></a></p>
+      </div>
+    </div>
+    <p class="after">The installer asks which one you want. To change it later, type <code>/.provider</code> in your project and pick from the list; before it saves Codex, Agy or Claude Code, it shows the boundary and asks you to confirm. Name the agent in the command instead, and you get the warning without the question. <a class="ref" data-cite="docs/security.md:69" data-quote="the `/.provider` picker shows the" href="https://github.com/dammar01/Exoma/blob/v1.4.4/docs/security.md?plain=1#L69"><span class="nb">security.md:69</span></a>, <a class="ref" data-cite="docs/security.md:70" data-quote="asks for confirmation before it writes the selection" href="https://github.com/dammar01/Exoma/blob/v1.4.4/docs/security.md?plain=1#L70"><span class="nb">70</span></a>, <a class="ref" data-cite="docs/security.md:72" data-quote="select without asking" href="https://github.com/dammar01/Exoma/blob/v1.4.4/docs/security.md?plain=1#L72"><span class="nb">72</span></a></p>
+    <ul class="more">
+      <li><a href="../#install">Preview the install</a></li>
+      <li><a href="https://github.com/dammar01/Exoma/blob/main/docs/security.md">Full security page</a></li>
+      <li><a href="https://github.com/dammar01/Exoma/blob/main/docs/limitations.md">All known limitations</a></li>
+    </ul>
+  </div>
+</section>
+</main>
+<p class="vh" role="status"></p>
+
+<footer class="on-ink">
+  <div class="wrap">
+    <p class="last">You keep the final review. Exoma shows you where to look.</p>
+    <p class="note">Exoma does not guarantee correct code.</p>
+    <p class="next"><a href="../#install">Start with a preview</a></p>
+    <ul>
+      <li><a href="https://github.com/dammar01/Exoma/blob/main/docs/README.md">Documentation</a></li>
+      <li><a href="https://github.com/dammar01/Exoma/blob/main/docs/security.md">Security</a></li>
+      <li><a href="https://github.com/dammar01/Exoma/blob/main/docs/limitations.md">Limitations</a></li>
+      <li><a href="https://github.com/dammar01/Exoma/blob/main/CONTRIBUTING.md">Contributing</a></li>
+      <li><a href="https://github.com/dammar01/Exoma/blob/main/LICENSE">Apache-2.0 license</a></li>
+    </ul>
+  </div>
+</footer>
+</body>
+</html>
