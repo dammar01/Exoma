@@ -337,6 +337,9 @@ def _check_attachment_recovery(root, session, before, published, proposal):
             stored = execution.current_execution(root, session)
             if stale:
                 assert result["meta"]["reason"] == "verification_publication_rejected" and stored == before
+                rejected = execution.reject_verification(
+                    {"ok": True, "content": "review", "meta": {"incomplete_reasons": ["declared_gap"]}}, "replaced")
+                assert rejected["meta"]["verdict"] == "incomplete" and "incomplete_reasons" not in rejected["meta"]
             else:
                 record = result["output"]["meta"]["verify_followup"]
                 assert record["events"][0]["reason_code"] == "case_linked"

@@ -2408,7 +2408,7 @@ def _assert_codex_provider() -> None:
     # ClaudeAdapter inherits CodexAdapter.run/Popen and must not trigger Codex's shell guard or PATH filter.
     from exoma.adapters.providers.claude_adapter import ClaudeAdapter
 
-    class _ClaudeSub(_ClaudeAdapter := ClaudeAdapter):
+    class _ClaudeSub(ClaudeAdapter):
         def _popen_capture(self, args, prompt, cwd, timeout, phase, on_session):
             self.last_call_meta = {"phase": phase}
             return {
@@ -2473,7 +2473,7 @@ def _assert_codex_provider() -> None:
             and codex_inst.last_call_meta.get("windowsapps_path_filtered") is True,
             f"CodexAdapter must filter WindowsApps from child PATH: {codex_inst.last_call_meta}",
         )
-        claude_inst = _ClaudeAdapter(command="claude")
+        claude_inst = ClaudeAdapter(command="claude")
         claude_inst._popen_capture(["claude", "-p"], "hi", None, 5, "agent", None)
         assert_true(
             not claude_inst.last_call_meta.get("windowsapps_path_filtered"),

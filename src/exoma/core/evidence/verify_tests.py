@@ -294,6 +294,25 @@ def _coverage(selection, outcomes, *, bound, inputs_changed=False):
     return {"selection": selection, "obligations": rows, "evidence": evidence, "inputs_changed": inputs_changed}
 
 
+def _uncoverable(selection, commands: list[str], *, bound: bool) -> list[dict]:
+    """The verify obligations `_coverage` is bound to leave open, whatever the tests say.
+
+    Known before anything is spent: a required command that is not in the request never runs,
+    and an obligation without a command has nothing that could prove it.
+    """
+    requested = {command.strip() for command in commands[:MAX_COMMANDS]}
+    rows = []
+    for item in selection["obligations"]:
+        if item["due"] != "verify":
+            continue
+        missing = [command for command in item["commands"] if command not in requested]
+        reason = ("no_command" if not item["commands"] else "command_not_requested" if missing
+                  else None if bound else "selection_not_bound")
+        if reason:
+            rows.append({"id": item["id"], "reason": reason, "missing_commands": missing})
+    return rows
+
+
 def _consume(project_root, session_id: str) -> None:
     path = _request_file(project_root, session_id)
     try:
@@ -405,11 +424,20 @@ def prepare(project_root, session_id: str) -> dict:
             if error:
                 errors.append(f"commands[{index}]: {error}")
         status = "invalid" if errors else "valid"
+    # Only for a request that would run as it stands; the other states name their own fix.
+    uncoverable = []
+    if status == "valid" and effective["verify_mode"] != "syntax":
+        bound = "selection" in data and fingerprint is not None
+        selection = data.get("selection") or current.get("selection")
+        if selection is not None:
+            uncoverable = _uncoverable(selection, commands, bound=bound)
+    forecast = (f"; it cannot pass: {len(uncoverable)} verify obligation(s) stay open "
+                "(meta.request.uncoverable)" if uncoverable else "")
     action = ("verify" if effective["verify_mode"] == "syntax" or status == "valid" else
               "fix_request" if status == "invalid" else "select_tests")
     return {
         "ok": True,
-        "content": f"verification prepared: mode {effective['verify_mode']}; pending request {status}",
+        "content": f"verification prepared: mode {effective['verify_mode']}; pending request {status}{forecast}",
         "meta": {
             "command": "verify-prepare", "session_id": session_id,
             "policy": effective, "config_warnings": warnings,
@@ -418,7 +446,8 @@ def prepare(project_root, session_id: str) -> dict:
             "coverage_status": "pending" if "selection" in current else "unknown",
             "verify_followup": verify_followup.summary(current),
             "request": {"path": str(path), "status": status, "commands": commands,
-                        "selection": pending_selection, "reason": reason, "validation_errors": errors},
+                        "selection": pending_selection, "reason": reason, "validation_errors": errors,
+                        "uncoverable": uncoverable},
             "next_step": {"action": action, "session_id": session_id, "automatic": False},
         },
     }

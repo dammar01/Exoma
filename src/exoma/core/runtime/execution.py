@@ -575,6 +575,8 @@ def execution_identity(execution: dict | None):
 def reject_verification(result, message):
     """Expose a publication failure while preserving the review and its receipts."""
     meta = result.setdefault("meta", {})
+    # They explain the review's own verdict, which this one replaces; `reason` names this one.
+    meta.pop("incomplete_reasons", None)
     meta.update(verdict="incomplete", error_type="runtime_lock", reason="verification_publication_rejected",
                 execution_state_error=message, review_content=result.get("content"),
                 next_action="Prepare a new verify request on the current execution.")

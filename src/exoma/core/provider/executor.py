@@ -2531,9 +2531,12 @@ class Executor:
 
         # Only an answer that came back damaged costs the thread. Ground the run honestly
         # could not reach is still out of reach on a fresh one, and what it did read
-        # would be lost.
+        # would be lost. A damaged answer with no digest has no confidence to cap, so its
+        # missing value counts as low.
         final_conf = (result.get("digest") or {}).get("confidence")
-        degraded = final_conf == "low" and (bool(damaged) or bool(readable_unreachable))
+        degraded = (bool(damaged) and final_conf in (None, "low")) or (
+            bool(readable_unreachable) and final_conf == "low"
+        )
         degraded_reason = (
             "false_in_scope_unreachable"
             if readable_unreachable

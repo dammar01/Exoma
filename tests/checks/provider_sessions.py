@@ -182,5 +182,24 @@ def _test_provider_threads_are_kept_per_provider() -> None:
             d3.resumed == ["codex-fresh-2"] and "thread_reset_reason" not in (res3.get("meta") or {}),
             f"a large token count never resets a thread: resumed={d3.resumed} meta={res3.get('meta')}",
         )
+        # A reply cut off before its digest has no confidence at all, and is the worst case.
+        d4 = _DegradedAdapter("codex-fresh-2", ok_reply.split("[DIGEST]")[0])
+        res4 = Executor(router=_router("codex"), adapter=d4, session_manager=store).execute(
+            "analyze", "q4", degraded_session, str(root), allow_reuse=False, session_manager=store
+        )
+        assert_true(
+            res4.get("ok") and "digest" not in res4
+            and (res4.get("meta") or {}).get("content_incomplete") == ["digest_missing"],
+            f"the fixture must reach grading without a digest: {res4}",
+        )
+        d5 = _DegradedAdapter("codex-fresh-5", ok_reply)
+        res5 = Executor(router=_router("codex"), adapter=d5, session_manager=store).execute(
+            "analyze", "q5", degraded_session, str(root), allow_reuse=False, session_manager=store
+        )
+        assert_true(
+            d5.resumed == [None]
+            and (res5.get("meta") or {}).get("thread_reset_reason") == "prior_degraded:content_incomplete",
+            f"an answer without a digest must not be resumed: resumed={d5.resumed} meta={res5.get('meta')}",
+        )
     finally:
         shutil.rmtree(root, ignore_errors=True)

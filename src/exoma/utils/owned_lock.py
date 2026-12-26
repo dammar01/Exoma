@@ -166,7 +166,9 @@ class OwnedFileLock:
             if pid == os.getpid() and owner.get("token") != self.token:
                 # Our own process, another holder object: alive by definition.
                 return False
-            return not osutil.process_alive(pid)
+            # `process_alive` counts a process Windows will not open as dead. Taking a lock
+            # needs a proven death; anything less is waited for.
+            return osutil.process_state(pid) == "dead"
         # No readable owner: either a writer between create and write (young file) or a
         # crash in that window (old file). Only the age can tell them apart.
         try:
@@ -212,7 +214,7 @@ class OwnedFileLock:
             if isinstance(pid, int) and pid > 0:
                 gone = _pid_reused(owner) or (
                     not (pid == os.getpid() and owner.get("token") != self.token)
-                    and not osutil.process_alive(pid)
+                    and osutil.process_state(pid) == "dead"
                 )
             else:
                 gone = age > self.ttl_seconds

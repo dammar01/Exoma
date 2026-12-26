@@ -552,6 +552,19 @@ def _stale_approval_preserves_new_token() -> None:
             assert_true(not acquired.wait(0.1), "standalone and runtime transaction locks must exclude each other")
         worker.join(3)
         assert_true(acquired.is_set(), "standalone mutation proceeds after runtime releases its transaction")
+        # And the other way round: the two copies of the protocol must stay one lock.
+        entered = threading.Event()
+
+        def runtime_mutation():
+            with execution._execution_transaction(root, "s"):
+                entered.set()
+
+        with policy.execution_transaction(str(runtime)):
+            worker = threading.Thread(target=runtime_mutation)
+            worker.start()
+            assert_true(not entered.wait(0.1), "the runtime must wait for a transaction a hook holds")
+        worker.join(3)
+        assert_true(entered.is_set(), "the runtime proceeds after the hook releases its transaction")
 
 
 def _load_standalone_policy(name: str):

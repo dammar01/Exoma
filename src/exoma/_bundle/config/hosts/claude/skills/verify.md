@@ -38,6 +38,15 @@ exists for a required behavior, leave its command list empty and explain the gap
 Use tier `none` with a reason and no commands when appropriate. Review a valid pending
 request with the current diff before replacing it. If the input fingerprint changed,
 prepare again and reassess the selection. On older runtimes relay any outstanding coverage.
+After writing the request, run `verify-prepare` once more and read `meta.request.uncoverable`:
+each row is a verify obligation this run cannot cover, so the run cannot end in `pass`.
+`command_not_requested` → add its `missing_commands` to the top-level `commands` (max 5; where
+the runner accepts a repeated selector, combine several targets in one command and use that exact
+string in both places, unless the obligation already existed: its recorded commands must stay).
+`no_command` → name a real test, or keep the gap and say beforehand that the verdict will be
+`incomplete`. `selection_not_bound` → include `selection` and `selection_input` in the request.
+A selector value is not checked before the run: a test or suite name that does not exist fails
+the verify. Use names you have seen in the test files or the runner's own list.
 Relay `meta.runtime_tests.coverage`, including release-only work. In syntax mode relay
 `meta.unchecked_selection` if present. A known removed assertion remains open until its
 replacement is tested.

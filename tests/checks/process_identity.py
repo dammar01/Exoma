@@ -83,6 +83,39 @@ def _test_process_generation_outcomes() -> None:
     finally:
         osutil.process_identity = original
 
+    boot = "00000000-0000-0000-0000-000000000000"
+    for recorded, observed, expected in (
+        (f"proc:{boot}:77", "proc:unknown-boot:77", osutil.PROCESS_UNVERIFIABLE),
+        ("proc:unknown-boot:77", f"proc:{boot}:77", osutil.PROCESS_UNVERIFIABLE),
+        ("proc:unknown-boot:77", f"proc:{boot}:78", osutil.PROCESS_REUSED),
+        (f"proc:{boot}:77", "proc:11111111-1111-1111-1111-111111111111:77", osutil.PROCESS_REUSED),
+        ("ps:Mon Jan 1 10:00:00 2026", "ps:Mon Jan 1 10:00:01 2026", osutil.PROCESS_REUSED),
+    ):
+        with patch.object(osutil, "process_identity", return_value=observed):
+            assert_true(osutil.process_generation(me, None, recorded) == expected,
+                        f"{recorded} read as {observed} must be {expected}")
+    _check_linux_identity_with_any_process_name()
+
+
+def _check_linux_identity_with_any_process_name() -> None:
+    """A process name is arbitrary bytes, and must not decide whether a start is readable."""
+    fields = " ".join(["S"] + ["0"] * 18 + ["4242"] + ["0"] * 10)
+    stat = b"7 (caf\xc3\xa9 \xff) x) " + fields.encode("ascii")
+    real = Path.read_text
+
+    def read_text(self, encoding=None, errors=None, **kwargs):
+        name = self.as_posix()
+        if name == "/proc/7/stat":
+            return stat.decode(encoding, errors or "strict")
+        if name.endswith("/boot_id"):
+            return "some-boot\n"
+        return real(self, encoding=encoding, errors=errors, **kwargs)
+
+    with patch.object(osutil, "IS_WINDOWS", False), patch.object(osutil, "pid_create_time", return_value=None), \
+         patch.object(Path, "read_text", read_text):
+        assert_true(osutil.process_identity(7) == "proc:some-boot:4242",
+                    "a non-ASCII process name must not hide the start time behind an error")
+
 
 def _check_retained_windows_descendants() -> None:
     """An exited intermediate cannot hide a pinned leaf or license a recycled PID."""

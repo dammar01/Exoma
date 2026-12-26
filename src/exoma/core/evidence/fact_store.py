@@ -1125,6 +1125,25 @@ def _load_usage(project_root: Path) -> dict:
         return {}
 
 
+def _read_usage_for_update(path: Path) -> dict:
+    """The sidecar for a caller about to write it back; a corrupt one is kept beside it.
+
+    Raising would stop the counting for good, and starting empty in place would destroy the
+    only copy, so the file moves to `<name>.corrupt` (the newest one is kept) first.
+    """
+    try:
+        text = read_store_text(path)
+        if text is None or not text.strip():
+            return {}
+        data = json.loads(text)
+    except ValueError:  # not JSON, or not UTF-8
+        data = None
+    if isinstance(data, dict):
+        return data
+    path.replace(path.with_name(f"{path.name}.corrupt"))
+    return {}
+
+
 def _usage_int(entry: object, field: str) -> int:
     """A non-negative integer field of one usage entry; anything malformed reads as 0."""
     if not isinstance(entry, dict):
@@ -1150,7 +1169,7 @@ def record_citations(project_root: Path, items: list[dict]) -> dict:
     this function alone: two calls racing lose one update of a ranking-only signal, which
     eviction and decay can afford and a fact cannot. Raises OSError when the sidecar
     cannot be read or written, so the caller can record it and the counts already there
-    are not overwritten.
+    are not overwritten. A corrupt sidecar is moved aside, then counting starts over.
     """
     cited_by_key: dict[str, bool] = {}
     for item in items or []:
@@ -1163,7 +1182,7 @@ def record_citations(project_root: Path, items: list[dict]) -> dict:
         cited_by_key[key] = cited_by_key.get(key, False) or bool(item.get("referenced"))
     if not cited_by_key:
         return {"cited": 0, "uncited": 0}
-    usage = _parse_usage(read_store_text(_usage_path(project_root)))
+    usage = _read_usage_for_update(_usage_path(project_root))
     stamp = now_iso()
     for key, cited in cited_by_key.items():
         entry = usage.get(key)

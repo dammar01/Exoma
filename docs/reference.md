@@ -1732,7 +1732,8 @@ resume the session's thread of the selected provider. Exoma does not reset a thr
 count: the provider CLI compacts its own context when it fills up (observed in headless codex
 and claude runs, documented by OpenCode and Antigravity). The next call opens a fresh thread
 only when the previous `explore`/`analyze`/`plan` answer had `low` confidence and was damaged:
-an incomplete `[DIGEST]` (`content_incomplete`), or readable project files reported as
+a missing or incomplete `[DIGEST]` (`content_incomplete`; a missing one has no confidence and
+counts as `low`), or readable project files reported as
 `in_scope_unreachable` (`false_in_scope_unreachable`). The result then carries
 `meta.thread_reset_reason: prior_degraded:<reason>`. Ground the run really could not reach does
 not reset it. `--fresh-session` always starts anew.
@@ -1891,7 +1892,12 @@ session is required. It is a runner command, not a user-facing skill.
 (argv arrays), `test_timeout_seconds`, and `max_commands` (5). `meta.request` describes
 only that session's pending `verify/tests.json`: `path`, `status` (`missing`, `invalid`,
 or `valid`), `commands`, `reason`, and `validation_errors`. Claimed requests from earlier
-jobs are not inspected. Missing/invalid requests are successful inspections, not verification
+jobs are not inspected. For a `valid` request `uncoverable` lists the verify obligations that will
+stay open whatever the tests say, as `{id, reason, missing_commands}`: `command_not_requested`
+(a required command is not in the top-level `commands`), `no_command`, or `selection_not_bound`
+(the request carries no `selection`, or there is no input fingerprint). Such a run cannot end in
+`pass`, and `content` says so; the request is not refused, since a real gap may be reported
+knowingly. An empty list is no promise of a pass. Missing/invalid requests are successful inspections, not verification
 passes. `meta.config_warnings` reports invalid configuration without returning raw config.
 `meta.next_step.action` is `select_tests`, `fix_request`, or `verify`; syntax mode needs
 no test request. The agent selects relevant tests from the returned prefixes, writes the
@@ -2345,7 +2351,8 @@ Indonesian function words and generic path segments (`core`, `tests`, `py`, ...)
 Facts below `fact_min_relevance` are dropped; ties break on identifier hits, then recency. Promoted
 knowledge is ranked with the same function. Once a call that was served facts reaches an answer
 of its own (not a failed call, not a reuse hit), each of its facts gains one `hits` and a
-`last_used` in `.workflow/data/facts-usage.json`; selecting a fact alone counts nothing. Eviction
+`last_used` in `.workflow/data/facts-usage.json`; selecting a fact alone counts nothing. A corrupt
+file is moved to `facts-usage.json.corrupt` and counting starts over. Eviction
 past `fact_max_facts` keeps active facts before demoted ones before the rest, then the most-used,
 most recently used. Every evicted fact is first appended to `.workflow/data/fact_history.jsonl`
 as `{fact_key, archived_at, archive_reason: "evicted_over_cap", fact}`; a fact whose write fails
@@ -2942,11 +2949,21 @@ step). Each platform runs the default source suite and local E2E checks; process
 locks and path handling are exercised on the native OS. A separate POSIX-permissions job
 keeps the atomic-mode and Codex auto-review checks on Linux/macOS with Python `3.13`.
 
+A pull request runs three macOS jobs instead of nine: both full checks and the `3.13`/uv `dist`
+cell. GitHub often assigns no hosted macOS runner, and one lost job turns the whole run red. The
+macOS POSIX-permissions job (the full checks run its suites too) and the other macOS `dist` cells
+run on pushes to `main`/`dev` and on release tags, so a pipx- or pip-only macOS break shows after
+the merge. A lost runner can still happen; rerun that job.
+
+A `lint` job runs a pinned Ruff through `uvx` for syntax errors and undefined names only
+(`--select E9,F82`). It is CI tooling, not a dependency of the package.
+
 `on: push` (`main`/`dev`) + `pull_request` + `workflow_dispatch`, with
 `concurrency: cancel-in-progress` so that a pipeline overtaken on the same ref is cancelled
 instead of being left to finish against a stale commit. Job permissions are locked to `contents: read`.
 
-The `dist` matrix uses Python `3.11` (the package floor) and `3.13` on the same three OSes. It builds the sdist and wheel,
+The `dist` matrix uses Python `3.11` (the package floor) and `3.13` on the same three OSes (fewer
+macOS cells on a pull request, see above). It builds the sdist and wheel,
 installs the wheel into a clean venv with home variables and cwd pointed at temporary
 directories, and runs `exoma --version`, `exoma install claude --no-input`, `exoma init`,
 and the generated `inspect.sh`. A second clean venv installs the sdist and checks import,

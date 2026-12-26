@@ -641,6 +641,28 @@ def _check_selection_roundtrip() -> None:
         verify_tests.run_and_record(root, "s1", [target])
         prepared = verify_tests.prepare(root, "s1")["meta"]
         bound = dict(body, selection_input=prepared["selection_input"], commands=[target, integration])
+        def forecast(request):
+            _request(root, request)
+            answer = verify_tests.prepare(root, "s1")
+            assert_true(answer["meta"]["request"]["status"] == "valid"
+                        and ("cannot pass" in answer["content"]) is bool(answer["meta"]["request"]["uncoverable"]),
+                        f"a forecast warns, it refuses nothing: {answer}")
+            return {row["id"]: (row["reason"], row["missing_commands"])
+                    for row in answer["meta"]["request"]["uncoverable"]}
+
+        assert_true(forecast(bound) == {}, "a request that runs every required command has nothing to warn about")
+        uncovered = {o["id"]: ("command_not_requested", [integration]) for o in selected["obligations"]
+                     if o["due"] == "verify" and integration in o["commands"]}
+        assert_true(uncovered and forecast(dict(bound, commands=[target])) == uncovered
+                    and _verify(root)[1]["verdict"] == "incomplete",
+                    "a required command left out of the request is named before the run it makes incomplete")
+        extra = [{"id": "gap", "behavior": "nothing tests this", "due": "verify", "commands": []},
+                 {"id": "later", "behavior": "a release check", "due": "release", "commands": []}]
+        assert_true(forecast(dict(bound, selection=dict(selected, obligations=selected["obligations"] + extra)))
+                    == {"gap": ("no_command", [])}, "only a verify obligation without a command is a gap now")
+        unbound = forecast({"commands": [target, integration], "reason": "no selection"})
+        assert_true(unbound and {reason for reason, _ in unbound.values()} == {"selection_not_bound"},
+                    f"commands without the execution's selection cover nothing: {unbound}")
         _request(root, bound)
         result, verdict = _verify(root)
         assert_true(verdict["verdict"] == "pass" and result["meta"]["runtime_tests"]["reused"] == 1,

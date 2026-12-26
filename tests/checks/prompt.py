@@ -202,6 +202,12 @@ def _test_verify_branch_carries_routing_contract() -> None:
             "and a reply that was never asked for them cannot be routed at all",
         )
 
+    assert_true(
+        "old-versus-new comparison you could not run on files you DID read" in prompt
+        and "did not read stays in `not_verified:`" in prompt,
+        "a missing tool is a supporting gap only for files that were read",
+    )
+
     # The terse fallback must NOT carry it: asking every command for a severity table
     # would make `doctor` answer in a shape nothing reads.
     fallback = _build(ROLE_VERIFICATION, "doctor")

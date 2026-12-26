@@ -21,6 +21,18 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  lint:
+    # Only what is wrong in any style: syntax errors and undefined names. A CI tool, not a
+    # dependency: nothing in pyproject.toml, and the version is pinned so a new rule set
+    # cannot turn an unrelated change red.
+    name: Lint (syntax and undefined names)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: uvx ruff@0.17.8 check --isolated --select E9,F82 src tests tools
+
   checks:
     name: ${{ matrix.os }} / Python ${{ matrix.python }}
     runs-on: ${{ matrix.os }}
@@ -87,7 +99,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        # Both suites also run in the full macOS checks above, so a pull request does not
+        # wait for one more scarce macOS runner.
+        os: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-latest"]' || '["ubuntu-latest", "macos-latest"]') }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -113,6 +127,10 @@ jobs:
         # built wheel and sdist must install and run on the oldest interpreter they admit.
         python: ['3.11', '3.13']
         manager: ['uv', 'pipx', 'pip']
+        # Hosted macOS runners are often not assigned at all, and one lost job cancels into a
+        # red pull request. A pull request keeps one macOS cell (3.13 / uv); pushes to main
+        # and dev and release tags, which call this file as a push, run all of them.
+        exclude: ${{ fromJSON(github.event_name == 'pull_request' && '[{"os":"macos-latest","python":"3.11"},{"os":"macos-latest","manager":"pipx"},{"os":"macos-latest","manager":"pip"}]' || '[]') }}
     steps:
       - uses: actions/checkout@v4
 

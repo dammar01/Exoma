@@ -1153,7 +1153,8 @@ def process_identity(pid: int | None) -> str | None:
     if IS_WINDOWS:
         return None
     try:
-        stat_text = Path(f"/proc/{pid}/stat").read_text(encoding="ascii")
+        # The process name in it is any bytes the program chose; only the fields after it count.
+        stat_text = Path(f"/proc/{pid}/stat").read_text(encoding="ascii", errors="replace")
         start_ticks = stat_text.rsplit(")", 1)[1].split()[19]
         try:
             boot_id = (
@@ -1187,6 +1188,18 @@ PROCESS_DEAD = "dead"  # no process has the PID
 PROCESS_UNVERIFIABLE = "unverifiable"  # live, but nothing recorded or readable to compare
 
 
+def _boot_unknown(current: object, expected: object) -> bool:
+    """Same start ticks, but one side could not read the boot id: no proof either way."""
+    if not isinstance(current, str) or not isinstance(expected, str):
+        return False
+    sides = [value.split(":") for value in (current, expected)]
+    return (
+        all(len(side) == 3 and side[0] == "proc" for side in sides)
+        and "unknown-boot" in (sides[0][1], sides[1][1])
+        and sides[0][2] == sides[1][2]
+    )
+
+
 def process_generation(
     pid: int | None,
     expected_create_time: int | None = None,
@@ -1208,7 +1221,9 @@ def process_generation(
         return PROCESS_UNVERIFIABLE
     if current is None:
         return PROCESS_UNVERIFIABLE
-    return PROCESS_MATCHED if current == expected_identity else PROCESS_REUSED
+    if current == expected_identity:
+        return PROCESS_MATCHED
+    return PROCESS_UNVERIFIABLE if _boot_unknown(current, expected_identity) else PROCESS_REUSED
 
 
 def open_snapshot(path: Path, *, binary: bool = False):

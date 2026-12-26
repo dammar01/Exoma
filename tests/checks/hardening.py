@@ -88,6 +88,23 @@ def _check_owned_lock() -> None:
         )
         path.unlink()
 
+        # Only a proven death gives a lock away. A holder this process may not open (another
+        # Windows account) or cannot judge is waited for, however old its file is.
+        from unittest.mock import patch
+
+        for state, expected in (("alive", False), ("unknown", False), ("dead", True)):
+            path.write_text(json.dumps({"pid": sleeper.pid, "token": "foreign"}), encoding="utf-8")
+            os.utime(path, (old, old))
+            with patch.object(osutil, "process_state", return_value=state), \
+                 patch.object(osutil, "process_alive", return_value=False):
+                try:
+                    with OwnedFileLock(path, ttl_seconds=0.1, wait_seconds=0.3):
+                        taken = True
+                except TimeoutError:
+                    taken = False
+            assert_true(taken is expected, f"holder state {state}: taken={taken}, expected {expected}")
+        path.unlink(missing_ok=True)
+
         # Release removes only a lock this holder still owns.
         lock = OwnedFileLock(path, ttl_seconds=30, wait_seconds=2)
         lock.__enter__()

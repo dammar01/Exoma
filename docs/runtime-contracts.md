@@ -74,6 +74,7 @@ exit observation or any non-EPERM signal error keeps the negative receipt. Signa
 only signal sent after the reap.
 
 The CI artifact matrix covers Windows/Linux/macOS, Python 3.11/3.13 and uv/pipx/pip
+(one macOS cell on pull requests, all of them on pushes and tags)
 venvs: real candidate A-to-B, fresh provenance, install/check, user data and separate no-op.
 Console and module entrypoints use the same state/order assertions. Contained fixtures
 exercise stages but cannot attest independence. Windows CI may select supported runner
@@ -281,6 +282,8 @@ execution's `scope` (`tree_fingerprint.scope_fingerprint`), so another session's
 elsewhere in the shared tree does not invalidate it; execution snapshots stay whole-tree.
 Prepare refuses a request naming a command without a target (a directory or a bare prefix)
 or an assertion that does not resolve, unless `execute-end` already bound that assertion.
+For a request it accepts, `meta.request.uncoverable` names the verify obligations the run is
+bound to leave open. It is a forecast: coverage and the verdict are still decided by the run.
 
 Successful `execute-end` preserves its existing content and execution metadata and adds
 fresh `meta.policy` (`auto_verify_after_execute`, `verify_mode`), `meta.config_warnings`,
@@ -1507,7 +1510,9 @@ read-modify-write through `utils/owned_lock.OwnedFileLock`. The lock file is cre
 `O_EXCL` and holds `{pid, token, at, identity}`. A lock is taken over only when its owner is provably
 gone: the recorded pid is not running, it now runs a process with another start `identity`
 (a reused pid), or the file has no readable owner and is older than
-the TTL (default 30 s — a writer that crashed between create and write). A live owner is
+the TTL (default 30 s — a writer that crashed between create and write). A pid the OS will not
+let this process open (another Windows account) or cannot judge is not a proven death
+(`osutil.process_state`). A live or unjudgeable owner is
 waited for up to the deadline (default: the TTL) and then reported as
 `TimeoutError("lock <name> is still held by a running process")`; an old lock of a live
 process is never stolen. Reclaim is serialised through an OS advisory lock on
@@ -1517,7 +1522,8 @@ still carries the holder's token. `identity` is null on macOS and BSD, where onl
 tell it, and absent in locks written before it existed; there a reused pid keeps a dead owner's
 lock looking alive, which ends in a timeout, not a concurrent write. The evidence index and the
 fact usage counts are never rewritten from a read that failed: the read is retried briefly, then
-the write is given up with an error. The evidence store still uses its own lock
+the write is given up with an error. Usage counts that were read but do not parse are moved to
+`facts-usage.json.corrupt` before counting starts over. The evidence store still uses its own lock
 (`core/evidence/evidence_store._EvidenceLock`); migration takes all four store locks before
 moving anything.
 
@@ -1539,7 +1545,7 @@ values with the live PID and answers one of:
 | `matched` | The PID still hosts the recorded process |
 | `reused` | The PID is live and provably hosts a different process |
 | `dead` | No process has the PID |
-| `unverifiable` | The PID is live, but nothing was recorded or nothing can be read to compare |
+| `unverifiable` | The PID is live, but nothing was recorded or nothing can be read to compare; on Linux also equal start ticks where one side could not read the boot id |
 
 A worker is killed only on `matched` (`JobManager._kill_worker`). `reused`, `dead` and
 `unverifiable` return `{"method": "skipped", "reason": "pid_reuse_detected" | "worker_dead"

@@ -1140,6 +1140,13 @@ def _unreadable_stores_are_not_overwritten() -> None:
             assert_true(len(evidence_store.load_rows(root)) == 2, "a read refused for a moment is retried")
         cite()
         assert_true(json.loads(usage.read_text(encoding="utf-8"))["k"]["hits"] == 10, "counts go on from what was there")
+        aside = usage.with_name("facts-usage.json.corrupt")
+        assert_true(not aside.exists(), "a readable sidecar is never moved aside")
+        for broken in (b'{"k": {"hits": 10', b"[1, 2]", b'{"k": "\xff"}'):
+            usage.write_bytes(broken)
+            cite()
+            assert_true(aside.read_bytes() == broken, f"a corrupt sidecar is kept as it was: {broken!r}")
+            assert_true(json.loads(usage.read_text(encoding="utf-8"))["k"]["hits"] == 1, "and counting starts over")
         index.unlink()
         assert_true(evidence_store.load_rows(root) == [], "a missing index is an empty one")
     finally:
