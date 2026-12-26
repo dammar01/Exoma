@@ -42,8 +42,10 @@ def _check_owned_lock() -> None:
         try:
             with OwnedFileLock(path, ttl_seconds=0.1, wait_seconds=0.3):
                 taken = True
-        except TimeoutError:
+        except TimeoutError as exc:
             taken = False
+            assert_true(str(path) in str(exc) and str(sleeper.pid) in str(exc),
+                        f"a refused writer is told which file and which process: {exc}")
         assert_true(not taken, "a lock whose owner is still running must not be taken over")
         assert_true(
             json.loads(path.read_text(encoding="utf-8")).get("token") == "foreign",

@@ -957,6 +957,31 @@ def _check_assertion_resolves_at_prepare() -> None:
         assert_true("does not resolve" in blank.get("invalid", "") and "does not resolve" in missing.get("invalid", ""),
                     f"a blank or missing line is refused before any test: {blank} {missing}")
         assert_true("invalid" not in bound, "an assertion execute-end bound is left to the follow-up")
+
+        # The forecast and the coverage of the run itself must agree on a bound assertion.
+        from exoma.core.evidence import verify_followup
+
+        selection = request("check.py:2")["selection"]
+        selection["obligations"][0]["commands"] = ["t"]
+        execution = {"assertion_baselines": verify_followup.selection_assertions(root, selection)}
+        passed = [{"command": "t", "status": "passed"}]
+
+        def forecast_and_row():
+            coverage = verify_tests._coverage(selection, passed, bound=True)
+            verify_followup.check_assertions(root, execution, coverage, passed, "fp")
+            rows = verify_tests._uncoverable(
+                selection, ["t"], bound=True,
+                changed=verify_followup.changed_assertions(root, execution, selection))
+            return [row["reason"] for row in rows], coverage["obligations"][0]["status"]
+
+        assert_true(forecast_and_row() == ([], "covered"), f"an untouched assertion: {forecast_and_row()}")
+        (root / "check.py").write_text("\nassert quantity(-2) == -2\n", encoding="utf-8")
+        assert_true(forecast_and_row() == (["assertion_changed"], "open"), f"an edited one: {forecast_and_row()}")
+        (root / "check.py").unlink()
+        assert_true(forecast_and_row() == (["assertion_changed"], "open"), f"a removed one: {forecast_and_row()}")
+        execution.clear()
+        assert_true(verify_followup.changed_assertions(root, execution, selection) == set(),
+                    "an assertion nothing bound yet is not called changed")
     finally:
         shutil.rmtree(root, ignore_errors=True)
 

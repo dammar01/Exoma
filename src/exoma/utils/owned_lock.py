@@ -125,7 +125,9 @@ class OwnedFileLock:
                     continue
                 if time.monotonic() >= deadline:
                     raise TimeoutError(
-                        f"lock {self.path.name} is still held by a running process"
+                        f"lock {self.path} is still held by process {self._read_owner().get('pid')}, "
+                        "which is running or cannot be checked; delete the file only when that "
+                        "process is not an Exoma run"
                     )
                 time.sleep(0.05)
                 continue

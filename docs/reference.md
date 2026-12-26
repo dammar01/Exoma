@@ -1894,8 +1894,9 @@ only that session's pending `verify/tests.json`: `path`, `status` (`missing`, `i
 or `valid`), `commands`, `reason`, and `validation_errors`. Claimed requests from earlier
 jobs are not inspected. For a `valid` request `uncoverable` lists the verify obligations that will
 stay open whatever the tests say, as `{id, reason, missing_commands}`: `command_not_requested`
-(a required command is not in the top-level `commands`), `no_command`, or `selection_not_bound`
-(the request carries no `selection`, or there is no input fingerprint). Such a run cannot end in
+(a required command is not in the top-level `commands`), `no_command`, `selection_not_bound`
+(the request carries no `selection`, or there is no input fingerprint), or `assertion_changed`
+(the asserting file is no longer the one the execution bound). Such a run cannot end in
 `pass`, and `content` says so; the request is not refused, since a real gap may be reported
 knowingly. An empty list is no promise of a pass. Missing/invalid requests are successful inspections, not verification
 passes. `meta.config_warnings` reports invalid configuration without returning raw config.

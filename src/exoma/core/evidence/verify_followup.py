@@ -203,6 +203,18 @@ def _bound_baseline(execution, oid):
     return None if baseline == {"source": "selection", "receipt": None} else baseline
 
 
+def changed_assertions(root, execution, selection):
+    """Ids whose bound assertion differs now: `check_assertions` leaves each of them open."""
+    changed = set()
+    for item in selection["obligations"]:
+        baseline = _bound_baseline(execution, item["id"]) if item.get("assertion") else None
+        if baseline is not None:
+            current = assertion_receipt(root, item["assertion"])
+            if not current or baseline.get("receipt") != current:
+                changed.add(item["id"])
+    return changed
+
+
 def _first_baseline(execution, item, current, outcomes, fingerprint):
     findings = execution.get("finding_history", {}).get("findings", {}).values()
     previous = [f["assertion"] for f in findings if f.get("obligation") == item["id"] and f.get("assertion")]

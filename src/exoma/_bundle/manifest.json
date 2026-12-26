@@ -133,8 +133,8 @@
     },
     {
       "path": "hosts/claude/skills/verify.md",
-      "sha256": "fe0b2ab56e87d6392efd513804b655cef368539b95902c8537a52e7731b7adfe",
-      "bytes": 10935,
+      "sha256": "c495cb10b402ad5c2a3649efadaf8628369f8b932de993dd1da5d8e43a999dfc",
+      "bytes": 11200,
       "merge": "replace",
       "component": "prompt_bundle"
     },

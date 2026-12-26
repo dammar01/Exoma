@@ -1188,7 +1188,7 @@ PROCESS_DEAD = "dead"  # no process has the PID
 PROCESS_UNVERIFIABLE = "unverifiable"  # live, but nothing recorded or readable to compare
 
 
-def _boot_unknown(current: object, expected: object) -> bool:
+def boot_unknown(current: object, expected: object) -> bool:
     """Same start ticks, but one side could not read the boot id: no proof either way."""
     if not isinstance(current, str) or not isinstance(expected, str):
         return False
@@ -1223,7 +1223,7 @@ def process_generation(
         return PROCESS_UNVERIFIABLE
     if current == expected_identity:
         return PROCESS_MATCHED
-    return PROCESS_UNVERIFIABLE if _boot_unknown(current, expected_identity) else PROCESS_REUSED
+    return PROCESS_UNVERIFIABLE if boot_unknown(current, expected_identity) else PROCESS_REUSED
 
 
 def open_snapshot(path: Path, *, binary: bool = False):

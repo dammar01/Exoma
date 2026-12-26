@@ -1147,6 +1147,12 @@ def _unreadable_stores_are_not_overwritten() -> None:
             cite()
             assert_true(aside.read_bytes() == broken, f"a corrupt sidecar is kept as it was: {broken!r}")
             assert_true(json.loads(usage.read_text(encoding="utf-8"))["k"]["hits"] == 1, "and counting starts over")
+        # Another call repaired the file between this one's read and its move.
+        kept, reads = aside.read_bytes(), [None, {"k": {"hits": 5}}]
+        with mock.patch.object(fact_store, "_read_usage", side_effect=lambda path: reads.pop(0)):
+            cite()
+        assert_true(not reads and aside.read_bytes() == kept, "a repaired sidecar never replaces the corrupt copy")
+        assert_true(json.loads(usage.read_text(encoding="utf-8"))["k"]["hits"] == 6, "and its counts go on")
         index.unlink()
         assert_true(evidence_store.load_rows(root) == [], "a missing index is an empty one")
     finally:

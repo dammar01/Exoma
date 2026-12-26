@@ -1514,8 +1514,9 @@ the TTL (default 30 s — a writer that crashed between create and write). A pid
 let this process open (another Windows account) or cannot judge is not a proven death
 (`osutil.process_state`). A live or unjudgeable owner is
 waited for up to the deadline (default: the TTL) and then reported as
-`TimeoutError("lock <name> is still held by a running process")`; an old lock of a live
-process is never stolen. Reclaim is serialised through an OS advisory lock on
+a `TimeoutError` that names the lock's path and the recorded pid; an old lock of a live
+process is never stolen. One case needs a hand: on Windows, a dead owner whose pid now belongs
+to a process that cannot be opened looks alive, so the file has to be deleted. Reclaim is serialised through an OS advisory lock on
 `<lock>.reclaim`, and the owner is judged again inside it, so two writers that both saw the
 same dead pid cannot delete each other's fresh lock. Release removes the file only while it
 still carries the holder's token. `identity` is null on macOS and BSD, where only `ps` could
@@ -1523,7 +1524,8 @@ tell it, and absent in locks written before it existed; there a reused pid keeps
 lock looking alive, which ends in a timeout, not a concurrent write. The evidence index and the
 fact usage counts are never rewritten from a read that failed: the read is retried briefly, then
 the write is given up with an error. Usage counts that were read but do not parse are moved to
-`facts-usage.json.corrupt` before counting starts over. The evidence store still uses its own lock
+`facts-usage.json.corrupt` before counting starts over, under the fact store's lock and after a
+second read. The evidence store still uses its own lock
 (`core/evidence/evidence_store._EvidenceLock`); migration takes all four store locks before
 moving anything.
 

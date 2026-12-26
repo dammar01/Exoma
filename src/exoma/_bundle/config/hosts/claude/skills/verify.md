@@ -45,6 +45,8 @@ the runner accepts a repeated selector, combine several targets in one command a
 string in both places, unless the obligation already existed: its recorded commands must stay).
 `no_command` → name a real test, or keep the gap and say beforehand that the verdict will be
 `incomplete`. `selection_not_bound` → include `selection` and `selection_input` in the request.
+`assertion_changed` → the asserting file was edited or removed after `execute-end` bound it: say so;
+the obligation stays open in this execution whatever passes.
 A selector value is not checked before the run: a test or suite name that does not exist fails
 the verify. Use names you have seen in the test files or the runner's own list.
 Relay `meta.runtime_tests.coverage`, including release-only work. In syntax mode relay
@@ -96,7 +98,7 @@ escalations: - severity|origin|scope_relation — <problem> [file:line] — why 
 notes: - severity|origin|scope_relation — <problem> [file:line] | (none)
 checks_run: <what was run/read + result>
 not_verified: <genuine in-scope verification gaps that could not be checked + reason> | - none
-supporting_gaps: <unavailable external/runtime/shell checks (e.g. live browser, external service, unrunnable shell/git diff) + reason> | - none
+supporting_gaps: <unavailable external/runtime/shell checks (e.g. live browser, external service, or a shell/git diff/old-versus-new comparison not run on files that WERE read; an unread in-scope file belongs in not_verified) + reason> | - none
 confidence: low|medium|high — <reason>
 For an empty section write exactly `- none` with no trailing prose (any extra text in `not_verified` marks the run `incomplete`). Describe what was checked clean in `checks_run`.
 NEEDS FIX → output `[VERIFICATION]` and STOP. After a failed verify, project edits and mutating shell commands are blocked (`verify_failed_readonly`) until you record a revised plan and run `{{CMD:execute}} -y`. Only when no file edits are needed (an unrelated or flaky failure) may you re-verify directly via `delegate-select --task 'verify'`.

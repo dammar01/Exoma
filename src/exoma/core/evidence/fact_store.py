@@ -22,6 +22,7 @@ from exoma.core.workspace.workspace_paths import (
     atomic_write_text,
     now_iso,
     read_json_file,
+    replace_with_retry,
     workflow_paths,
 )
 from exoma.utils.owned_lock import OwnedFileLock
@@ -1125,22 +1126,33 @@ def _load_usage(project_root: Path) -> dict:
         return {}
 
 
-def _read_usage_for_update(path: Path) -> dict:
+def _read_usage(path: Path) -> dict | None:
+    """The sidecar's counts, `{}` when there are none yet, None when the file is corrupt."""
+    try:
+        text = read_store_text(path)
+        data = json.loads(text) if text and text.strip() else {}
+    except ValueError:  # not JSON, or not UTF-8
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _read_usage_for_update(project_root: Path) -> dict:
     """The sidecar for a caller about to write it back; a corrupt one is kept beside it.
 
     Raising would stop the counting for good, and starting empty in place would destroy the
-    only copy, so the file moves to `<name>.corrupt` (the newest one is kept) first.
+    only copy, so the file moves to `<name>.corrupt` (the newest one is kept) first. That
+    rare move takes the store lock and reads again: another call may have moved the file and
+    written a good one meanwhile, and that one must not end up as the corrupt copy.
     """
-    try:
-        text = read_store_text(path)
-        if text is None or not text.strip():
-            return {}
-        data = json.loads(text)
-    except ValueError:  # not JSON, or not UTF-8
-        data = None
-    if isinstance(data, dict):
-        return data
-    path.replace(path.with_name(f"{path.name}.corrupt"))
+    path = _usage_path(project_root)
+    usage = _read_usage(path)
+    if usage is not None:
+        return usage
+    with _FactLock(project_root):
+        usage = _read_usage(path)
+        if usage is not None:
+            return usage
+        replace_with_retry(path, path.with_name(f"{path.name}.corrupt"))
     return {}
 
 
@@ -1165,11 +1177,12 @@ def record_citations(project_root: Path, items: list[dict]) -> dict:
 
     All three live in the usage sidecar (`facts-usage.json`), not in facts.jsonl: rewriting
     the store per call would put every delegated call behind `_FactLock`, which ingest and
-    prune hold for a whole read-modify-write. The sidecar is written without the lock, by
-    this function alone: two calls racing lose one update of a ranking-only signal, which
-    eviction and decay can afford and a fact cannot. Raises OSError when the sidecar
-    cannot be read or written, so the caller can record it and the counts already there
-    are not overwritten. A corrupt sidecar is moved aside, then counting starts over.
+    prune hold for a whole read-modify-write (only moving a corrupt sidecar aside takes it).
+    The sidecar is written without the lock, by this function alone: two calls racing lose
+    one update of a ranking-only signal, which eviction and decay can afford and a fact
+    cannot. Raises OSError when the sidecar cannot be read or written, so the caller can
+    record it and the counts already there are not overwritten. A corrupt sidecar is moved
+    aside, then counting starts over.
     """
     cited_by_key: dict[str, bool] = {}
     for item in items or []:
@@ -1182,7 +1195,7 @@ def record_citations(project_root: Path, items: list[dict]) -> dict:
         cited_by_key[key] = cited_by_key.get(key, False) or bool(item.get("referenced"))
     if not cited_by_key:
         return {"cited": 0, "uncited": 0}
-    usage = _read_usage_for_update(_usage_path(project_root))
+    usage = _read_usage_for_update(project_root)
     stamp = now_iso()
     for key, cited in cited_by_key.items():
         entry = usage.get(key)

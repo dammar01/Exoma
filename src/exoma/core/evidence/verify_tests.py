@@ -294,11 +294,12 @@ def _coverage(selection, outcomes, *, bound, inputs_changed=False):
     return {"selection": selection, "obligations": rows, "evidence": evidence, "inputs_changed": inputs_changed}
 
 
-def _uncoverable(selection, commands: list[str], *, bound: bool) -> list[dict]:
+def _uncoverable(selection, commands: list[str], *, bound: bool, changed=frozenset()) -> list[dict]:
     """The verify obligations `_coverage` is bound to leave open, whatever the tests say.
 
     Known before anything is spent: a required command that is not in the request never runs,
-    and an obligation without a command has nothing that could prove it.
+    and an obligation without a command has nothing that could prove it. `changed` holds the
+    ids whose assertion is no longer the one the execution bound; no pass covers those.
     """
     requested = {command.strip() for command in commands[:MAX_COMMANDS]}
     rows = []
@@ -307,7 +308,8 @@ def _uncoverable(selection, commands: list[str], *, bound: bool) -> list[dict]:
             continue
         missing = [command for command in item["commands"] if command not in requested]
         reason = ("no_command" if not item["commands"] else "command_not_requested" if missing
-                  else None if bound else "selection_not_bound")
+                  else "selection_not_bound" if not bound
+                  else "assertion_changed" if item["id"] in changed else None)
         if reason:
             rows.append({"id": item["id"], "reason": reason, "missing_commands": missing})
     return rows
@@ -430,7 +432,8 @@ def prepare(project_root, session_id: str) -> dict:
         bound = "selection" in data and fingerprint is not None
         selection = data.get("selection") or current.get("selection")
         if selection is not None:
-            uncoverable = _uncoverable(selection, commands, bound=bound)
+            uncoverable = _uncoverable(selection, commands, bound=bound,
+                                       changed=verify_followup.changed_assertions(project_root, current, selection))
     forecast = (f"; it cannot pass: {len(uncoverable)} verify obligation(s) stay open "
                 "(meta.request.uncoverable)" if uncoverable else "")
     action = ("verify" if effective["verify_mode"] == "syntax" or status == "valid" else
@@ -1290,7 +1293,8 @@ def _owner_alive(owner: dict) -> bool:
     if osutil.process_state(pid) == "dead":
         return False
     recorded = owner.get("identity")
-    return recorded is None or osutil.process_identity(pid) in (None, recorded)
+    current = osutil.process_identity(pid)
+    return recorded is None or current in (None, recorded) or osutil.boot_unknown(current, recorded)
 
 
 def _record_stamp(path: Path) -> tuple[int, int] | None:

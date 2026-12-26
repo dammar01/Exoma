@@ -94,6 +94,15 @@ def _test_process_generation_outcomes() -> None:
         with patch.object(osutil, "process_identity", return_value=observed):
             assert_true(osutil.process_generation(me, None, recorded) == expected,
                         f"{recorded} read as {observed} must be {expected}")
+    # The `run.sh test` marker asks the same question, and must not be cleared on no proof.
+    from exoma.core.evidence import verify_tests
+
+    for observed, alive in (("proc:unknown-boot:77", True), (f"proc:{boot}:77", True), (None, True),
+                            ("proc:unknown-boot:78", False)):
+        with patch.object(osutil, "process_state", return_value="alive"), \
+             patch.object(osutil, "process_identity", return_value=observed):
+            assert_true(verify_tests._owner_alive({"pid": me, "identity": f"proc:{boot}:77"}) is alive,
+                        f"a marker whose owner reads as {observed} must be alive={alive}")
     _check_linux_identity_with_any_process_name()
 
 
