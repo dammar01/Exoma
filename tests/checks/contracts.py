@@ -404,7 +404,46 @@ confidence: high
 """
 
 
+def _incomplete_names_its_reason() -> None:
+    from exoma.core.audit import telemetry
+    from exoma.core.evidence.contract import validate_verification_contract, verify_exit_status
+
+    def reasons(content):
+        assessment = validate_verification_contract(content)
+        return assessment["verdict"], assessment["incomplete_reasons"], verify_exit_status(assessment["verdict"], assessment)
+
+    gap = "- the delegated path, no provider credentials here"
+    cases = (
+        (_VERIFICATION, ("pass", [], 0)),
+        (_GAPPY_VERIFICATION, ("incomplete", ["declared_gap"], 0)),
+        (_GAPPY_VERIFICATION.replace(gap, "- tests: `x` was not run"), ("incomplete", ["runtime_gap"], 2)),
+        (_GAPPY_VERIFICATION.replace(gap, "- e2e:login: never reached"), ("incomplete", ["runtime_gap"], 0)),
+        (_GAPPY_VERIFICATION.replace(gap, "- e2e preflight: base_url — refused"), ("incomplete", ["runtime_gap"], 0)),
+        (_GAPPY_VERIFICATION.replace(gap, f"{gap}\n- tests: `x` was not run"),
+         ("incomplete", ["runtime_gap", "declared_gap"], 2)),
+        (_VERIFICATION.replace("verdict: DONE", "verdict: INCOMPLETE"), ("incomplete", ["no_done_verdict"], 2)),
+        (_VERIFICATION.replace("confidence: high", "confidence: sure"), ("incomplete", ["contract"], 2)),
+    )
+    for content, expected in cases:
+        assert_true(reasons(content) == expected, f"expected {expected}, got {reasons(content)}")
+
+    rows = [
+        UsageRecord(command="verify", verdict="pass"),
+        UsageRecord(command="verify", verdict="incomplete", incomplete_reasons=["runtime_gap", "declared_gap"]),
+        UsageRecord(command="verify", verdict="incomplete"),
+        UsageRecord(command="verify", verdict=None),
+    ]
+    assert_true(
+        telemetry.verify_outcomes(rows) == {
+            "pass": 1, "fail": 0, "incomplete": 2,
+            "incomplete_by_reason": {"declared_gap": 1, "runtime_gap": 1, "unrecorded": 1},
+        },
+        f"the report counts verdicts and reasons: {telemetry.verify_outcomes(rows)}",
+    )
+
+
 def _finalize_is_idempotent() -> None:
+    _incomplete_names_its_reason()
     """Finalising the same verify payload twice must not double its warnings.
 
     It happens twice by design: the worker finalises what it produced, and `await`

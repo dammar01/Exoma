@@ -2434,6 +2434,11 @@ def _test_e2e_routing() -> None:
         rows = _usage_rows(root)
         assert_true(len(rows) == len(adapter.calls) == 2, f"a failed reviewer is not billed twice: rows={len(rows)} calls={len(adapter.calls)}")
         assert_true(result["meta"].get("verdict") == "incomplete" and "hybrid review: not obtained" in result["content"], "a failed reviewer is a declared gap")
+        assert_true(
+            rows[-1].get("command") == "verify" and rows[-1].get("verdict") == "incomplete"
+            and rows[-1].get("incomplete_reasons") == ["runtime_gap"],
+            f"a browser run's row says why it is incomplete: {rows[-1].get('verdict')} {rows[-1].get('incomplete_reasons')}",
+        )
 
         root = workspace("e2e-usage-specfail-")
         adapter = _adapter(fail={"e2e_spec"})

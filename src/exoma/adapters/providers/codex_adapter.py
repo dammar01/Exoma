@@ -79,7 +79,7 @@ from exoma.utils import osutil
 from exoma.utils.parser import ensure_text
 from exoma.utils.redact import redact, redact_value
 
-from exoma.adapters.shared.usage import merge_usage, normalize_usage
+from exoma.adapters.shared.usage import normalize_usage
 
 CODEX_COMMAND = os.getenv("CODEX_COMMAND", "codex")
 # read-only is the whole point of a second agent: it gathers evidence and writes nothing.
@@ -399,13 +399,14 @@ class CodexAdapter:
 
     @staticmethod
     def extract_usage(text: str) -> dict | None:
-        """Token counts codex reported, summed across every turn in the stream.
+        """The thread's token total, from the last `turn.completed` that carries one.
 
-        Read from the same raw JSONL `clean_output` reads, and read for a different reason:
-        that one keeps the last agent message, because only the final answer is wanted.
-        This one ADDS UP every `turn.completed`, because a run that took three turns spent
-        the tokens of all three, and keeping only the last would report a fraction of the
-        bill as the whole of it.
+        Codex counts usage per THREAD: each `turn.completed` holds everything spent since
+        the thread was opened, earlier `exec resume` calls included. Checked against the
+        CLI's own session files, where it equals `total_token_usage` on input, cached input
+        and output. Adding turns up would count the first one again in every later one.
+        `run` marks the figure with `usage_thread_id`, and the executor turns it into what
+        this run spent (`session_manager.take_run_usage`).
 
         Returns None when the stream carries no usage, which is what a non-JSONL codex
         build produces. The caller keeps its chars//4 estimate in that case rather than
@@ -422,7 +423,7 @@ class CodexAdapter:
                 continue
             if not isinstance(event, dict) or event.get("type") != "turn.completed":
                 continue
-            total = merge_usage(total, normalize_usage(event.get("usage")))
+            total = normalize_usage(event.get("usage")) or total
         return total
 
     def run(
@@ -526,6 +527,9 @@ class CodexAdapter:
             self.last_call_meta["resumed"] = meta["resumed"]
             self.last_call_meta["thread_changed"] = meta["thread_changed"]
             self.last_call_meta["provider_version"] = meta["provider_version"]
+            # Claude runs through this method too and reports each call on its own.
+            if getattr(self, "stream_provider", "codex") == "codex":
+                self.last_call_meta["usage_thread_id"] = captured["session_id"]
             if self.last_call_meta.get("windowsapps_path_filtered"):
                 meta["windowsapps_path_filtered"] = True
         tail = _error_tail(outcome["stderr"], outcome["stdout"])

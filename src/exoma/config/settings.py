@@ -58,7 +58,7 @@ LEGACY_ENV_NAMES = frozenset({
     "MAX_TASK_CHARS", "MAX_TASK_CHARS_NO_ARGV", "TASK_TRUNCATION_HARD_RATIO", "SLIM_CONTENT",
     "CONTENT_PREVIEW_CHARS", "SLIM_CONTENT_MIN_CHARS", "OPENCODE_AGENT", "AGY_AGENT", "FANOUT_RECHECK_HOURS",
     "JOB_POLL_INTERVAL_SECONDS", "JOB_POLL_TIMEOUT_SECONDS", "MAX_GLOBAL_WORKERS",
-    "MODEL_CATALOG", "ALLOW_DEFAULT_SESSION", "FULL_STDOUT", "THREAD_INPUT_TOKEN_LIMIT",
+    "MODEL_CATALOG", "ALLOW_DEFAULT_SESSION", "FULL_STDOUT",
 })
 
 
@@ -250,8 +250,6 @@ DEFAULT_JOB_POLL_TIMEOUT_SECONDS = _env_int("EXOMA_JOB_POLL_TIMEOUT_SECONDS", 0)
 # parallel main-agents cannot spawn unbounded opencode processes. Admission is serialized
 # across processes so the configured ceiling is a hard bound for this runtime version.
 DEFAULT_MAX_GLOBAL_WORKERS = _env_int("EXOMA_MAX_GLOBAL_WORKERS", 6)
-# Provider thread freshness ceiling (input tokens). 0 disables the token-based reset.
-DEFAULT_THREAD_INPUT_TOKEN_LIMIT = _env_int("EXOMA_THREAD_INPUT_TOKEN_LIMIT", 200_000)
 
 
 def _provider_defaults(provider: str) -> tuple[str, str | None]:
@@ -302,14 +300,15 @@ def default_provider_config(provider: str | None = None) -> dict:
     }
 
 
-# Keys this file used to write into `second_agent.json` and no reader ever consumed. They
-# were not typos and not deprecated features: the runtime always took those three values
+# Keys the runtime does not read. The first three were written into `second_agent.json` and no
+# reader ever consumed them. They were not typos and not deprecated features: the runtime always took those three values
 # from somewhere else, so editing them in the workspace changed nothing while reading as
 # configuration. README said so in prose; the file kept offering the knob anyway.
 #
 #   job_max_runtime_seconds  -> DEFAULT_JOB_MAX_RUNTIME_SECONDS (env EXOMA_*), core/jobs/job_manager.py
 #   job_poll_timeout_seconds -> the CLI's --poll-timeout, main.py
 #   agent_workflow_path      -> .workflow/config.json `runtime.agent_workflow_path`, or AGENT_PATH
+#   thread_input_token_limit -> read up to 1.4.4, never written here; the token reset is gone
 #
 # They stay named here so `validate_provider_config` can tell a retired key from a typo.
 # Upgrade is additive — it adds keys missing from the defaults and never deletes — so every
@@ -318,6 +317,7 @@ def default_provider_config(provider: str | None = None) -> dict:
 RETIRED_PROVIDER_KEYS: dict[str, str] = {
     "job_max_runtime_seconds": "the hard ceiling comes from EXOMA_JOB_MAX_RUNTIME_SECONDS or its default",
     "job_poll_timeout_seconds": "polling timeout comes from the CLI flag --poll-timeout",
+    "thread_input_token_limit": "threads are not reset by token count; the provider CLI compacts its own context",
     "agent_workflow_path": "the tool path comes from .workflow/config.json runtime.agent_workflow_path or AGENT_PATH",
 }
 
@@ -457,7 +457,7 @@ def validate_provider_config(loaded: dict) -> list[str]:
             # only one is the user's mistake — and "unknown key (typo?)" against a key this
             # tool wrote itself sends them looking for a spelling error that is not there.
             warnings.append(
-                f"{key}: retired — never read; {RETIRED_PROVIDER_KEYS[key]}. Safe to delete."
+                f"{key}: retired — not read; {RETIRED_PROVIDER_KEYS[key]}. Safe to delete."
             )
             continue
         if key not in known:

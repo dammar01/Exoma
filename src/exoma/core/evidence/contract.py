@@ -860,6 +860,16 @@ _NONE_ITEM = _NoneSentinel()
 # request, not one the agent declared, and it never earns the gap-only exit 0.
 RUNTIME_NO_TEST_ITEM = "runtime: no test requested"
 RUNTIME_GAP_PREFIX = "tests:"
+# The browser pipeline's own gaps (core/evidence/e2e/normalize.py). They keep the
+# `verification_gap` kind, and with it the exit status, but the runtime found them.
+_BROWSER_GAP_PREFIXES = ("e2e:", "e2e preflight:", "e2e run:", "e2e cleanup:", "hybrid review:")
+# Why a verdict is `incomplete`, most serious first; several can hold at once.
+#   contract        the reply broke the [VERIFICATION] contract, so it cannot be judged
+#   no_done_verdict the reviewer did not declare DONE
+#   runtime_gap     the runtime found a gap: tests missing, refused or unfinished, or a
+#                   browser run that did not settle
+#   declared_gap    the reviewer listed something it could not check
+INCOMPLETE_REASONS = ("contract", "no_done_verdict", "runtime_gap", "declared_gap")
 
 _VERIFY_TAG_VALUES = VERIFICATION_TAG_VALUES
 
@@ -1088,8 +1098,23 @@ def validate_verification_contract(content: str) -> dict:
     else:
         verdict = "pass"
 
+    browser_gaps = [item for item in declared_gaps if item.lower().startswith(_BROWSER_GAP_PREFIXES)]
+    holds = {
+        "contract": any(
+            item["kind"] not in ("verification_gap", "runtime_gap") for item in warnings
+        ),
+        "no_done_verdict": declared != "DONE",
+        "runtime_gap": bool(runtime_gaps or browser_gaps),
+        "declared_gap": len(declared_gaps) > len(browser_gaps),
+    }
+
     return {
         "verdict": verdict,
+        "incomplete_reasons": (
+            [reason for reason in INCOMPLETE_REASONS if holds[reason]]
+            if verdict == "incomplete"
+            else []
+        ),
         "declared_verdict": declared,
         "blocking_findings": len(dict.fromkeys(effective_blocking)),
         "checks_run": len(checks),

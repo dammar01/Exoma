@@ -674,6 +674,9 @@ def record_verification(project_root: Path, session_id: str, result: dict, *, ex
         if execution.get("status") == STATUS_IMPLEMENTED else None
     )
     execution.update(verification=verdict, verified_at=verified_at, changed_since_execute=changed)
+    execution.pop("incomplete_reasons", None)
+    if verdict == "incomplete" and meta.get("incomplete_reasons"):
+        execution["incomplete_reasons"] = meta["incomplete_reasons"]
     _write(path, execution)
     if changed and isinstance(result.get("meta"), dict):
         result["meta"]["changed_since_execute"] = changed

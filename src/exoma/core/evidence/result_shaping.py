@@ -1,26 +1,33 @@
 """Shaping a delegated result for its consumer: slimming, previewing, exit codes.
 
 Pure transforms over the result dict — no process state and no singletons, with one
-exception: the two slimming thresholds are read through the main module rather than
-imported by value, because the harness lowers them at runtime to exercise the
-ref_only path against a short fixture. Importing them here by value would freeze the
-defaults, and the test would assert against knobs nothing reads.
+exception: the two slimming thresholds are read from the entry point when one is bound
+(`bind_entry_point`), because the harness lowers them there at runtime to exercise the
+ref_only path against a short fixture.
 """
 
 from pathlib import Path
 import secrets
 
+from exoma.config import settings
 from exoma.config.settings import SLIM_CONTENT_ENV, getenv
 from exoma.core.evidence.contract import validate_verification_contract, verify_exit_status
 from exoma.core.workspace.workspace_paths import WORKFLOW_DIRNAME, atomic_write_json, workflow_paths
 from exoma.utils.redact import redact_value
 
 
-def _main():
-    """The CLI module that owns the singletons; see core/jobs/job_lifecycle.py `_main`."""
-    from exoma import cli
+_entry_point = None
 
-    return cli
+
+def bind_entry_point(module) -> None:
+    """Named by the CLI module on import, so core never imports it back."""
+    global _entry_point
+    _entry_point = module
+
+
+def _threshold(name: str) -> int:
+    """A slimming threshold: the entry point's current value, else the configured default."""
+    return getattr(_entry_point, name, getattr(settings, name))
 
 
 def _finalize_verify_result(command: str, result: dict) -> dict:
@@ -35,6 +42,10 @@ def _finalize_verify_result(command: str, result: dict) -> dict:
 
     assessment = validate_verification_contract(result.get("content") or "")
     meta["verdict"] = assessment["verdict"]
+    # Rewritten on every pass: a gap merged in between two passes changes the reasons.
+    meta.pop("incomplete_reasons", None)
+    if assessment["incomplete_reasons"]:
+        meta["incomplete_reasons"] = assessment["incomplete_reasons"]
     meta["verify_contract"] = assessment
     _merge_contract_warnings(meta, assessment.get("warnings") or [])
     return result
@@ -114,7 +125,7 @@ def _as_ref_only(result: dict) -> dict:
       - content short enough that the preview reclaims nothing worth the loss.
     """
     content = result.get("content")
-    if not isinstance(content, str) or len(content) <= _main().DEFAULT_SLIM_CONTENT_MIN_CHARS:
+    if not isinstance(content, str) or len(content) <= _threshold("DEFAULT_SLIM_CONTENT_MIN_CHARS"):
         return result
     ref = result.get("evidence_ref")
     artifact = str((ref or {}).get("artifact_path") or "") if isinstance(ref, dict) else ""
@@ -124,7 +135,7 @@ def _as_ref_only(result: dict) -> dict:
     return {
         **result,
         "content": (
-            f"{content[:_main().DEFAULT_CONTENT_PREVIEW_CHARS].rstrip()}\n\n"
+            f"{content[:_threshold('DEFAULT_CONTENT_PREVIEW_CHARS')].rstrip()}\n\n"
             f"[content truncated — full evidence at {artifact}]"
         ),
         "meta": {
@@ -241,6 +252,8 @@ def archive_and_pointer_result(
     # caller reading only the pointer sees why, instead of taking `ok` for a pass.
     if isinstance(meta.get("verdict"), str):
         pointer_meta["verdict"] = meta["verdict"]
+        if meta["verdict"] == "incomplete" and meta.get("incomplete_reasons"):
+            pointer_meta["incomplete_reasons"] = meta["incomplete_reasons"]
     if not pointer["ok"]:
         err_type = meta.get("error_type")
         next_action = meta.get("next_action")

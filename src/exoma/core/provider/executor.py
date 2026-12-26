@@ -1,15 +1,13 @@
 import json
 import re
 import time
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from exoma.adapters.contract.base import SecondAgentAdapter
 from exoma.adapters.contract.registry import hint_conflict, resolve_adapter, selected_provider
 from exoma.config.providers import provider_boundary, transport_budget
-from exoma.config.settings import (
-    DEFAULT_TASK_TRUNCATION_HARD_RATIO,
-    DEFAULT_THREAD_INPUT_TOKEN_LIMIT,
-)
+from exoma.config.settings import DEFAULT_TASK_TRUNCATION_HARD_RATIO
 from exoma.core.evidence.contract import (
     FANOUT_DECLINED,
     anchor_cap,
@@ -60,10 +58,13 @@ from exoma.core.evidence.runtime_io import (
 )
 from exoma.core.workspace.session_manager import (
     bind_provider,
+    hold_usage_total,
     provider_thread_meta,
     record_provider_session,
     record_provider_thread_state,
     reset_provider_session,
+    restore_usage_total,
+    take_run_usage,
 )
 from exoma.core.workspace.runtime_lock import (
     acquire_runtime_lock,
@@ -536,6 +537,35 @@ def _apply_provider_usage(meta: dict, usage) -> None:
     meta["token_source"] = token_source_for(usage)
 
 
+@dataclass
+class _ProviderCall:
+    """One provider call in flight, readable even when it raised half way."""
+
+    result: dict | None = None
+    # The reply that failed the contract, kept so it can be archived after a merge.
+    first_reply: str = ""
+    # `continuation_*` meta; empty when no continuation was needed.
+    continuation: dict = field(default_factory=dict)
+
+
+@dataclass
+class _CallContext:
+    """What a public command hands its delegated call, gathered before the prompt is built."""
+
+    task: str
+    fanout: bool
+    graph_leads: dict | None
+    known_facts: list[str] | None
+    known_knowledge: list[dict] | None
+    # Fact lifecycle counts, read and ingest side: the usage row says how many facts were
+    # offered, served, refused and learned.
+    fact_stats: dict
+    evidence_context: dict
+    state_before: dict | None
+    files_before: dict | None
+    prior_evidence: list[dict]
+
+
 class Executor:
     def __init__(
         self,
@@ -814,6 +844,50 @@ class Executor:
         return self.adapter.run(prompt, session, model, work_dir)
 
     @staticmethod
+    def _hold_total(session: dict, provider: str | None, session_manager) -> dict | None:
+        """The thread total the coming run is charged against, off the record until it ends."""
+        hold = getattr(session_manager, "hold_usage_total", None)
+        return hold(session, provider) if hold is not None else hold_usage_total(session, provider)
+
+    def _charge_run(
+        self, session: dict, provider: str | None, session_manager, held: dict | None
+    ) -> None:
+        """Replace a thread's running total on the adapter's meta with this run's own spend.
+
+        Only for an adapter that marks its usage with `usage_thread_id` (codex). Called
+        after every run and before its snapshot, so a continuation is charged against the
+        total its first call left. `held` is what `_hold_total` took before the run; it goes
+        back on record only when no provider was started. Not for a run that raised: that one
+        may have spent tokens, and never gets here. Instrumentation: a session file that
+        cannot be written must not cost the answer.
+        """
+        meta = getattr(self.adapter, "last_call_meta", None)
+        if not isinstance(meta, dict) or "usage_thread_id" not in meta:
+            if held is not None and not self._reached_a_provider(meta or {}):
+                try:
+                    restore = getattr(session_manager, "restore_usage_total", restore_usage_total)
+                    restore(session, provider, held)
+                except OSError:
+                    pass
+            return
+        restore_usage_total(session, provider, held)
+        taken = {
+            "thread_id": meta["usage_thread_id"],
+            "fresh": meta.get("resumed") is False or meta.get("thread_changed") is True,
+            "usage": meta.get("provider_usage"),
+        }
+        # Computed on the dict first: a failed save must not turn a total into a spend.
+        meta["provider_usage"] = None
+        try:
+            take = getattr(session_manager, "take_run_usage", None)
+            if take is not None:
+                meta["provider_usage"] = take(session, provider, **taken)
+            else:
+                meta["provider_usage"] = take_run_usage(session, provider, **taken)
+        except OSError:
+            pass
+
+    @staticmethod
     def _reached_a_provider(adapter_meta: dict) -> bool:
         """Whether this invocation actually spawned a provider subprocess.
 
@@ -980,7 +1054,17 @@ class Executor:
                     # caller receives.
                     assessment = validate_verification_contract(result.get("content") or "")
                     measured = dict(result)
-                    measured["meta"] = {**meta, "verdict": assessment["verdict"]}
+                    measured["meta"] = {
+                        **meta,
+                        "verdict": assessment["verdict"],
+                        "incomplete_reasons": assessment["incomplete_reasons"],
+                    }
+                elif meta.get("verdict") == "incomplete" and meta.get("mode") != "quick":
+                    # A browser run arrives with its verdict already combined; only the
+                    # reasons are still missing, and that verdict is not second-guessed.
+                    assessment = validate_verification_contract(result.get("content") or "")
+                    measured = dict(result)
+                    measured["meta"] = {**meta, "incomplete_reasons": assessment["incomplete_reasons"]}
             # The chain hop that makes plan/execute/verify one measurable task: a plan
             # records its derived id as the session's active chain, and the commands
             # that act on that plan adopt it instead of deriving their own. Everything
@@ -1064,6 +1148,7 @@ class Executor:
                 if index != last:
                     row_meta = dict(measured.get("meta") or {})
                     row_meta.pop("verdict", None)
+                    row_meta.pop("incomplete_reasons", None)
                     row_meta.pop("redactions", None)
                     # The browser's own time and the runtime's tests belong to the command, once.
                     row_meta.pop("e2e", None)
@@ -1419,104 +1504,18 @@ class Executor:
         # anything is spent. codex and agy report their id mid-stream, after the work has
         # started; a write that failed there used to vanish inside the adapter, leaving a
         # paid-for call with no thread to resume or continue.
-        ensure_writable = getattr(session_manager, "ensure_writable", None)
-        if ensure_writable is not None:
-            try:
-                ensure_writable(session)
-            except Exception as exc:  # noqa: BLE001 — becomes a named error, not a crash
-                return make_error(
-                    "session_capture_failed",
-                    "session record is not writable; the provider thread id could not be kept",
-                    next_action=(
-                        "Check write access to .workflow/data/sessions and that no other "
-                        "process holds the session file, then retry; the delegated task "
-                        "was not started."
-                    ),
-                    meta={"error": f"{type(exc).__name__}: {exc}"},
-                )
+        unwritable = self._session_write_refusal(session, session_manager)
+        if unwritable is not None:
+            return unwritable
 
-        # Late binding: until here the adapter could only be the import-time default.
-        self.adapter = self._adapter_for(project_root)
-        # `or` rather than a dict default: the route always carries both keys, and a null
-        # value means "this provider has none" — not "fall back to another provider's".
-        self.adapter.command = route.get("provider_command") or getattr(
-            self.adapter, "command", None
-        )
-        self.adapter.agent = route.get("provider_agent") or getattr(
-            self.adapter, "agent", None
-        )
-        # Plain assignment, no `or` chain: None here means "send no effort flag", and
-        # inheriting the adapter's import-time value would make a config that cleared
-        # `effort` keep sending the one it just removed.
-        self.adapter.effort = route.get("effort")
-        self.adapter.timeout_seconds = route.get(
-            "timeout_seconds", getattr(self.adapter, "timeout_seconds", 0)
-        )
-        self.adapter.no_timeout = (
-            self.adapter.timeout_seconds is None or self.adapter.timeout_seconds <= 0
-        )
-        if route.get("bootstrap_timeout_seconds") is not None:
-            self.adapter.bootstrap_timeout_seconds = route["bootstrap_timeout_seconds"]
-        if route.get("poll_interval_seconds") is not None:
-            self.adapter.poll_interval = route["poll_interval_seconds"]
-        # Only the adapter's poll loop can emit liveness while opencode blocks.
-        self.adapter.on_progress = on_progress
-        self.adapter.diagnostic_dir = handoff["paths"]["logs_dir"] / handoff["meta"]["prompt_id"]
+        self._bind_adapter(route, project_root, on_progress, handoff)
 
-        # Resume only a thread the selected provider issued. Bound here, after late adapter
-        # binding and before the session is copied for the adapter, because this is the
-        # first point that knows which provider the call goes to.
-        if session_manager is not None:
-            # The preflight above proved the record writable a moment ago; a write that
-            # fails here anyway is the same named failure, with the task still not started,
-            # never a raw exception out of the executor.
-            try:
-                session_manager.bind_provider(session, route.get("provider"))
-            except OSError as exc:
-                self.adapter.on_progress = None
-                return make_error(
-                    "session_capture_failed",
-                    "session record could not be bound to the selected provider",
-                    next_action=(
-                        "Check write access to .workflow/data/sessions and that no other "
-                        "process holds the session file, then retry; the delegated task "
-                        "was not started."
-                    ),
-                    meta={"error": f"{type(exc).__name__}: {exc}"},
-                )
-        else:
-            bind_provider(session, route.get("provider"))
+        unbound = self._bind_thread(session, route, session_manager)
+        if unbound is not None:
+            return unbound
 
-        thread_reset_reason: str | None = None
         provider_name = route.get("provider")
-        if session.get("provider_session_id"):
-            tmeta = provider_thread_meta(session, provider_name)
-            token_limit = DEFAULT_THREAD_INPUT_TOKEN_LIMIT
-            if not self._router_override:
-                try:
-                    from exoma.config.settings import load_provider_config_for
-
-                    raw_limit = load_provider_config_for(project_root).get(
-                        "thread_input_token_limit"
-                    )
-                    if isinstance(raw_limit, int) and raw_limit >= 0:
-                        token_limit = raw_limit
-                except Exception:
-                    pass
-            if tmeta.get("degraded"):
-                thread_reset_reason = f"prior_degraded:{tmeta.get('degraded_reason') or 'low_confidence'}"
-            elif token_limit > 0 and int(tmeta.get("last_input_tokens") or 0) >= token_limit:
-                thread_reset_reason = "input_token_limit"
-            if thread_reset_reason:
-                if session_manager is not None:
-                    try:
-                        session_manager.reset_provider_session(
-                            session, provider_name, thread_reset_reason
-                        )
-                    except OSError:
-                        reset_provider_session(session, provider_name, thread_reset_reason)
-                else:
-                    reset_provider_session(session, provider_name, thread_reset_reason)
+        thread_reset_reason = self._drop_degraded_thread(session, provider_name, session_manager)
 
         adapter_session = dict(session)
         adapter_session["session_id"] = session_id
@@ -1552,92 +1551,12 @@ class Executor:
             self.adapter.last_call_meta = {}
         except Exception:
             pass
-        continuation_meta: dict = {}
-        # Held across the continuation so the reply that failed the contract can be
-        # archived even when the merge discards it.
-        first_reply = ""
+        call = _ProviderCall()
         try:
-            result = self._adapter_run(
-                prompt,
-                adapter_session,
-                route.get("model"),
-                work_dir,
+            self._call_provider(
+                call, route, command, prompt, session, adapter_session, session_manager,
+                project_root, work_dir,
             )
-            result, _ = _sanitize_result(result)
-            self._snapshot_invocation(prompt, result)
-
-            # One bounded continuation. A reply that never reached its contract is not the
-            # same failure as a refusal or a dead call: the session is alive and holding the
-            # work, so asking for the missing block costs one call and saves the whole read.
-            # Strictly once — a second agent that cannot produce the contract twice will not
-            # produce it on the tenth try, and a loop here would spend quota discovering that.
-            gap = _contract_gap(command, route.get("role"), result, project_root=project_root)
-            if gap:
-                first_reply = result.get("content") or ""
-                continuation_meta = {
-                    "continuation_reason": gap["reason"],
-                    "continuation_missing": gap["missing"],
-                    "continuation_attempts": 0,
-                    "continuation_recovered": False,
-                }
-                # Without a captured provider session the follow-up would open a NEW thread,
-                # which has none of the work and would simply answer from nothing.
-                if adapter_session.get("provider_session_id"):
-                    continuation_meta["continuation_attempts"] = 1
-                    continuation_text = _continuation_prompt(command, gap)
-                    retry = self._adapter_run(
-                        continuation_text,
-                        adapter_session,
-                        route.get("model"),
-                        work_dir,
-                    )
-                    retry, _ = _sanitize_result(retry)
-                    # Snapshotted whether or not the retry is kept. A follow-up that failed
-                    # the contract still spent its tokens, and a stream that only records
-                    # the attempts that worked reports the cheap half of the bill.
-                    self._snapshot_invocation(continuation_text, retry)
-                    if retry.get("ok"):
-                        merged = {
-                            **retry,
-                            "content": _merge_continuation(
-                                result.get("content"),
-                                retry.get("content"),
-                                complete_task=bool(gap.get("complete_task")),
-                            ),
-                        }
-                        # A merge that came back as the follow-up alone (a full re-send)
-                        # holds nothing of the first reply, and must not be reported as
-                        # carrying both halves.
-                        # Compared by line, so the merge's own re-spacing does not count.
-                        retry_lines = {
-                            line.strip()
-                            for line in (retry.get("content") or "").splitlines()
-                            if line.strip()
-                        }
-                        holds_first = any(
-                            line.strip() and line.strip() not in retry_lines
-                            for line in (merged.get("content") or "").splitlines()
-                        )
-                        # Prefer the merge: it carries both halves. Fall back to the
-                        # follow-up alone only if the join itself reads as damaged, so a
-                        # malformed first reply can never block a recovery that worked.
-                        for candidate, joined in ((merged, True), (retry, False)):
-                            if _contract_gap(
-                                command, route.get("role"), candidate, project_root=project_root
-                            ):
-                                continue
-                            continuation_meta["continuation_recovered"] = True
-                            continuation_meta["continuation_first_reply_chars"] = len(
-                                result.get("content") or ""
-                            )
-                            continuation_meta["continuation_merged"] = joined and holds_first
-                            result = candidate
-                            break
-                else:
-                    continuation_meta["continuation_skipped"] = (
-                        "no provider_session_id captured — a follow-up would start an "
-                        "empty thread instead of continuing this one"
-                    )
         finally:
             self.adapter.on_progress = None
             if session_callback_bound:
@@ -1649,99 +1568,12 @@ class Executor:
             # raised — a non-dict handoff meta, a redaction failure, a write error outside
             # write_call_meta's own I/O guard — REPLACED the provider's result or its real
             # exception. Telemetry may be lost; the answer and the original error may not.
-            call_meta_error = None
-            try:
-                # Archive exit, duration, kill, and stderr metadata for failure diagnosis,
-                # plus minimal cost telemetry. Char counts are exact; token counts are
-                # rough len/4 estimates and are labelled token_source=estimated so they are
-                # never confused with provider-reported actuals (those would land in
-                # actual_input_tokens/actual_output_tokens with token_source=provider).
-                _result = locals().get("result")
-                _content = _result.get("content") if isinstance(_result, dict) else None
-                _prompt_chars = len(prompt)
-                _resp_chars = len(_content) if isinstance(_content, str) else None
-                _adapter_meta = getattr(self.adapter, "last_call_meta", None) or {}
-                if not self._reached_a_provider(_adapter_meta) and self._call_metas:
-                    # The LAST invocation reached no provider — a continuation refused before
-                    # Popen is the case — but an earlier one did, and its numbers are the only
-                    # measurement this command has. Reading the cleared attribute here would
-                    # write `token_source: estimated` over a call that was actually counted,
-                    # which is a silent downgrade: the row still looks like a row.
-                    _adapter_meta = self._call_metas[-1].get("adapter_meta") or {}
-                # The snapshot carries the version stamp; the live attribute does not, and a
-                # single-invocation command is described by this row alone. Stamped on a copy,
-                # never on the adapter's own dict, and never at the cost of the row.
-                _adapter_meta = dict(_adapter_meta)
-                if self._reached_a_provider(_adapter_meta):
-                    try:
-                        self._stamp_provider_version(_adapter_meta)
-                    except Exception:
-                        pass
-                adapter_meta, meta_redactions = redact_value(
-                    _without_raw_args(_adapter_meta)
-                )
-                if not isinstance(adapter_meta, dict):
-                    adapter_meta = {}
-                call_meta = {
-                    "command": command,
-                    "role": route.get("role"),
-                    "model": route.get("model"),
-                    "timeout_seconds": self.adapter.timeout_seconds,
-                    # The effort this adapter passed; None is the provider's own default,
-                    # whatever that is configured to outside this runtime.
-                    "effort": getattr(self.adapter, "effort", None),
-                    "prompt_chars": _prompt_chars,
-                    "response_chars": _resp_chars,
-                    "estimated_input_tokens": _prompt_chars // 4,
-                    "estimated_output_tokens": (
-                        _resp_chars // 4 if _resp_chars is not None else None
-                    ),
-                    "token_source": "estimated",
-                    **self._config_provenance(project_root),
-                    **prompt_meta,
-                    **adapter_meta,
-                    **continuation_meta,
-                }
-                call_meta, persisted_meta_redactions = redact_value(call_meta)
-                _attach_redactions(
-                    call_meta, [*meta_redactions, *persisted_meta_redactions]
-                )
-                call_meta["prompt_id"] = handoff.get("meta", {}).get("prompt_id")
-                # Applied after the literal above, not inside it: `**adapter_meta` merges the
-                # adapter's own keys last, so a token_source written earlier would be decided
-                # by merge order rather than by what was actually measured.
-                _apply_provider_usage(call_meta, adapter_meta.get("provider_usage"))
-                # Same reason, and the field usage rows were missing entirely: the route knows
-                # which provider was picked, but nothing carried the name down, so every row
-                # in the stream said `provider: null`. That is readable while one provider is
-                # measured and the rest are not — a report can then show both `provider` and
-                # `estimated` in `token_source` without being able to say which provider is
-                # which half.
-                call_meta["provider"] = route.get("provider")
-                call_meta["provider_command"] = route.get("provider_command")
-                call_meta["provider_boundary"] = provider_boundary(route.get("provider"))
-                if self._served_facts is not None:
-                    call_meta["served_facts"] = self._served_facts
-                self._last_call_meta = call_meta
-                # `_call_metas` deliberately keeps the RAW snapshots here. Expansion happens
-                # once, in `_record_usage`; expanding into the same attribute would feed the
-                # expansion its own output on the second pass and blank every count in it.
-                write_call_meta(
-                    project_root,
-                    handoff.get("meta", {}).get("prompt_id"),
-                    session_id,
-                    call_meta,
-                )
-            except Exception as telemetry_exc:  # noqa: BLE001 — recorded, never raised
-                call_meta_error = f"{type(telemetry_exc).__name__}: {telemetry_exc}"
-                # Never leave the previous call's meta standing in for this one.
-                self._last_call_meta = {
-                    "command": command,
-                    "role": route.get("role"),
-                    "provider": route.get("provider"),
-                    "call_meta_error": call_meta_error,
-                }
+            call_meta_error = self._archive_call_meta(
+                call, route, command, prompt, prompt_meta, session_id, project_root, handoff
+            )
 
+        result = call.result
+        continuation_meta = call.continuation
         if call_meta_error:
             result.setdefault("meta", {})["call_meta_error"] = call_meta_error
         if continuation_meta:
@@ -1762,11 +1594,354 @@ class Executor:
         # what a later diagnosis has to read.
         write_first_reply(
             project_root,
-            first_reply,
+            call.first_reply,
             prompt_id=handoff.get("meta", {}).get("prompt_id"),
             session_id=session_id,
         )
 
+        self._save_thread_id(result, session, adapter_session, unsaved_session, session_manager)
+        # On the result, not only in the archive: the reader deciding how far to trust this
+        # evidence — or whether to look at `git status` — is the main agent, not doctor.
+        boundary = provider_boundary(route.get("provider")) if route.get("provider") else None
+        if boundary is not None:
+            result.setdefault("meta", {})["provider_boundary"] = boundary
+        if boundary is not None and boundary["writes"] == "unbounded":
+            result["meta"]["provider_write_warning"] = (
+                f"{route.get('provider')} can write to the project; nothing stopped it, "
+                "the working-tree guard only detects a write after the fact"
+            )
+
+        redactions = (result.get("meta") or {}).get("redactions")
+        self._audit_redactions(
+            project_root, session_id, command, redactions or []
+        )
+
+        if not result.get("ok"):
+            return record_failed(
+                result, project_root, command, task, session_id
+            )
+
+        refused = self._non_evidence_error(command, route, result, continuation_meta)
+        if refused is not None:
+            # Recorded despite the adapter having succeeded: the provider ran, the tokens
+            # are spent, and it is this guard rather than the provider that judged the
+            # reply unusable. A row omitted here bills nothing for the most wasteful
+            # outcome there is — a full call whose answer is thrown away.
+            return record_failed(refused, project_root, command, task, session_id)
+        return result
+
+    @staticmethod
+    def _session_write_refusal(session: dict, session_manager) -> dict | None:
+        """The named error for a session record that cannot take the thread id, else None."""
+        ensure_writable = getattr(session_manager, "ensure_writable", None)
+        if ensure_writable is not None:
+            try:
+                ensure_writable(session)
+            except Exception as exc:  # noqa: BLE001 — becomes a named error, not a crash
+                return make_error(
+                    "session_capture_failed",
+                    "session record is not writable; the provider thread id could not be kept",
+                    next_action=(
+                        "Check write access to .workflow/data/sessions and that no other "
+                        "process holds the session file, then retry; the delegated task "
+                        "was not started."
+                    ),
+                    meta={"error": f"{type(exc).__name__}: {exc}"},
+                )
+        return None
+
+    def _bind_adapter(self, route: dict, project_root: Path, on_progress, handoff: dict) -> None:
+        """Point the adapter at the selected provider, with this call's knobs."""
+        # Late binding: until here the adapter could only be the import-time default.
+        self.adapter = self._adapter_for(project_root)
+        # `or` rather than a dict default: the route always carries both keys, and a null
+        # value means "this provider has none" — not "fall back to another provider's".
+        self.adapter.command = route.get("provider_command") or getattr(
+            self.adapter, "command", None
+        )
+        self.adapter.agent = route.get("provider_agent") or getattr(
+            self.adapter, "agent", None
+        )
+        # Plain assignment, no `or` chain: None here means "send no effort flag", and
+        # inheriting the adapter's import-time value would make a config that cleared
+        # `effort` keep sending the one it just removed.
+        self.adapter.effort = route.get("effort")
+        self.adapter.timeout_seconds = route.get(
+            "timeout_seconds", getattr(self.adapter, "timeout_seconds", 0)
+        )
+        self.adapter.no_timeout = (
+            self.adapter.timeout_seconds is None or self.adapter.timeout_seconds <= 0
+        )
+        if route.get("bootstrap_timeout_seconds") is not None:
+            self.adapter.bootstrap_timeout_seconds = route["bootstrap_timeout_seconds"]
+        if route.get("poll_interval_seconds") is not None:
+            self.adapter.poll_interval = route["poll_interval_seconds"]
+        # Only the adapter's poll loop can emit liveness while opencode blocks.
+        self.adapter.on_progress = on_progress
+        self.adapter.diagnostic_dir = handoff["paths"]["logs_dir"] / handoff["meta"]["prompt_id"]
+
+    def _bind_thread(self, session: dict, route: dict, session_manager) -> dict | None:
+        """Select the provider's own thread on the session; the named error if that fails."""
+        # Resume only a thread the selected provider issued. Bound here, after late adapter
+        # binding and before the session is copied for the adapter, because this is the
+        # first point that knows which provider the call goes to.
+        if session_manager is not None:
+            # The preflight above proved the record writable a moment ago; a write that
+            # fails here anyway is the same named failure, with the task still not started,
+            # never a raw exception out of the executor.
+            try:
+                session_manager.bind_provider(session, route.get("provider"))
+            except OSError as exc:
+                self.adapter.on_progress = None
+                return make_error(
+                    "session_capture_failed",
+                    "session record could not be bound to the selected provider",
+                    next_action=(
+                        "Check write access to .workflow/data/sessions and that no other "
+                        "process holds the session file, then retry; the delegated task "
+                        "was not started."
+                    ),
+                    meta={"error": f"{type(exc).__name__}: {exc}"},
+                )
+        else:
+            bind_provider(session, route.get("provider"))
+        return None
+
+    @staticmethod
+    def _drop_degraded_thread(session: dict, provider_name: str | None, session_manager) -> str | None:
+        """Forget a thread whose last answer was damaged; the reason when it was dropped."""
+        thread_reset_reason: str | None = None
+        if session.get("provider_session_id"):
+            tmeta = provider_thread_meta(session, provider_name)
+            if tmeta.get("degraded"):
+                thread_reset_reason = f"prior_degraded:{tmeta.get('degraded_reason') or 'low_confidence'}"
+                if session_manager is not None:
+                    try:
+                        session_manager.reset_provider_session(
+                            session, provider_name, thread_reset_reason
+                        )
+                    except OSError:
+                        reset_provider_session(session, provider_name, thread_reset_reason)
+                else:
+                    reset_provider_session(session, provider_name, thread_reset_reason)
+        return thread_reset_reason
+
+    def _call_provider(
+        self,
+        call: "_ProviderCall",
+        route: dict,
+        command: str,
+        prompt: str,
+        session: dict,
+        adapter_session: dict,
+        session_manager,
+        project_root: Path,
+        work_dir: str | None,
+    ) -> None:
+        """Run the provider, and once more in the same thread when the contract is missing.
+
+        Fills `call` as it goes instead of returning: a continuation that raises must leave
+        the first reply where the caller's telemetry can still read it.
+        """
+        provider = route.get("provider")
+        held = self._hold_total(session, provider, session_manager)
+        result = self._adapter_run(
+            prompt,
+            adapter_session,
+            route.get("model"),
+            work_dir,
+        )
+        result, _ = _sanitize_result(result)
+        call.result = result
+        self._charge_run(session, provider, session_manager, held)
+        self._snapshot_invocation(prompt, result)
+
+        # One bounded continuation. A reply that never reached its contract is not the
+        # same failure as a refusal or a dead call: the session is alive and holding the
+        # work, so asking for the missing block costs one call and saves the whole read.
+        # Strictly once — a second agent that cannot produce the contract twice will not
+        # produce it on the tenth try, and a loop here would spend quota discovering that.
+        gap = _contract_gap(command, route.get("role"), result, project_root=project_root)
+        if gap:
+            call.first_reply = result.get("content") or ""
+            call.continuation = continuation_meta = {
+                "continuation_reason": gap["reason"],
+                "continuation_missing": gap["missing"],
+                "continuation_attempts": 0,
+                "continuation_recovered": False,
+            }
+            # Without a captured provider session the follow-up would open a NEW thread,
+            # which has none of the work and would simply answer from nothing.
+            if adapter_session.get("provider_session_id"):
+                continuation_meta["continuation_attempts"] = 1
+                continuation_text = _continuation_prompt(command, gap)
+                held = self._hold_total(session, provider, session_manager)
+                retry = self._adapter_run(
+                    continuation_text,
+                    adapter_session,
+                    route.get("model"),
+                    work_dir,
+                )
+                retry, _ = _sanitize_result(retry)
+                self._charge_run(session, provider, session_manager, held)
+                # Snapshotted whether or not the retry is kept. A follow-up that failed
+                # the contract still spent its tokens, and a stream that only records
+                # the attempts that worked reports the cheap half of the bill.
+                self._snapshot_invocation(continuation_text, retry)
+                if retry.get("ok"):
+                    merged = {
+                        **retry,
+                        "content": _merge_continuation(
+                            result.get("content"),
+                            retry.get("content"),
+                            complete_task=bool(gap.get("complete_task")),
+                        ),
+                    }
+                    # A merge that came back as the follow-up alone (a full re-send)
+                    # holds nothing of the first reply, and must not be reported as
+                    # carrying both halves.
+                    # Compared by line, so the merge's own re-spacing does not count.
+                    retry_lines = {
+                        line.strip()
+                        for line in (retry.get("content") or "").splitlines()
+                        if line.strip()
+                    }
+                    holds_first = any(
+                        line.strip() and line.strip() not in retry_lines
+                        for line in (merged.get("content") or "").splitlines()
+                    )
+                    # Prefer the merge: it carries both halves. Fall back to the
+                    # follow-up alone only if the join itself reads as damaged, so a
+                    # malformed first reply can never block a recovery that worked.
+                    for candidate, joined in ((merged, True), (retry, False)):
+                        if _contract_gap(
+                            command, route.get("role"), candidate, project_root=project_root
+                        ):
+                            continue
+                        continuation_meta["continuation_recovered"] = True
+                        continuation_meta["continuation_first_reply_chars"] = len(
+                            result.get("content") or ""
+                        )
+                        continuation_meta["continuation_merged"] = joined and holds_first
+                        call.result = candidate
+                        break
+            else:
+                continuation_meta["continuation_skipped"] = (
+                    "no provider_session_id captured — a follow-up would start an "
+                    "empty thread instead of continuing this one"
+                )
+
+    def _archive_call_meta(
+        self,
+        call: "_ProviderCall",
+        route: dict,
+        command: str,
+        prompt: str,
+        prompt_meta: dict,
+        session_id: str,
+        project_root: Path,
+        handoff: dict,
+    ) -> str | None:
+        """Write the call meta and keep it for the usage row. Returns the error, never raises."""
+        call_meta_error = None
+        try:
+            # Archive exit, duration, kill, and stderr metadata for failure diagnosis,
+            # plus minimal cost telemetry. Char counts are exact; token counts are
+            # rough len/4 estimates and are labelled token_source=estimated so they are
+            # never confused with provider-reported actuals (those would land in
+            # actual_input_tokens/actual_output_tokens with token_source=provider).
+            _result = call.result
+            _content = _result.get("content") if isinstance(_result, dict) else None
+            _prompt_chars = len(prompt)
+            _resp_chars = len(_content) if isinstance(_content, str) else None
+            _adapter_meta = getattr(self.adapter, "last_call_meta", None) or {}
+            if not self._reached_a_provider(_adapter_meta) and self._call_metas:
+                # The LAST invocation reached no provider — a continuation refused before
+                # Popen is the case — but an earlier one did, and its numbers are the only
+                # measurement this command has. Reading the cleared attribute here would
+                # write `token_source: estimated` over a call that was actually counted,
+                # which is a silent downgrade: the row still looks like a row.
+                _adapter_meta = self._call_metas[-1].get("adapter_meta") or {}
+            # The snapshot carries the version stamp; the live attribute does not, and a
+            # single-invocation command is described by this row alone. Stamped on a copy,
+            # never on the adapter's own dict, and never at the cost of the row.
+            _adapter_meta = dict(_adapter_meta)
+            if self._reached_a_provider(_adapter_meta):
+                try:
+                    self._stamp_provider_version(_adapter_meta)
+                except Exception:
+                    pass
+            adapter_meta, meta_redactions = redact_value(
+                _without_raw_args(_adapter_meta)
+            )
+            if not isinstance(adapter_meta, dict):
+                adapter_meta = {}
+            call_meta = {
+                "command": command,
+                "role": route.get("role"),
+                "model": route.get("model"),
+                "timeout_seconds": self.adapter.timeout_seconds,
+                # The effort this adapter passed; None is the provider's own default,
+                # whatever that is configured to outside this runtime.
+                "effort": getattr(self.adapter, "effort", None),
+                "prompt_chars": _prompt_chars,
+                "response_chars": _resp_chars,
+                "estimated_input_tokens": _prompt_chars // 4,
+                "estimated_output_tokens": (
+                    _resp_chars // 4 if _resp_chars is not None else None
+                ),
+                "token_source": "estimated",
+                **self._config_provenance(project_root),
+                **prompt_meta,
+                **adapter_meta,
+                **call.continuation,
+            }
+            call_meta, persisted_meta_redactions = redact_value(call_meta)
+            _attach_redactions(
+                call_meta, [*meta_redactions, *persisted_meta_redactions]
+            )
+            call_meta["prompt_id"] = handoff.get("meta", {}).get("prompt_id")
+            # Applied after the literal above, not inside it: `**adapter_meta` merges the
+            # adapter's own keys last, so a token_source written earlier would be decided
+            # by merge order rather than by what was actually measured.
+            _apply_provider_usage(call_meta, adapter_meta.get("provider_usage"))
+            # Same reason, and the field usage rows were missing entirely: the route knows
+            # which provider was picked, but nothing carried the name down, so every row
+            # in the stream said `provider: null`. That is readable while one provider is
+            # measured and the rest are not — a report can then show both `provider` and
+            # `estimated` in `token_source` without being able to say which provider is
+            # which half.
+            call_meta["provider"] = route.get("provider")
+            call_meta["provider_command"] = route.get("provider_command")
+            call_meta["provider_boundary"] = provider_boundary(route.get("provider"))
+            if self._served_facts is not None:
+                call_meta["served_facts"] = self._served_facts
+            self._last_call_meta = call_meta
+            # `_call_metas` deliberately keeps the RAW snapshots here. Expansion happens
+            # once, in `_record_usage`; expanding into the same attribute would feed the
+            # expansion its own output on the second pass and blank every count in it.
+            write_call_meta(
+                project_root,
+                handoff.get("meta", {}).get("prompt_id"),
+                session_id,
+                call_meta,
+            )
+        except Exception as telemetry_exc:  # noqa: BLE001 — recorded, never raised
+            call_meta_error = f"{type(telemetry_exc).__name__}: {telemetry_exc}"
+            # Never leave the previous call's meta standing in for this one.
+            self._last_call_meta = {
+                "command": command,
+                "role": route.get("role"),
+                "provider": route.get("provider"),
+                "call_meta_error": call_meta_error,
+            }
+        return call_meta_error
+
+    @staticmethod
+    def _save_thread_id(
+        result: dict, session: dict, adapter_session: dict, unsaved_session: dict, session_manager
+    ) -> None:
+        """Store a thread id the live callback did not; name the loss when that fails too."""
         provider_session_id = result.get("meta", {}).get(
             "provider_session_id"
         ) or adapter_session.get("provider_session_id") or session.get(
@@ -1796,27 +1971,12 @@ class Executor:
             meta = result.setdefault("meta", {})
             meta["session_persisted"] = False
             meta["session_persist_error"] = unsaved_session.get("error")
-        # On the result, not only in the archive: the reader deciding how far to trust this
-        # evidence — or whether to look at `git status` — is the main agent, not doctor.
-        boundary = provider_boundary(route.get("provider")) if route.get("provider") else None
-        if boundary is not None:
-            result.setdefault("meta", {})["provider_boundary"] = boundary
-        if boundary is not None and boundary["writes"] == "unbounded":
-            result["meta"]["provider_write_warning"] = (
-                f"{route.get('provider')} can write to the project; nothing stopped it, "
-                "the working-tree guard only detects a write after the fact"
-            )
 
-        redactions = (result.get("meta") or {}).get("redactions")
-        self._audit_redactions(
-            project_root, session_id, command, redactions or []
-        )
-
-        if not result.get("ok"):
-            return record_failed(
-                result, project_root, command, task, session_id
-            )
-
+    @staticmethod
+    def _non_evidence_error(
+        command: str, route: dict, result: dict, continuation_meta: dict
+    ) -> dict | None:
+        """The `invalid_evidence` error for a menu, refusal or question; None for an answer."""
         # Verify sits in the `verification` role alongside init/doctor/submit, which have no
         # second_agent reply to judge — hence the command check rather than a role check.
         # Without this, a menu or a refusal returned for /.verify skipped the guard entirely
@@ -1840,22 +2000,12 @@ class Executor:
                 detail += (
                     f"; no continuation was possible ({continuation_meta['continuation_skipped']})"
                 )
-            # Recorded despite the adapter having succeeded: the provider ran, the tokens
-            # are spent, and it is this guard rather than the provider that judged the
-            # reply unusable. A row omitted here bills nothing for the most wasteful
-            # outcome there is — a full call whose answer is thrown away.
-            return record_failed(
-                make_error(
-                    "invalid_evidence",
-                    detail,
-                    next_action="STOP. Warn user [PROXY FAILED]. Do NOT auto-fallback. Ask user: retry or /.local? (yes/no).",
-                    meta=verify_meta,
-                    raw_preview=(result.get("content") or "")[:240],
-                ),
-                project_root,
-                command,
-                task,
-                session_id,
+            return make_error(
+                "invalid_evidence",
+                detail,
+                next_action="STOP. Warn user [PROXY FAILED]. Do NOT auto-fallback. Ask user: retry or /.local? (yes/no).",
+                meta=verify_meta,
+                raw_preview=(result.get("content") or "")[:240],
             )
 
         if route["role"] in ("exploration", "reasoning"):
@@ -1876,20 +2026,14 @@ class Executor:
                     detail += (
                         f"; no continuation was possible ({continuation_meta['continuation_skipped']})"
                     )
-                return record_failed(
-                    make_error(
-                        "invalid_evidence",
-                        detail,
-                        next_action="STOP. Warn user [PROXY FAILED]. Do NOT auto-fallback. Ask user: retry or /.local? (yes/no).",
-                        meta=result.get("meta", {}),
-                        raw_preview=(result.get("content") or "")[:240],
-                    ),
-                    project_root,
-                    command,
-                    task,
-                    session_id,
+                return make_error(
+                    "invalid_evidence",
+                    detail,
+                    next_action="STOP. Warn user [PROXY FAILED]. Do NOT auto-fallback. Ask user: retry or /.local? (yes/no).",
+                    meta=result.get("meta", {}),
+                    raw_preview=(result.get("content") or "")[:240],
                 )
-        return result
+        return None
 
     def _build_delegated_prompt(
         self,
@@ -2029,22 +2173,8 @@ class Executor:
         finally:
             current.finish(project_root, session_id, result)
 
-    def _execute(
-        self,
-        command: str,
-        task: str,
-        session: dict,
-        work_dir: str | None = None,
-        model: str | None = None,
-        on_progress=None,
-        allow_reuse: bool = True,
-        session_manager=None,
-        workflow_session_id: str | None = None,
-        *,
-        _runtime_lock: dict | None = None,
-        _resolved_route: dict | None = None,
-    ) -> dict:
-        normalized_command = command.strip().lower()
+    def _begin_call(self) -> None:
+        """Forget what the previous command measured; one Executor serves many."""
         self._last_call_meta = None
         self._call_metas = []
         self._served_facts = None
@@ -2059,185 +2189,101 @@ class Executor:
         self._reuse_outcome = None
         self._graph_status = None
         self._graph_ms = None
-        provider_session_id = session["session_id"]
-        session_id = str(workflow_session_id or provider_session_id)
-        effective_session_manager = (
-            session_manager if session_manager is not None else self.session_manager
-        )
-        project_root = detect_project_root(work_dir)
 
-        # No secret-path preflight here any more. It scanned the TASK TEXT, so it blocked
-        # talking about a file rather than reading one — an audit that named `.env` in its
-        # instructions was rejected while nothing stopped a run that never mentioned it.
-        # The boundary now sits where it can be enforced: opencode `permission.read`/`grep`
-        # deny rules, shipped in the project's opencode.json, which act on the actual tool
-        # call. See _bundle/config/providers/opencode/opencode.project.json.
-        mode = verify_mode(project_root) if normalized_command == "verify" else None
-        if mode == "syntax":
-            result = quick_verify.run(project_root, session_id)
-            result["meta"]["verify_mode"] = mode
-            result["meta"]["command"] = normalized_command
-            return _sanitize_result(result)[0]
-
-        if normalized_command in ("explore", "plan", "analyze", "verify"):
-            bad_attachments = find_unreadable_attachments(project_root, task)
-            binary = [item for item in bad_attachments if item["reason"] == "binary_attachment"]
-            if binary:
-                names = ", ".join(item["path"] for item in binary[:3])
-                return make_error(
-                    "unreadable_attachment",
-                    f"task references binary/PDF file(s) that the read-only text second_agent cannot inspect: {names}",
-                    next_action=(
-                        "Extract text from the PDF/binary or copy needed text excerpts inside the project workspace, then retry without the binary file."
-                    ),
-                    meta={"command": normalized_command, "attachments": bad_attachments},
-                )
-            if bad_attachments:
-                # Refused before any provider call: the second agent never receives the path.
-                # Not a proxy failure — the main agent reads these itself once the delegation
-                # is acknowledged, then re-dispatches with only the facts it needs.
-                names = ", ".join(item["path"] for item in bad_attachments[:3])
-                return make_error(
-                    "main_agent_read_required",
-                    f"task names file(s) outside the project root that the second_agent must not see: {names}",
-                    next_action=(
-                        "Acknowledge this result, read the listed file(s) yourself as the main agent, then re-dispatch "
-                        "with the path removed and only the facts the second agent needs stated in the task."
-                    ),
-                    meta={"command": normalized_command, "attachments": bad_attachments},
-                )
-
-        if _resolved_route is None:
-            refusal = self._provider_config_refusal(project_root, normalized_command)
-            if refusal is not None:
-                return refusal
-            try:
-                route = self._router_for(project_root).route(
-                    normalized_command, model_override=model
-                )
-            except ValueError as exc:
-                # Two different refusals arrive as the same exception, and they need
-                # opposite advice: an unsupported command is a typo, a disallowed provider
-                # is a policy decision someone made on purpose. One next_action covering
-                # both sent every allowlist denial off to check its spelling.
-                denied = "allowlist" in str(exc)
-                return make_error(
-                    "routing_error",
-                    str(exc),
-                    next_action=(
-                        "Select an allowed provider (/.provider), or widen "
-                        "provider_allowlist in .workflow/second_agent.json."
-                        if denied
-                        else "Use a supported command (explore/plan/analyze/verify/sweep)."
-                    ),
-                    meta={"command": normalized_command},
-                )
-        else:
-            route = dict(_resolved_route)
-
-        budget = self._budget_state(project_root, session_id)
-        if budget.get("exceeded"):
+    @staticmethod
+    def _attachment_refusal(project_root: Path, normalized_command: str, task: str) -> dict | None:
+        """The error for a task naming a file the second agent cannot or must not read."""
+        bad_attachments = find_unreadable_attachments(project_root, task)
+        binary = [item for item in bad_attachments if item["reason"] == "binary_attachment"]
+        if binary:
+            names = ", ".join(item["path"] for item in binary[:3])
             return make_error(
-                "budget_exceeded",
-                (
-                    f"session {session_id} has spent {budget['spent']} of its "
-                    f"{budget['limit']} token budget (estimated, chars//4)"
-                ),
+                "unreadable_attachment",
+                f"task references binary/PDF file(s) that the read-only text second_agent cannot inspect: {names}",
                 next_action=(
-                    "Raise session_token_budget in .workflow/second_agent.json, or start a "
-                    "fresh session. Retrying this one will be refused again."
+                    "Extract text from the PDF/binary or copy needed text excerpts inside the project workspace, then retry without the binary file."
                 ),
-                meta={"command": normalized_command, "budget": budget},
+                meta={"command": normalized_command, "attachments": bad_attachments},
             )
-
-        lock_path = workflow_paths(project_root, session_id)["lock"]
-        if _runtime_lock is None:
-            lock_claim = acquire_runtime_lock(
-                lock_path, normalized_command, session_id
+        if bad_attachments:
+            # Refused before any provider call: the second agent never receives the path.
+            # Not a proxy failure — the main agent reads these itself once the delegation
+            # is acknowledged, then re-dispatches with only the facts it needs.
+            names = ", ".join(item["path"] for item in bad_attachments[:3])
+            return make_error(
+                "main_agent_read_required",
+                f"task names file(s) outside the project root that the second_agent must not see: {names}",
+                next_action=(
+                    "Acknowledge this result, read the listed file(s) yourself as the main agent, then re-dispatch "
+                    "with the path removed and only the facts the second agent needs stated in the task."
+                ),
+                meta={"command": normalized_command, "attachments": bad_attachments},
             )
-            if not lock_claim.get("ok"):
-                payload = lock_claim.get("payload") or {}
-                holder = payload.get("session_id") or "unknown"
-                result = make_error(
-                    "runtime_lock",
-                    f"runtime lock active for session {holder}",
-                    next_action=(
-                        "Wait for the in-flight delegated call on this session to finish, "
-                        "then retry; if its owner is gone, inspect the runtime lock."
-                    ),
-                    meta={"lock": payload, "lock_path": str(lock_path)},
-                )
-                return _sanitize_result(result)[0]
-            try:
-                return self.execute(
-                    command,
-                    task,
-                    session,
-                    work_dir,
-                    model,
-                    on_progress,
-                    allow_reuse,
-                    effective_session_manager,
-                    session_id,
-                    _runtime_lock=lock_claim,
-                    _resolved_route=route,
-                )
-            finally:
-                release_runtime_lock(
-                    lock_path, session_id, lock_claim.get("token")
-                )
+        return None
 
-        lock_token = str(_runtime_lock.get("token") or "")
-        if not lock_token or not runtime_lock_owned(
-            lock_path, session_id, lock_token
-        ):
-            result = make_error(
-                "runtime_lock",
-                "runtime lock ownership was lost before delegation",
-                next_action="Retry the command after the current session owner finishes.",
-                meta={"lock_path": str(lock_path)},
-            )
-            return _sanitize_result(result)[0]
+    def _execute_browser(
+        self,
+        route: dict,
+        normalized_command: str,
+        task: str,
+        session: dict,
+        session_id: str,
+        project_root: Path,
+        work_dir: str | None,
+        model: str | None,
+        on_progress,
+        effective_session_manager,
+        _runtime_lock: dict,
+    ) -> dict:
+        """The verify-browser pipeline and its one finalisation."""
+        # The request-driven browser pipeline, under the one lock this call already
+        # holds. Stage 1 and 3 go through `_run_delegated` directly — never back through
+        # `execute()`, whose role bookkeeping (facts, evidence index, fan-out) belongs
+        # to public commands. Stage 3 takes `verify`'s route so a per-command model
+        # choice for verification applies to the review too.
+        from exoma.core.evidence.e2e import runner as e2e_runner
 
-        if normalized_command == "verify-browser":
-            # The request-driven browser pipeline, under the one lock this call already
-            # holds. Stage 1 and 3 go through `_run_delegated` directly — never back through
-            # `execute()`, whose role bookkeeping (facts, evidence index, fan-out) belongs
-            # to public commands. Stage 3 takes `verify`'s route so a per-command model
-            # choice for verification applies to the review too.
-            from exoma.core.evidence.e2e import runner as e2e_runner
+        try:
+            verify_route = self._router_for(project_root).route("verify", model_override=model)
+        except ValueError:
+            verify_route = route
+        bound = bind_session(project_root, session_id)
+        # Once per command: the run is finalised, and its usage row written, once.
+        self._graph_status, self._graph_ms = graph_state_for_call(project_root)
+        # The e2e_spec draft takes the exploration route but is never offered reuse;
+        # left unset, every draft counted as an `unrecorded` reuse-eligible command.
+        self._reuse_outcome = "not_offered"
+        result = e2e_runner.run(
+            self,
+            project_root=project_root,
+            session_id=session_id,
+            session=session,
+            task=task,
+            work_dir=work_dir,
+            on_progress=on_progress,
+            session_manager=effective_session_manager,
+            lock_claim=_runtime_lock,
+            verify_route=verify_route,
+        )
+        if not result.get("ok"):
+            return result
+        # A run is finalised as `verify` (verdict, acceptance, usage baseline); a draft
+        # as `verify-browser`, so it never counts as a verification.
+        finalized_as = str((result.get("meta") or {}).get("command") or normalized_command)
+        return self._finalize_runtime_result(
+            result, project_root, finalized_as, task, session_id, bound, False
+        )
 
-            try:
-                verify_route = self._router_for(project_root).route("verify", model_override=model)
-            except ValueError:
-                verify_route = route
-            bound = bind_session(project_root, session_id)
-            # Once per command: the run is finalised, and its usage row written, once.
-            self._graph_status, self._graph_ms = graph_state_for_call(project_root)
-            # The e2e_spec draft takes the exploration route but is never offered reuse;
-            # left unset, every draft counted as an `unrecorded` reuse-eligible command.
-            self._reuse_outcome = "not_offered"
-            result = e2e_runner.run(
-                self,
-                project_root=project_root,
-                session_id=session_id,
-                session=session,
-                task=task,
-                work_dir=work_dir,
-                on_progress=on_progress,
-                session_manager=effective_session_manager,
-                lock_claim=_runtime_lock,
-                verify_route=verify_route,
-            )
-            if not result.get("ok"):
-                return result
-            # A run is finalised as `verify` (verdict, acceptance, usage baseline); a draft
-            # as `verify-browser`, so it never counts as a verification.
-            finalized_as = str((result.get("meta") or {}).get("command") or normalized_command)
-            return self._finalize_runtime_result(
-                result, project_root, finalized_as, task, session_id, bound, False
-            )
-
+    def _gather_context(
+        self,
+        route: dict,
+        normalized_command: str,
+        task: str,
+        session_id: str,
+        project_root: Path,
+        allow_reuse: bool,
+    ) -> "_CallContext":
+        """What the call is given to start from, and the code state it is about to read."""
         known_facts = None
         known_knowledge = None
         # Fact lifecycle counts for this command, read and ingest side. One dict so the
@@ -2349,11 +2395,506 @@ class Executor:
                 self._attribution_items.extend(
                     evidence_pool.attribution_items(prior_evidence, state_before)
                 )
+        return _CallContext(
+            task=task,
+            fanout=fanout,
+            graph_leads=graph_leads,
+            known_facts=known_facts,
+            known_knowledge=known_knowledge,
+            fact_stats=fact_stats,
+            evidence_context=evidence_context,
+            state_before=state_before,
+            files_before=files_before,
+            prior_evidence=prior_evidence,
+        )
+
+    def _code_moved(
+        self, route: dict, result: dict, project_root: Path, context: "_CallContext"
+    ) -> tuple[bool, list[str]]:
+        """Whether the code changed under the answer, and cited files nothing can vouch for."""
+        state_after = (
+            evidence_pool.capture_state(project_root)
+            if route["role"] in ("exploration", "reasoning")
+            else None
+        )
+        state_changed = context.state_before != state_after
+        unvouched: list[str] = []
+        if route["role"] in ("exploration", "reasoning") and not state_changed:
+            # What Git cannot see: no repository, ignored files, edits inside a submodule.
+            if context.files_before is None:
+                state_changed = context.state_before is None  # nothing saw the code hold still
+            else:
+                state_changed, unvouched = file_snapshot.compare(
+                    project_root,
+                    context.files_before,
+                    [file for file, _ in fact_store._extract_filelines(result.get("content") or "")],
+                    self._watched_seed_paths or [],
+                )
+        return state_changed, unvouched
+
+    def _grade_evidence(
+        self,
+        result: dict,
+        digest: dict | None,
+        route: dict,
+        normalized_command: str,
+        project_root: Path,
+        session: dict,
+        effective_session_manager,
+        prompt_meta: dict,
+        width: dict | None,
+        context: "_CallContext",
+    ) -> None:
+        """Contract warnings, confidence caps, thread health, claims and questions, onto `result`."""
+        # Reported, never enforced: a contract miss is worth surfacing, but it says
+        # nothing about whether the evidence underneath is correct.
+        issues = contract_warnings(normalized_command, result.get("content") or "")
+        if prompt_meta.get("task_truncated"):
+            issues.append(
+                {
+                    "kind": "task_truncated",
+                    "detail": (
+                        f"{prompt_meta['task_original_chars'] - prompt_meta['task_kept_chars']}"
+                        f" chars cut from the instruction (cap {prompt_meta['task_kept_chars']})"
+                    ),
+                }
+            )
+        if width and (width.get("wide") or width.get("outside_scope")):
+            outside = width.get("outside_scope") or []
+            detail = f"{width['files']} file(s), {width['lines']} line(s) changed"
+            if outside:
+                detail += (
+                    f"; {len(outside)} outside the plan's editable scope"
+                    f" ({', '.join(outside[:3])}"
+                    f"{', ...' if len(outside) > 3 else ''})"
+                )
+            issues.append({"kind": "scope_wide", "detail": detail})
+        readable_unreachable = unreachable_readable_paths(
+            project_root, result.get("content") or ""
+        )
+        if readable_unreachable:
+            issues.append(
+                {
+                    "kind": "false_in_scope_unreachable",
+                    "detail": (
+                        f"{len(readable_unreachable)} path(s) marked in_scope_unreachable exist "
+                        f"and are readable inside project_root: {', '.join(readable_unreachable[:5])}"
+                    ),
+                    "paths": readable_unreachable,
+                }
+            )
+        if issues:
+            result.setdefault("meta", {})["contract_warnings"] = issues
+
+        # A damaged payload needs its own field, not a line inside a warnings list.
+        # The confidence cap below cannot carry this one: capping edits the digest, and
+        # the worst case here IS a missing digest — the run that returned content cut
+        # mid-word had nothing left to cap, so the only surviving signal was ok:true.
+        damaged = [issue["kind"] for issue in issues if issue["kind"] in STRUCTURAL_KINDS]
+        if damaged:
+            result.setdefault("meta", {})["content_incomplete"] = damaged
+
+        # Conditions the second agent cannot grade itself, applied to the number
+        # main_agent reads. Each signal is already computed above; this is the wiring.
+        caps: list[tuple[str, str]] = []
+        if prompt_meta.get("task_truncated"):
+            caps.append(("medium", "task was truncated before the call"))
+        if (context.graph_leads or {}).get("stale"):
+            caps.append(("medium", "dependency graph is stale"))
+        for issue in issues:
+            if issue["kind"] == "grounded_without_evidence":
+                caps.append(("low", "grounded claims carry no file:line"))
+            elif issue["kind"] == "missing_fields":
+                caps.append(("medium", f"contract: {issue['detail']}"))
+            elif issue["kind"] in STRUCTURAL_KINDS:
+                # Truncated output is not partially right — the reasoning that would
+                # have qualified the conclusion is the part that went missing.
+                caps.append(("low", f"output structurally incomplete: {issue['kind']}"))
+            elif issue["kind"] == "false_in_scope_unreachable":
+                caps.append(("low", "in_scope_unreachable lists readable project files"))
+            elif issue["kind"] == "trailing_non_evidence":
+                caps.append(
+                    ("medium", "output closes by addressing the user, not on evidence")
+                )
+            elif issue["kind"] == "scope_wide":
+                # Reasoning done over a tree that has already drifted past its plan is
+                # reasoning about a codebase nobody has described yet.
+                caps.append(("medium", "working tree is wider than the declared scope"))
+        scope_inc = _scope_incomplete(result.get("content") or "")
+        if scope_inc:
+            caps.append(("medium", "scope_not_covered lists in-scope ground the run could not reach"))
+        gaps = scope_warnings(result.get("content") or "")
+        if gaps:
+            result.setdefault("meta", {})["scope_warnings"] = gaps
+        if caps and digest is not None:
+            result["digest"] = cap_confidence(digest, caps)
+
+        # Only an answer that came back damaged costs the thread. Ground the run honestly
+        # could not reach is still out of reach on a fresh one, and what it did read
+        # would be lost.
+        final_conf = (result.get("digest") or {}).get("confidence")
+        degraded = final_conf == "low" and (bool(damaged) or bool(readable_unreachable))
+        degraded_reason = (
+            "false_in_scope_unreachable"
+            if readable_unreachable
+            else "content_incomplete"
+            if damaged
+            else None
+        )
+        if effective_session_manager is not None:
+            try:
+                effective_session_manager.record_provider_thread_state(
+                    session,
+                    route.get("provider"),
+                    degraded=degraded,
+                    degraded_reason=degraded_reason,
+                )
+            except OSError:
+                pass
+        else:
+            record_provider_thread_state(
+                session,
+                route.get("provider"),
+                degraded=degraded,
+                degraded_reason=degraded_reason,
+            )
+
+        # Keep prose and anchors derived from the same claims so presentation cannot
+        # become a second source of truth.
+        claims = readable_claims(result.get("content") or "")
+        if claims:
+            try:
+                claims = evidence_store.certify_claim_refs(project_root, claims)
+            except Exception:
+                pass  # status is an annotation; its absence must not cost the claims
+            result.setdefault("meta", {})["claims"] = claims
+            unverified = [
+                claim["text"]
+                for claim in claims
+                if "unverified" in (claim.get("ref_status") or [])
+            ]
+            if unverified:
+                # Warning, not a cap: the anchor ratio already prices these refs in.
+                # This names the claims, so the reader knows which ones to distrust.
+                result["meta"].setdefault("contract_warnings", []).append(
+                    {
+                        "kind": "claim_ref_unverified",
+                        "detail": (
+                            f"{len(unverified)} grounded claim(s) cite a file:line "
+                            "this project cannot open"
+                        ),
+                        "samples": unverified[:3],
+                    }
+                )
+        questions = parse_questions(result.get("content") or "")
+        if questions["open_questions"] or questions["resolvable_uncertainties"]:
+            result.setdefault("meta", {})["questions"] = questions
+
+    @staticmethod
+    def _report_fanout(result: dict, project_root: Path) -> None:
+        """Whether the sub-agents asked for actually ran, and why not."""
+        # Report what actually happened, not what was asked for. A run that was told
+        # to fan out and did not is still a usable result — but calling it a fan-out
+        # would make the next decision rest on work nobody did.
+        content = result.get("content") or ""
+        usage = detect_subagent_usage(content)
+        meta = result.setdefault("meta", {})
+        meta["subagent_used"] = usage["used"]
+        meta["fanout_mode"] = usage["mode"]
+        meta["subagent_fanout_clusters"] = usage["fanout_clusters"]
+        meta["covered_clusters"] = usage["covered_clusters"]
+        if usage["declared_clusters"] and not usage["used"]:
+            meta["declared_clusters"] = usage["declared_clusters"]
+        warning = _FANOUT_WARNINGS.get(usage["mode"])
+        if usage.get("false_incapable_report"):
+            # Say it plainly. The agent broke a rule its own prompt states, and the
+            # reader needs to know the "declined" below is a downgrade, not a report.
+            meta["false_incapable_report"] = True
+            warning = (
+                "second_agent claimed it has no spawn tool while listing one in its "
+                "own tool inventory; counted as a decline, and fan-out was NOT "
+                "disabled. Spawning a read-only subagent writes nothing — being in a "
+                "read-only agent is not a reason to refuse `task`"
+            )
+        if warning:
+            meta["subagent_warning"] = warning
+        # Only a genuine tool absence latches capability off. A permission refusal is
+        # repairable configuration and must not disable fan-out permanently.
+        try:
+            if usage["mode"] == FANOUT_INCAPABLE:
+                set_fanout_capability(project_root, False)
+            elif usage["used"]:
+                set_fanout_capability(project_root, True)
+        except Exception:
+            pass
+
+    def _learn_facts(
+        self,
+        result: dict,
+        session_id: str,
+        project_root: Path,
+        context: "_CallContext",
+        state_changed: bool,
+        unvouched: list[str],
+    ) -> None:
+        # Fact ingestion is best-effort, but its failure remains visible.
+        try:
+            ingest_stats: dict = {}
+            # Facts are anchored to the lines as they are now. When the code changed under
+            # the answer, that would pin a claim about the old line to the new one.
+            added = 0 if state_changed else fact_store.ingest(
+                project_root,
+                result.get("content") or "",
+                session_id,
+                stats=ingest_stats,
+                branch=getattr(self, "_current_branch", None),
+                commit=getattr(self, "_current_head", None),
+                served_claims=evidence_pool.claims_of(context.prior_evidence),
+                unvouched=unvouched,
+            )
+            result.setdefault("meta", {})["facts_ingested"] = added
+            context.fact_stats.update(
+                ingested=added,
+                ingest_rejected_anchor=ingest_stats.get("rejected_anchor", 0),
+                ingest_rejected_length=ingest_stats.get("rejected_length", 0),
+                ingest_duplicates=ingest_stats.get("duplicates", 0),
+                ingest_rejected_echo=ingest_stats.get("rejected_echo", 0),
+                ingest_rejected_unvouched=ingest_stats.get("rejected_unvouched", 0),
+            )
+        except Exception as exc:
+            result.setdefault("meta", {})["fact_ingest_error"] = {
+                "error_type": "fact_ingest_failed",
+                "error": f"{type(exc).__name__}: {exc}",
+                "next_action": "Report this: the fact store rejected the run's output; facts are not being learned.",
+            }
+        if context.fact_stats:
+            result.setdefault("meta", {})["facts"] = dict(context.fact_stats)
+
+    def _index_evidence(
+        self,
+        result: dict,
+        prompt_id: str | None,
+        normalized_command: str,
+        task: str,
+        session_id: str,
+        project_root: Path,
+        context: "_CallContext",
+        state_changed: bool,
+        unvouched: list[str],
+    ) -> None:
+        # Index the immutable per-run copy; response.last.md is mutable and cannot
+        # identify which delegated response an evidence row certifies.
+        try:
+            if not prompt_id:
+                raise ValueError("prompt_id missing; immutable artifact unavailable")
+            artifact_path = (
+                workflow_paths(project_root, session_id)["logs_dir"]
+                / str(prompt_id)
+                / "output.raw.md"
+            )
+            extra_watched = sorted(
+                graph_index.related_paths(project_root, self._watched_seed_paths or [])
+            )
+            entry = evidence_store.record(
+                project_root,
+                normalized_command,
+                task,
+                session_id,
+                result.get("digest"),
+                artifact_path,
+                result.get("content") or "",
+                context.evidence_context,
+                extra_watched=extra_watched,
+                state=context.state_before,
+                state_changed_during_run=state_changed,
+                unvouched=unvouched,
+            )
+            certified_count, cited_count, scanned_all = _anchor_counts(entry)
+            eid = evidence_store.evidence_id_for(entry)
+            result["evidence_ref"] = {
+                "artifact_path": str(artifact_path),
+                "evidence_id": eid,
+                "anchors": cited_count,
+                "certified_anchors": certified_count,
+                "scanned_all": scanned_all,
+                "reused": False,
+            }
+            # The same numbers, in the block the reader is told to read first.
+            # `scanned_all` travels with them: without it `40/40` read as "every
+            # citation checked" when it meant "the first forty checked".
+            if result.get("digest") and cited_count:
+                result["digest"]["anchors"] = {
+                    "certified": certified_count,
+                    "total": cited_count,
+                    "scanned_all": scanned_all,
+                }
+            # The ladder lives in `contract.anchor_cap`, beside the cap it feeds.
+            if result.get("digest") and cited_count:
+                cap = anchor_cap(certified_count, cited_count, scanned_all)
+                if cap:
+                    result["digest"] = cap_confidence(result["digest"], [cap])
+            uncertified = (entry.get("anchor_scan") or {}).get("uncertified") or []
+            if uncertified:
+                result.setdefault("meta", {})["uncertified_anchors"] = uncertified
+        except Exception as exc:
+            result.setdefault("meta", {})["evidence_store_error"] = (
+                f"{type(exc).__name__}: {exc}"
+            )
+
+    def _execute(
+        self,
+        command: str,
+        task: str,
+        session: dict,
+        work_dir: str | None = None,
+        model: str | None = None,
+        on_progress=None,
+        allow_reuse: bool = True,
+        session_manager=None,
+        workflow_session_id: str | None = None,
+        *,
+        _runtime_lock: dict | None = None,
+        _resolved_route: dict | None = None,
+    ) -> dict:
+        normalized_command = command.strip().lower()
+        self._begin_call()
+        provider_session_id = session["session_id"]
+        session_id = str(workflow_session_id or provider_session_id)
+        effective_session_manager = (
+            session_manager if session_manager is not None else self.session_manager
+        )
+        project_root = detect_project_root(work_dir)
+
+        # No secret-path preflight here any more. It scanned the TASK TEXT, so it blocked
+        # talking about a file rather than reading one — an audit that named `.env` in its
+        # instructions was rejected while nothing stopped a run that never mentioned it.
+        # The boundary now sits where it can be enforced: opencode `permission.read`/`grep`
+        # deny rules, shipped in the project's opencode.json, which act on the actual tool
+        # call. See _bundle/config/providers/opencode/opencode.project.json.
+        mode = verify_mode(project_root) if normalized_command == "verify" else None
+        if mode == "syntax":
+            result = quick_verify.run(project_root, session_id)
+            result["meta"]["verify_mode"] = mode
+            result["meta"]["command"] = normalized_command
+            return _sanitize_result(result)[0]
+
+        if normalized_command in ("explore", "plan", "analyze", "verify"):
+            refusal = self._attachment_refusal(project_root, normalized_command, task)
+            if refusal is not None:
+                return refusal
+
+        if _resolved_route is None:
+            refusal = self._provider_config_refusal(project_root, normalized_command)
+            if refusal is not None:
+                return refusal
+            try:
+                route = self._router_for(project_root).route(
+                    normalized_command, model_override=model
+                )
+            except ValueError as exc:
+                # Two different refusals arrive as the same exception, and they need
+                # opposite advice: an unsupported command is a typo, a disallowed provider
+                # is a policy decision someone made on purpose. One next_action covering
+                # both sent every allowlist denial off to check its spelling.
+                denied = "allowlist" in str(exc)
+                return make_error(
+                    "routing_error",
+                    str(exc),
+                    next_action=(
+                        "Select an allowed provider (/.provider), or widen "
+                        "provider_allowlist in .workflow/second_agent.json."
+                        if denied
+                        else "Use a supported command (explore/plan/analyze/verify/sweep)."
+                    ),
+                    meta={"command": normalized_command},
+                )
+        else:
+            route = dict(_resolved_route)
+
+        budget = self._budget_state(project_root, session_id)
+        if budget.get("exceeded"):
+            return make_error(
+                "budget_exceeded",
+                (
+                    f"session {session_id} has spent {budget['spent']} of its "
+                    f"{budget['limit']} token budget (estimated, chars//4)"
+                ),
+                next_action=(
+                    "Raise session_token_budget in .workflow/second_agent.json, or start a "
+                    "fresh session. Retrying this one will be refused again."
+                ),
+                meta={"command": normalized_command, "budget": budget},
+            )
+
+        lock_path = workflow_paths(project_root, session_id)["lock"]
+        if _runtime_lock is None:
+            lock_claim = acquire_runtime_lock(
+                lock_path, normalized_command, session_id
+            )
+            if not lock_claim.get("ok"):
+                payload = lock_claim.get("payload") or {}
+                holder = payload.get("session_id") or "unknown"
+                result = make_error(
+                    "runtime_lock",
+                    f"runtime lock active for session {holder}",
+                    next_action=(
+                        "Wait for the in-flight delegated call on this session to finish, "
+                        "then retry; if its owner is gone, inspect the runtime lock."
+                    ),
+                    meta={"lock": payload, "lock_path": str(lock_path)},
+                )
+                return _sanitize_result(result)[0]
+            try:
+                return self.execute(
+                    command,
+                    task,
+                    session,
+                    work_dir,
+                    model,
+                    on_progress,
+                    allow_reuse,
+                    effective_session_manager,
+                    session_id,
+                    _runtime_lock=lock_claim,
+                    _resolved_route=route,
+                )
+            finally:
+                release_runtime_lock(
+                    lock_path, session_id, lock_claim.get("token")
+                )
+
+        lock_token = str(_runtime_lock.get("token") or "")
+        if not lock_token or not runtime_lock_owned(
+            lock_path, session_id, lock_token
+        ):
+            result = make_error(
+                "runtime_lock",
+                "runtime lock ownership was lost before delegation",
+                next_action="Retry the command after the current session owner finishes.",
+                meta={"lock_path": str(lock_path)},
+            )
+            return _sanitize_result(result)[0]
+
+        if normalized_command == "verify-browser":
+            return self._execute_browser(
+                route, normalized_command, task, session, session_id, project_root, work_dir,
+                model, on_progress, effective_session_manager, _runtime_lock,
+            )
+
+        context = self._gather_context(
+            route, normalized_command, task, session_id, project_root, allow_reuse
+        )
+        task = context.task
 
         # Sidecars keep dynamic evidence off the Windows-limited command line; the
         # command prompt carries only the task and paths needed to read them.
         write_evidence_sidecars(
-            project_root, session_id, graph_leads, known_facts, known_knowledge, prior_evidence
+            project_root,
+            session_id,
+            context.graph_leads,
+            context.known_facts,
+            context.known_knowledge,
+            context.prior_evidence,
         )
 
         prompt, prompt_meta = self._build_delegated_prompt(
@@ -2362,11 +2903,11 @@ class Executor:
             task,
             session_id,
             project_root,
-            has_facts=bool(known_facts),
-            has_knowledge=bool(known_knowledge),
-            has_leads=bool(graph_leads and graph_leads.get("files")),
-            has_prior=bool(prior_evidence),
-            fanout=fanout,
+            has_facts=bool(context.known_facts),
+            has_knowledge=bool(context.known_knowledge),
+            has_leads=bool(context.graph_leads and context.graph_leads.get("files")),
+            has_prior=bool(context.prior_evidence),
+            fanout=context.fanout,
         )
 
         # A cut instruction is answered in full confidence, so the only place it can be
@@ -2399,8 +2940,8 @@ class Executor:
                 normalized_command,
                 task,
                 session_id,
-                evidence_context,
-                state_before,
+                context.evidence_context,
+                context.state_before,
             )
             if reused is not None:
                 return self._finalize_runtime_result(
@@ -2410,7 +2951,7 @@ class Executor:
                     task,
                     session_id,
                     bound,
-                    fanout,
+                    context.fanout,
                     audit_existing_redactions=True,
                 )
 
@@ -2430,30 +2971,13 @@ class Executor:
         )
         if not result.get("ok"):
             return result
-        state_after = (
-            evidence_pool.capture_state(project_root)
-            if route["role"] in ("exploration", "reasoning")
-            else None
-        )
-        state_changed = state_before != state_after
-        unvouched: list[str] = []
-        if route["role"] in ("exploration", "reasoning") and not state_changed:
-            # What Git cannot see: no repository, ignored files, edits inside a submodule.
-            if files_before is None:
-                state_changed = state_before is None  # nothing saw the code hold still
-            else:
-                state_changed, unvouched = file_snapshot.compare(
-                    project_root,
-                    files_before,
-                    [file for file, _ in fact_store._extract_filelines(result.get("content") or "")],
-                    self._watched_seed_paths or [],
-                )
+        state_changed, unvouched = self._code_moved(route, result, project_root, context)
         if state_changed:
             result.setdefault("meta", {})["state_changed_during_run"] = True
         if unvouched:
             result.setdefault("meta", {})["unvouched_files"] = unvouched
-        if prior_evidence:
-            result.setdefault("meta", {})["prior_evidence"] = evidence_pool.summary(prior_evidence)
+        if context.prior_evidence:
+            result.setdefault("meta", {})["prior_evidence"] = evidence_pool.summary(context.prior_evidence)
         if normalized_command == "verify":
             # The tests main_agent chose for this change, run here and written into the
             # review's [VERIFICATION] block, which the second agent never saw them in.
@@ -2486,285 +3010,20 @@ class Executor:
             result["meta"]["scope_width"] = width
 
         if route["role"] in ("exploration", "reasoning"):
-            # Reported, never enforced: a contract miss is worth surfacing, but it says
-            # nothing about whether the evidence underneath is correct.
-            issues = contract_warnings(normalized_command, result.get("content") or "")
-            if prompt_meta.get("task_truncated"):
-                issues.append(
-                    {
-                        "kind": "task_truncated",
-                        "detail": (
-                            f"{prompt_meta['task_original_chars'] - prompt_meta['task_kept_chars']}"
-                            f" chars cut from the instruction (cap {prompt_meta['task_kept_chars']})"
-                        ),
-                    }
-                )
-            if width and (width.get("wide") or width.get("outside_scope")):
-                outside = width.get("outside_scope") or []
-                detail = f"{width['files']} file(s), {width['lines']} line(s) changed"
-                if outside:
-                    detail += (
-                        f"; {len(outside)} outside the plan's editable scope"
-                        f" ({', '.join(outside[:3])}"
-                        f"{', ...' if len(outside) > 3 else ''})"
-                    )
-                issues.append({"kind": "scope_wide", "detail": detail})
-            readable_unreachable = unreachable_readable_paths(
-                project_root, result.get("content") or ""
+            self._grade_evidence(
+                result, digest, route, normalized_command, project_root, session,
+                effective_session_manager, prompt_meta, width, context,
             )
-            if readable_unreachable:
-                issues.append(
-                    {
-                        "kind": "false_in_scope_unreachable",
-                        "detail": (
-                            f"{len(readable_unreachable)} path(s) marked in_scope_unreachable exist "
-                            f"and are readable inside project_root: {', '.join(readable_unreachable[:5])}"
-                        ),
-                        "paths": readable_unreachable,
-                    }
-                )
-            if issues:
-                result.setdefault("meta", {})["contract_warnings"] = issues
 
-            # A damaged payload needs its own field, not a line inside a warnings list.
-            # The confidence cap below cannot carry this one: capping edits the digest, and
-            # the worst case here IS a missing digest — the run that returned content cut
-            # mid-word had nothing left to cap, so the only surviving signal was ok:true.
-            damaged = [issue["kind"] for issue in issues if issue["kind"] in STRUCTURAL_KINDS]
-            if damaged:
-                result.setdefault("meta", {})["content_incomplete"] = damaged
-
-            # Conditions the second agent cannot grade itself, applied to the number
-            # main_agent reads. Each signal is already computed above; this is the wiring.
-            caps: list[tuple[str, str]] = []
-            if prompt_meta.get("task_truncated"):
-                caps.append(("medium", "task was truncated before the call"))
-            if (graph_leads or {}).get("stale"):
-                caps.append(("medium", "dependency graph is stale"))
-            for issue in issues:
-                if issue["kind"] == "grounded_without_evidence":
-                    caps.append(("low", "grounded claims carry no file:line"))
-                elif issue["kind"] == "missing_fields":
-                    caps.append(("medium", f"contract: {issue['detail']}"))
-                elif issue["kind"] in STRUCTURAL_KINDS:
-                    # Truncated output is not partially right — the reasoning that would
-                    # have qualified the conclusion is the part that went missing.
-                    caps.append(("low", f"output structurally incomplete: {issue['kind']}"))
-                elif issue["kind"] == "false_in_scope_unreachable":
-                    caps.append(("low", "in_scope_unreachable lists readable project files"))
-                elif issue["kind"] == "trailing_non_evidence":
-                    caps.append(
-                        ("medium", "output closes by addressing the user, not on evidence")
-                    )
-                elif issue["kind"] == "scope_wide":
-                    # Reasoning done over a tree that has already drifted past its plan is
-                    # reasoning about a codebase nobody has described yet.
-                    caps.append(("medium", "working tree is wider than the declared scope"))
-            scope_inc = _scope_incomplete(result.get("content") or "")
-            if scope_inc:
-                caps.append(("medium", "scope_not_covered lists in-scope ground the run could not reach"))
-            gaps = scope_warnings(result.get("content") or "")
-            if gaps:
-                result.setdefault("meta", {})["scope_warnings"] = gaps
-            if caps and digest is not None:
-                result["digest"] = cap_confidence(digest, caps)
-
-            last_meta = self._last_call_meta or {}
-            observed_input = (
-                last_meta.get("actual_input_tokens")
-                if isinstance(last_meta.get("actual_input_tokens"), int)
-                else last_meta.get("estimated_input_tokens")
-            )
-            final_conf = (result.get("digest") or {}).get("confidence")
-            degraded = final_conf == "low" and (scope_inc or bool(damaged) or bool(readable_unreachable))
-            degraded_reason = (
-                "false_in_scope_unreachable"
-                if readable_unreachable
-                else "content_incomplete"
-                if damaged
-                else "in_scope_unreachable"
-                if scope_inc
-                else None
-            )
-            if effective_session_manager is not None:
-                try:
-                    effective_session_manager.record_provider_thread_state(
-                        session,
-                        route.get("provider"),
-                        input_tokens=observed_input,
-                        degraded=degraded,
-                        degraded_reason=degraded_reason,
-                    )
-                except OSError:
-                    pass
-            else:
-                record_provider_thread_state(
-                    session,
-                    route.get("provider"),
-                    input_tokens=observed_input,
-                    degraded=degraded,
-                    degraded_reason=degraded_reason,
-                )
-
-            # Keep prose and anchors derived from the same claims so presentation cannot
-            # become a second source of truth.
-            claims = readable_claims(result.get("content") or "")
-            if claims:
-                try:
-                    claims = evidence_store.certify_claim_refs(project_root, claims)
-                except Exception:
-                    pass  # status is an annotation; its absence must not cost the claims
-                result.setdefault("meta", {})["claims"] = claims
-                unverified = [
-                    claim["text"]
-                    for claim in claims
-                    if "unverified" in (claim.get("ref_status") or [])
-                ]
-                if unverified:
-                    # Warning, not a cap: the anchor ratio already prices these refs in.
-                    # This names the claims, so the reader knows which ones to distrust.
-                    result["meta"].setdefault("contract_warnings", []).append(
-                        {
-                            "kind": "claim_ref_unverified",
-                            "detail": (
-                                f"{len(unverified)} grounded claim(s) cite a file:line "
-                                "this project cannot open"
-                            ),
-                            "samples": unverified[:3],
-                        }
-                    )
-            questions = parse_questions(result.get("content") or "")
-            if questions["open_questions"] or questions["resolvable_uncertainties"]:
-                result.setdefault("meta", {})["questions"] = questions
-
-        if fanout:
-            # Report what actually happened, not what was asked for. A run that was told
-            # to fan out and did not is still a usable result — but calling it a fan-out
-            # would make the next decision rest on work nobody did.
-            content = result.get("content") or ""
-            usage = detect_subagent_usage(content)
-            meta = result.setdefault("meta", {})
-            meta["subagent_used"] = usage["used"]
-            meta["fanout_mode"] = usage["mode"]
-            meta["subagent_fanout_clusters"] = usage["fanout_clusters"]
-            meta["covered_clusters"] = usage["covered_clusters"]
-            if usage["declared_clusters"] and not usage["used"]:
-                meta["declared_clusters"] = usage["declared_clusters"]
-            warning = _FANOUT_WARNINGS.get(usage["mode"])
-            if usage.get("false_incapable_report"):
-                # Say it plainly. The agent broke a rule its own prompt states, and the
-                # reader needs to know the "declined" below is a downgrade, not a report.
-                meta["false_incapable_report"] = True
-                warning = (
-                    "second_agent claimed it has no spawn tool while listing one in its "
-                    "own tool inventory; counted as a decline, and fan-out was NOT "
-                    "disabled. Spawning a read-only subagent writes nothing — being in a "
-                    "read-only agent is not a reason to refuse `task`"
-                )
-            if warning:
-                meta["subagent_warning"] = warning
-            # Only a genuine tool absence latches capability off. A permission refusal is
-            # repairable configuration and must not disable fan-out permanently.
-            try:
-                if usage["mode"] == FANOUT_INCAPABLE:
-                    set_fanout_capability(project_root, False)
-                elif usage["used"]:
-                    set_fanout_capability(project_root, True)
-            except Exception:
-                pass
+        if context.fanout:
+            self._report_fanout(result, project_root)
 
         if route["role"] in ("exploration", "reasoning"):
-            # Fact ingestion is best-effort, but its failure remains visible.
-            try:
-                ingest_stats: dict = {}
-                # Facts are anchored to the lines as they are now. When the code changed under
-                # the answer, that would pin a claim about the old line to the new one.
-                added = 0 if state_changed else fact_store.ingest(
-                    project_root,
-                    result.get("content") or "",
-                    session_id,
-                    stats=ingest_stats,
-                    branch=getattr(self, "_current_branch", None),
-                    commit=getattr(self, "_current_head", None),
-                    served_claims=evidence_pool.claims_of(prior_evidence),
-                    unvouched=unvouched,
-                )
-                result.setdefault("meta", {})["facts_ingested"] = added
-                fact_stats.update(
-                    ingested=added,
-                    ingest_rejected_anchor=ingest_stats.get("rejected_anchor", 0),
-                    ingest_rejected_length=ingest_stats.get("rejected_length", 0),
-                    ingest_duplicates=ingest_stats.get("duplicates", 0),
-                    ingest_rejected_echo=ingest_stats.get("rejected_echo", 0),
-                    ingest_rejected_unvouched=ingest_stats.get("rejected_unvouched", 0),
-                )
-            except Exception as exc:
-                result.setdefault("meta", {})["fact_ingest_error"] = {
-                    "error_type": "fact_ingest_failed",
-                    "error": f"{type(exc).__name__}: {exc}",
-                    "next_action": "Report this: the fact store rejected the run's output; facts are not being learned.",
-                }
-            if fact_stats:
-                result.setdefault("meta", {})["facts"] = dict(fact_stats)
-
-            # Index the immutable per-run copy; response.last.md is mutable and cannot
-            # identify which delegated response an evidence row certifies.
-            try:
-                if not prompt_id:
-                    raise ValueError("prompt_id missing; immutable artifact unavailable")
-                artifact_path = (
-                    workflow_paths(project_root, session_id)["logs_dir"]
-                    / str(prompt_id)
-                    / "output.raw.md"
-                )
-                extra_watched = sorted(
-                    graph_index.related_paths(project_root, self._watched_seed_paths or [])
-                )
-                entry = evidence_store.record(
-                    project_root,
-                    normalized_command,
-                    task,
-                    session_id,
-                    result.get("digest"),
-                    artifact_path,
-                    result.get("content") or "",
-                    evidence_context,
-                    extra_watched=extra_watched,
-                    state=state_before,
-                    state_changed_during_run=state_changed,
-                    unvouched=unvouched,
-                )
-                certified_count, cited_count, scanned_all = _anchor_counts(entry)
-                eid = evidence_store.evidence_id_for(entry)
-                result["evidence_ref"] = {
-                    "artifact_path": str(artifact_path),
-                    "evidence_id": eid,
-                    "anchors": cited_count,
-                    "certified_anchors": certified_count,
-                    "scanned_all": scanned_all,
-                    "reused": False,
-                }
-                # The same numbers, in the block the reader is told to read first.
-                # `scanned_all` travels with them: without it `40/40` read as "every
-                # citation checked" when it meant "the first forty checked".
-                if result.get("digest") and cited_count:
-                    result["digest"]["anchors"] = {
-                        "certified": certified_count,
-                        "total": cited_count,
-                        "scanned_all": scanned_all,
-                    }
-                # The ladder lives in `contract.anchor_cap`, beside the cap it feeds.
-                if result.get("digest") and cited_count:
-                    cap = anchor_cap(certified_count, cited_count, scanned_all)
-                    if cap:
-                        result["digest"] = cap_confidence(result["digest"], [cap])
-                uncertified = (entry.get("anchor_scan") or {}).get("uncertified") or []
-                if uncertified:
-                    result.setdefault("meta", {})["uncertified_anchors"] = uncertified
-            except Exception as exc:
-                result.setdefault("meta", {})["evidence_store_error"] = (
-                    f"{type(exc).__name__}: {exc}"
-                )
+            self._learn_facts(result, session_id, project_root, context, state_changed, unvouched)
+            self._index_evidence(
+                result, prompt_id, normalized_command, task, session_id, project_root,
+                context, state_changed, unvouched,
+            )
 
         return self._finalize_runtime_result(
             result,
@@ -2773,5 +3032,5 @@ class Executor:
             task,
             session_id,
             bound,
-            fanout,
+            context.fanout,
         )

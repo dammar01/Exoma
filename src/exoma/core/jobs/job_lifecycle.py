@@ -35,17 +35,27 @@ from exoma._bundle.config.hosts.claude.hooks import workflow_policy as gate
 from exoma.utils import osutil
 
 
+_entry_point = None
+
+
+def bind_entry_point(module) -> None:
+    """Named by the CLI module on import, so core never imports it back."""
+    global _entry_point
+    _entry_point = module
+
+
 def _main():
     """The CLI module that owns the singletons (JOB_MANAGER, EXECUTOR, ...).
 
-    Always `exoma.cli`: every entry point (`exoma`, `python -m exoma`, the checkout's
+    The module object, looked up at each use: the harnesses patch names on it. Always
+    `exoma.cli`: every entry point (`exoma`, `python -m exoma`, the checkout's
     `main.py` shim) imports it instead of running it as __main__, so there is exactly
     one set of singletons, the one the test harnesses patch. The worker is spawned as
     `python -m exoma --command worker` and lands in the same module.
     """
-    from exoma import cli
-
-    return cli
+    if _entry_point is None:
+        raise RuntimeError("job lifecycle has no entry point: import exoma.cli before using it")
+    return _entry_point
 
 
 # The errnos a sandbox or a read-only mount refuses a write with. A Windows access error

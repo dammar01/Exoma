@@ -1727,12 +1727,24 @@ Per route is also possible: `"plan": { "model": "...", "timeout_seconds": 3600 }
 
 **Roles are not read from this file.** The command → role mapping is defined in code (`exoma/config/routing.py`), so it cannot be overridden via config.
 
-**Three retired keys.** `job_max_runtime_seconds`, `job_poll_timeout_seconds`, and
-`agent_workflow_path` used to be written to this file and were never read by anyone. All three
+**Provider threads are kept, whatever their size.** `explore`, `analyze`, `plan` and `verify`
+resume the session's thread of the selected provider. Exoma does not reset a thread by token
+count: the provider CLI compacts its own context when it fills up (observed in headless codex
+and claude runs, documented by OpenCode and Antigravity). The next call opens a fresh thread
+only when the previous `explore`/`analyze`/`plan` answer had `low` confidence and was damaged:
+an incomplete `[DIGEST]` (`content_incomplete`), or readable project files reported as
+`in_scope_unreachable` (`false_in_scope_unreachable`). The result then carries
+`meta.thread_reset_reason: prior_degraded:<reason>`. Ground the run really could not reach does
+not reset it. `--fresh-session` always starts anew.
+
+**Retired keys.** `thread_input_token_limit` (and `EXOMA_THREAD_INPUT_TOKEN_LIMIT`) set that
+token reset in earlier releases; both are ignored now and `doctor` flags the key as retired.
+`job_max_runtime_seconds`, `job_poll_timeout_seconds`, and
+`agent_workflow_path` used to be written to this file and were never read by anyone. These three
 are no longer written; their values come from `EXOMA_JOB_MAX_RUNTIME_SECONDS`, the CLI
 `--poll-timeout`, and `.workflow/config.json → runtime.python`/`runtime.package_root`.
 The upgrade to the `data/` layout (introduced in agent-workflow 3.6.0) drops retired keys from `config.json`; before that, `doctor` flags them
-`retired — never read` and they are safe to delete manually.
+`retired — not read` and they are safe to delete manually.
 
 ### Sub-agent fan-out (default OFF; opt-in via `/.fanout`)
 
@@ -2083,7 +2095,9 @@ So `auto_verify_after_execute: false` does not turn off `/.verify`; it only prev
   skill asks for `commands: []` with that reason, rather than skipping `tests.json`. Gaps written by the runtime (prefix `tests:`: no request,
   unused request, rejected command, crash) are of type `runtime_gap` and cause exit 2;
   the exit 0 allowance for `incomplete` applies only to gaps declared by the agent
-  (`verification_gap`). Any item in `not_verified` keeps the verdict from `pass`. A check that needs
+  (`verification_gap`). An `incomplete` verdict names why in `meta.incomplete_reasons` (see
+  [Runtime contracts](runtime-contracts.md#usage-rows)); verdict and exit code
+  do not depend on it. Any item in `not_verified` keeps the verdict from `pass`. A check that needs
   something outside the workspace (a real browser, a live database, a production scheduler) belongs
   in the optional `supporting_gaps` section instead: the runtime counts it in the assessment
   (`supporting_gaps`), and it does not change the verdict. A command containing control characters (C0 other than tab, DEL) is rejected before
@@ -2418,7 +2432,7 @@ Since agent-workflow 3.9.0 the plan → `/.execute -y` → `/.verify` chain is r
 | `plan-record <path>` | the plan JSON at `<path>`, or the plan JSON itself (see JSON-document commands under the `run.sh` options); a confidence value may be `high — <reason>` (level kept, reason stored in `confidence_reasons`) | `plan.json` (with `base_tree`) | `plan_invalid`: `decision: proceed` with open questions, `solution_path` below `high`, an empty `files` scope, an option without `minus`, or not exactly one recommended option; `plan_input_missing`, `plan_input_unreadable` |
 | `execute-begin` | `plan.json`, `execute.token` | `execution.json` (`status: active`, `verification: not_run`, `scope` = the plan's `files`, `plan_revision`, `begin_tree`, `changed_since_plan`); consumes the token | `execute_no_plan`, `execute_plan_not_proceed`, `execute_not_approved` (no `execute.token` younger than 15 minutes bound to the current plan revision, scope and session; a legacy/unbound or copied token; a token already consumed; the plan re-recorded — even unchanged — before or during opening); `runtime_lock` when the session's execution transaction cannot be acquired in time or its state cannot be read or written |
 | `execute-end` | `execution.json` | `status: implemented`, `end_tree`, `changed_files`, `outside_scope`, `concurrent_scope`, `assertion_warnings` (with a selection) | `execution_not_active` |
-| `verify` (delegated or syntax) | — | `verification`: `pass`, `fail`, `incomplete`, or `syntax_only`; `changed_since_execute` | — |
+| `verify` (delegated or syntax) | — | `verification`: `pass`, `fail`, `incomplete`, or `syntax_only`; `incomplete_reasons` on an incomplete one; `changed_since_execute` | — |
 
 **Tree snapshots.** `base_tree`, `begin_tree` and `end_tree` are Git tree ids of the working
 tree outside `.workflow/` (`core/evidence/tree_fingerprint.py`, the same id test reuse uses), taken

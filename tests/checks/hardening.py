@@ -60,6 +60,34 @@ def _check_owned_lock() -> None:
             )
         assert_true(not path.exists(), "and released cleanly by its new owner")
 
+        # A reused pid: the recorded process is gone, another one runs under its number.
+        from exoma.utils import osutil
+
+        identity = osutil.process_identity(sleeper.pid) or ""
+        if not identity.startswith("ps:"):
+            for recorded, expected in ((identity, False), (identity + "-earlier", True)):
+                path.write_text(
+                    json.dumps({"pid": sleeper.pid, "token": "foreign", "identity": recorded}), encoding="utf-8"
+                )
+                try:
+                    with OwnedFileLock(path, ttl_seconds=30, wait_seconds=0.3) as lock:
+                        taken = True
+                        assert_true(
+                            json.loads(path.read_text(encoding="utf-8")).get("identity")
+                            == osutil.process_identity(os.getpid()),
+                            "a lock names its holder's start identity",
+                        )
+                except TimeoutError:
+                    taken = False
+                assert_true(taken is expected, f"identity {recorded!r}: taken={taken}, expected {expected}")
+        path.write_text(
+            json.dumps({"pid": sleeper.pid, "token": "foreign", "identity": "ps:Mon Jan 1"}), encoding="utf-8"
+        )
+        assert_true(
+            not OwnedFileLock(path)._owner_is_gone(), "a `ps` start time is no proof that a pid was reused"
+        )
+        path.unlink()
+
         # Release removes only a lock this holder still owns.
         lock = OwnedFileLock(path, ttl_seconds=30, wait_seconds=2)
         lock.__enter__()

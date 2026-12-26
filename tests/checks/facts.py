@@ -1092,7 +1092,62 @@ with _EvidenceLock(Path(sys.argv[1])):
 """
 
 
+def _unreadable_stores_are_not_overwritten() -> None:
+    """A read that fails must not turn into a write of an almost empty store."""
+    from unittest import mock
+
+    from exoma.core.evidence import evidence_store, fact_store
+    from exoma.core.workspace.workspace_paths import workflow_paths
+
+    root = Path(tempfile.mkdtemp(prefix="aw-unreadable-"))
+    try:
+        ensure_workflow_workspace(root, None)
+        index = evidence_store._path(root)
+        usage = fact_store._usage_path(root)
+        artifact = workflow_paths(root, "s")["logs_dir"] / "run" / "output.raw.md"
+        artifact.parent.mkdir(parents=True)
+        artifact.write_text("answer", encoding="utf-8")
+        index.write_text('{"id": 1}\n{"id": 2}\n', encoding="utf-8")
+        usage.write_text('{"k": {"hits": 9, "uncited": 0}}', encoding="utf-8")
+        before = index.read_bytes(), usage.read_bytes()
+        real, failures = Path.read_text, {"left": 0}
+
+        def read_text(self, *args, **kwargs):
+            if self in (index, usage) and failures["left"]:
+                failures["left"] -= 1
+                raise PermissionError(13, "sharing violation", str(self))
+            return real(self, *args, **kwargs)
+
+        def record():
+            evidence_store.record(root, "analyze", "t", "s", None, artifact, "answer", {})
+
+        def cite():
+            fact_store.record_citations(
+                root, [{"source_origin": "fact", "injected": True, "knowledge_id": "fact:k", "referenced": True}]
+            )
+
+        with mock.patch.object(Path, "read_text", read_text), mock.patch.object(fact_store.time, "sleep"):
+            for write in (record, cite):
+                failures["left"] = 99
+                try:
+                    write()
+                    raised = False
+                except OSError:
+                    raised = True
+                assert_true(raised, f"{write.__name__}: an unreadable store is an error, not an empty one")
+            assert_true((index.read_bytes(), usage.read_bytes()) == before, "and both files are left as they were")
+            failures["left"] = 2
+            assert_true(len(evidence_store.load_rows(root)) == 2, "a read refused for a moment is retried")
+        cite()
+        assert_true(json.loads(usage.read_text(encoding="utf-8"))["k"]["hits"] == 10, "counts go on from what was there")
+        index.unlink()
+        assert_true(evidence_store.load_rows(root) == [], "a missing index is an empty one")
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+
+
 def _test_evidence_lock_file() -> None:
+    _unreadable_stores_are_not_overwritten()
     """`evidence.jsonl.lock` is a persistent one-byte OS lock, not an owner record.
 
     It holds a single NUL byte (so it reads as empty), survives release, and excludes a

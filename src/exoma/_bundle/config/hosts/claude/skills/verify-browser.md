@@ -60,7 +60,7 @@ Use the native skill tool with the exact reference name below only after dispatc
 
 ## Output (RELAY)
 Relay canonical `[VERIFICATION]` (`meta.command=verify`, `meta.invocation=verify-browser`) as is:
-`verdict (pass | fail | incomplete) | browser_verdict | reason | cleanup (meta.e2e.cleanup.status) | blocking_findings | not_verified | artifacts (meta.e2e.artifacts)`
+`verdict (pass | fail | incomplete) | incomplete_reasons | browser_verdict | reason | cleanup (meta.e2e.cleanup.status) | blocking_findings | not_verified | artifacts (meta.e2e.artifacts)`
 - `pass` ONLY from `meta.verdict`; exit nonzero ≠ pass; `ok:true` alone ≠ pass.
 - Relay `report.json` `trail` (selector, match count, readiness, request, result) and `requests` (writes with `planned`/extra/`attribution: uncertain`). HTTP 2xx alone ≠ CRUD proof — assertions prove it.
 - Cleanup is separate: `failed`/`not_run` → `incomplete` (exit nonzero) even when claims passed; warn that local test data may remain.

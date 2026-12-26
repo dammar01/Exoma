@@ -126,15 +126,15 @@
     },
     {
       "path": "hosts/claude/skills/verify-browser.md",
-      "sha256": "7714445f7f40cc214711ea0037990672c2980c0be486d9ed6fe119c7947df069",
-      "bytes": 10800,
+      "sha256": "a0880760c76d02b557fe1574d2c0a1e64004519905c74de3fa997e25a400de1d",
+      "bytes": 10821,
       "merge": "replace",
       "component": "prompt_bundle"
     },
     {
       "path": "hosts/claude/skills/verify.md",
-      "sha256": "9973b73bbac52be0ca78d5330f08cfa820ee1efeb97728419528f3ee809cef56",
-      "bytes": 9821,
+      "sha256": "bb62be0af30bfa4e0a531c3d53eb0da18402a7a3a6e2e7eb4ea221024d086487",
+      "bytes": 10093,
       "merge": "replace",
       "component": "prompt_bundle"
     },
@@ -406,8 +406,8 @@
     },
     {
       "path": "hosts/claude/hooks/workflow-statusline.py",
-      "sha256": "8814015c4942820d9aa1a7a4c818775786c1a811de20c036df754b162955f5e5",
-      "bytes": 10014,
+      "sha256": "22112b9219d6a39306da8ec07be601a9f3ed9f0c190a2245e773e10b88095417",
+      "bytes": 10647,
       "merge": "replace",
       "component": "runtime"
     },

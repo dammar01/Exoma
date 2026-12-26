@@ -17,6 +17,7 @@ from pathlib import Path
 
 from exoma.core.runtime.config_defaults import default_policies
 from exoma.core.workspace.workspace_paths import (
+    REPLACE_RETRY_DELAYS,
     _safe_component,
     atomic_write_text,
     now_iso,
@@ -1088,10 +1089,38 @@ def _usage_path(project_root: Path) -> Path:
     return _facts_path(project_root).with_name(USAGE_FILENAME)
 
 
-def _load_usage(project_root: Path) -> dict:
+def read_store_text(path: Path) -> str | None:
+    """A store's text, or None only when the file does not exist.
+
+    For a caller that writes back what it read: treating an unreadable file as an empty one
+    would replace the whole store with that caller's single row. Windows refuses a read for
+    a moment while another process holds or replaces the file, so that is retried first.
+    Raises OSError when the file is there and stays unreadable.
+    """
+    for delay in (*REPLACE_RETRY_DELAYS, None):
+        try:
+            return path.read_text(encoding="utf-8")
+        except (FileNotFoundError, NotADirectoryError):
+            return None
+        except PermissionError:
+            if delay is None:
+                raise
+            time.sleep(delay)
+    return None
+
+
+def _parse_usage(text: str | None) -> dict:
     try:
-        data = json.loads(_usage_path(project_root).read_text(encoding="utf-8"))
-        return data if isinstance(data, dict) else {}
+        data = json.loads(text or "")
+    except ValueError:
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _load_usage(project_root: Path) -> dict:
+    """The usage sidecar for ranking and eviction, where an unreadable one ranks nothing."""
+    try:
+        return _parse_usage(_usage_path(project_root).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {}
 
@@ -1120,7 +1149,8 @@ def record_citations(project_root: Path, items: list[dict]) -> dict:
     prune hold for a whole read-modify-write. The sidecar is written without the lock, by
     this function alone: two calls racing lose one update of a ranking-only signal, which
     eviction and decay can afford and a fact cannot. Raises OSError when the sidecar
-    cannot be written, so the caller can record it.
+    cannot be read or written, so the caller can record it and the counts already there
+    are not overwritten.
     """
     cited_by_key: dict[str, bool] = {}
     for item in items or []:
@@ -1133,7 +1163,7 @@ def record_citations(project_root: Path, items: list[dict]) -> dict:
         cited_by_key[key] = cited_by_key.get(key, False) or bool(item.get("referenced"))
     if not cited_by_key:
         return {"cited": 0, "uncited": 0}
-    usage = _load_usage(project_root)
+    usage = _parse_usage(read_store_text(_usage_path(project_root)))
     stamp = now_iso()
     for key, cited in cited_by_key.items():
         entry = usage.get(key)

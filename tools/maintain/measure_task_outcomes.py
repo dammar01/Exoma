@@ -67,6 +67,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 from exoma.core.audit import metrics, task_telemetry  # noqa: E402
 from exoma.core.audit.telemetry import load_quality  # noqa: E402
 from exoma.core.audit.transcript import project_slug  # noqa: E402
+from exoma.core.evidence.contracts import holds_thread_total  # noqa: E402
 from tools.maintain.measure_real_use import CORRECTION, load_usage, read_transcript  # noqa: E402
 from exoma.utils import osutil  # noqa: E402
 
@@ -405,6 +406,14 @@ def fixed_outside_feature(tasks: list[dict]) -> None:
                 break
 
 
+def measured_usage(path: str) -> list[dict]:
+    """Usage rows, with counts that are a codex thread's running total read as not measured."""
+    return [
+        {**row, **{key: None for key in row if key.startswith("actual_")}} if holds_thread_total(row) else row
+        for row in load_usage(path)
+    ]
+
+
 def ramp_up(rows: list[dict], first_edit: datetime | None) -> dict | None:
     """outcome.continuation_cost: delegated calls and provider input tokens recorded before
     the session's first edit -- what it spent finding its way in. None without a recorded edit."""
@@ -604,7 +613,7 @@ def collect_tasks(args) -> tuple[list[dict], int, list, list]:
             continue
         tdir = os.path.join(args.transcripts, project_slug(os.path.abspath(path)))
         usage_path = os.path.join(path, ".workflow", "data", "usage.jsonl")
-        usage = load_usage(usage_path)
+        usage = measured_usage(usage_path)
         inputs.append(Path(usage_path))
         data = Path(path) / ".workflow" / "data"
         inputs += [data / "tasks.jsonl", data / "quality.jsonl"]

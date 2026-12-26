@@ -1504,16 +1504,20 @@ unreadable receipt, or another schema is refused, never rolled back blind.
 
 The fact store, the knowledge store and the browser-knowledge store serialise their
 read-modify-write through `utils/owned_lock.OwnedFileLock`. The lock file is created with
-`O_EXCL` and holds `{pid, token, at}`. A lock is taken over only when its owner is provably
-gone: the recorded pid is not running, or the file has no readable owner and is older than
+`O_EXCL` and holds `{pid, token, at, identity}`. A lock is taken over only when its owner is provably
+gone: the recorded pid is not running, it now runs a process with another start `identity`
+(a reused pid), or the file has no readable owner and is older than
 the TTL (default 30 s — a writer that crashed between create and write). A live owner is
 waited for up to the deadline (default: the TTL) and then reported as
 `TimeoutError("lock <name> is still held by a running process")`; an old lock of a live
 process is never stolen. Reclaim is serialised through an OS advisory lock on
 `<lock>.reclaim`, and the owner is judged again inside it, so two writers that both saw the
 same dead pid cannot delete each other's fresh lock. Release removes the file only while it
-still carries the holder's token. A reused pid keeps a dead owner's lock looking alive, which
-ends in a timeout, not a concurrent write. The evidence store still uses its own lock
+still carries the holder's token. `identity` is null on macOS and BSD, where only `ps` could
+tell it, and absent in locks written before it existed; there a reused pid keeps a dead owner's
+lock looking alive, which ends in a timeout, not a concurrent write. The evidence index and the
+fact usage counts are never rewritten from a read that failed: the read is retried briefly, then
+the write is given up with an error. The evidence store still uses its own lock
 (`core/evidence/evidence_store._EvidenceLock`); migration takes all four store locks before
 moving anything.
 
@@ -1554,7 +1558,7 @@ one-byte file carrying an OS byte-range lock, kept between uses:
 
 | File | Kind | Content | Lifetime |
 | --- | --- | --- | --- |
-| `facts.jsonl.lock`, `e2e-knowledge.jsonl.lock`, `promote.lock` | `OwnedFileLock` | `{pid, token, at}` | Removed on release; a leftover empty one is a writer that crashed between create and write, reclaimed after the TTL |
+| `facts.jsonl.lock`, `e2e-knowledge.jsonl.lock`, `promote.lock` | `OwnedFileLock` | `{pid, token, at, identity}` | Removed on release; a leftover empty one is a writer that crashed between create and write, reclaimed after the TTL |
 | `<data dir>/storage/jobs/locks/<session>.lock` (per user, not the project) | job session lock | job id and token | Removed on release |
 | `graphify-out/.refresh.lock` | graph-refresh Stop hook or the runtime's lifecycle refresh, then the detached worker | `{pid, token, started, beat, graphify_pid}` | Removed by the worker holding the token. Held while `beat` is younger than 120 s, whatever the lock's age: the worker rewrites it every 15 s and graphify has no time limit. A lock without `beat` keeps the old rule (live pid, younger than 15 minutes). A stale one is removed by the next hook, the next runtime refresh, or `clean`; nothing kills a process |
 | `evidence.jsonl.lock` | OS lock on byte 0 | one NUL byte | Kept: the lock is the open handle, released by closing it |
@@ -1591,7 +1595,28 @@ fail differently:
   `call_meta_error`, no field on the result. A missing usage or audit row is therefore not
   evidence that the call failed.
 
-Usage rows carry contract version 4 (below). Version 3 added six fields, all `None` on older rows:
+### Usage rows
+
+Usage rows carry contract version 6. Version 6 adds two fields and
+changes one meaning:
+
+- `tool_version` — the Exoma release that wrote the row.
+- `incomplete_reasons` — on the final row of a verify that ended `incomplete`, and in the result
+  as `meta.incomplete_reasons`, on the pointer, in `execution.json` and counted by `report`
+  (`verify_outcomes`). One or more of: `contract` (the reply broke the `[VERIFICATION]`
+  contract), `no_done_verdict` (the reviewer did not declare `DONE`), `runtime_gap` (tests
+  missing, refused or unfinished, or a browser run that did not settle), `declared_gap` (the
+  reviewer listed something it could not check). It explains the verdict and changes nothing:
+  `pass` still needs an empty `not_verified`, and exit codes follow the warning kinds.
+- **Codex counts are per run.** `turn.completed` reports the thread's running total, so on a
+  resumed thread the row holds the difference to the total recorded after the previous run
+  (`usage_total` in the session record's `provider_thread_meta`). When that difference is unknown
+  (no total recorded yet, a total that went down, or a previous run that reported none, was
+  killed or raised) the row stays `token_source: estimated`. Rows before v6 of a resumed Codex call hold the thread total;
+  the report, the budget and the statusline read them as estimated, the stored rows are not
+  rewritten.
+
+Version 3 added six fields, all `None` on older rows:
 
 - `reuse_outcome` — why the reuse lookup did or did not serve the command: `hit`,
   `no_prior`, `context_changed` (same command and task asked before under a different

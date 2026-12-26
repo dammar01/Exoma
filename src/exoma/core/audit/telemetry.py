@@ -446,6 +446,24 @@ def _work_units(rows) -> int:
     return len(_work_groups(rows))
 
 
+def verify_outcomes(rows) -> dict:
+    """Judged verify commands by verdict, and why the incomplete ones were not a pass.
+
+    One command can carry several reasons, so the reasons add up to more than `incomplete`.
+    `unrecorded` is an incomplete verify written before contract v6.
+    """
+    verdicts = {"pass": 0, "fail": 0, "incomplete": 0}
+    reasons: dict[str, int] = {}
+    for row in rows:
+        if row.command != "verify" or row.verdict not in verdicts:
+            continue
+        verdicts[row.verdict] += 1
+        if row.verdict == "incomplete":
+            for reason in row.incomplete_reasons or ["unrecorded"]:
+                reasons[reason] = reasons.get(reason, 0) + 1
+    return {**verdicts, "incomplete_by_reason": dict(sorted(reasons.items()))}
+
+
 def graph_refresh(project_root) -> dict:
     """What the graph-refresh Stop hook cost, from its rows in the quality stream (DEC-012).
 
@@ -1068,6 +1086,7 @@ def report(project_root) -> dict:
                 round(cost["total_tokens"] / accepted_count) if accepted_count else None
             ),
         },
+        "verify_outcomes": verify_outcomes(rows),
         "premium_context_avoided": {
             "total_tokens": sum(avoided),
             "measured_calls": len(avoided),

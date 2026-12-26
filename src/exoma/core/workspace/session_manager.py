@@ -84,19 +84,85 @@ def record_provider_thread_state(
     session: dict,
     provider: str | None,
     *,
-    input_tokens: int | None = None,
     degraded: bool | None = None,
     degraded_reason: str | None = None,
 ) -> None:
-    """Update freshness telemetry (latest input tokens and degradation flag) for `provider`."""
+    """Record whether `provider`'s thread gave a damaged answer and should not be resumed.
+
+    Size is not a reason to drop a thread: every provider CLI compacts its own context.
+    """
     if not provider:
         return
     entry = provider_thread_meta(session, provider)
-    if isinstance(input_tokens, int) and input_tokens >= 0:
-        entry["last_input_tokens"] = input_tokens
+    entry.pop("last_input_tokens", None)  # written up to 1.4.4, read by nothing now
     if degraded is not None:
         entry["degraded"] = bool(degraded)
         entry["degraded_reason"] = degraded_reason if degraded else None
+
+
+_USAGE_FIELDS = ("input_tokens", "output_tokens", "reasoning_tokens", "cached_input_tokens")
+
+
+def hold_usage_total(session: dict, provider: str | None) -> dict | None:
+    """Take the thread's recorded total off the session for the length of one run.
+
+    A run that is killed or raises never gets to replace the total. Left on record, it would
+    charge that run to the next one; gone, the next one reads as not measured.
+    """
+    if not provider:
+        return None
+    return provider_thread_meta(session, provider).pop("usage_total", None)
+
+
+def restore_usage_total(session: dict, provider: str | None, held: dict | None) -> None:
+    """Put a held total back: for the charge, or because no provider ran."""
+    if provider and held is not None:
+        provider_thread_meta(session, provider)["usage_total"] = held
+
+
+def take_run_usage(
+    session: dict,
+    provider: str | None,
+    *,
+    thread_id: str | None,
+    fresh: bool,
+    usage: dict | None,
+) -> dict | None:
+    """What ONE run spent, from a provider that reports its thread's running total.
+
+    Codex's `turn.completed` counts everything the thread has used since it was opened, so
+    a resumed call's figure contains every call before it. The total is kept per thread and
+    the next run is charged the difference.
+
+    None, "not measured", when the difference cannot be known: no total recorded for this
+    thread, or one that went down. A run that reported no usage drops the recorded total,
+    because the next difference would otherwise charge both runs to the second one.
+    """
+    if not provider:
+        return usage
+    entry = provider_thread_meta(session, provider)
+    previous = entry.pop("usage_total", None)
+    if not isinstance(usage, dict):
+        return None
+    if thread_id:
+        entry["usage_total"] = {
+            "thread_id": thread_id,
+            **{field: usage.get(field) for field in _USAGE_FIELDS},
+        }
+    if fresh:
+        return usage
+    if not thread_id or not isinstance(previous, dict) or previous.get("thread_id") != thread_id:
+        return None
+    spent: dict = {}
+    for field in _USAGE_FIELDS:
+        now, before = usage.get(field), previous.get(field)
+        if now is None or before is None:
+            spent[field] = None
+        elif now < before:
+            return None
+        else:
+            spent[field] = now - before
+    return spent
 
 
 def reset_provider_session(session: dict, provider: str | None, reason: str) -> bool:
@@ -112,7 +178,8 @@ def reset_provider_session(session: dict, provider: str | None, reason: str) -> 
     if session.get("provider") == provider:
         session["provider_session_id"] = None
     entry = provider_thread_meta(session, provider)
-    entry["last_input_tokens"] = 0
+    entry.pop("last_input_tokens", None)
+    entry.pop("usage_total", None)
     entry["degraded"] = False
     entry["degraded_reason"] = None
     entry["reset_count"] = int(entry.get("reset_count") or 0) + 1
@@ -188,18 +255,43 @@ class SessionManager:
         session: dict,
         provider: str | None,
         *,
-        input_tokens: int | None = None,
         degraded: bool | None = None,
         degraded_reason: str | None = None,
     ) -> None:
         record_provider_thread_state(
             session,
             provider,
-            input_tokens=input_tokens,
             degraded=degraded,
             degraded_reason=degraded_reason,
         )
         self._save(session)
+
+    def hold_usage_total(self, session: dict, provider: str | None) -> dict | None:
+        held = hold_usage_total(session, provider)
+        if held is not None:
+            try:
+                self._save(session)
+            except OSError:
+                pass  # the run goes on; only a kill after this too would miscount one row
+        return held
+
+    def restore_usage_total(self, session: dict, provider: str | None, held: dict | None) -> None:
+        restore_usage_total(session, provider, held)
+        if held is not None:
+            self._save(session)
+
+    def take_run_usage(
+        self,
+        session: dict,
+        provider: str | None,
+        *,
+        thread_id: str | None,
+        fresh: bool,
+        usage: dict | None,
+    ) -> dict | None:
+        spent = take_run_usage(session, provider, thread_id=thread_id, fresh=fresh, usage=usage)
+        self._save(session)
+        return spent
 
     def record_run(self, session: dict, command: str) -> None:
         history = session.setdefault("history", {})

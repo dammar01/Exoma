@@ -148,6 +148,17 @@ def main():
                     failed += 1
                     continue
 
+                # Before contract v6 a resumed codex row held its thread's running total,
+                # not the call's own spend (core/evidence/contracts.py `holds_thread_total`).
+                # Adding those up counts the early calls again each time: use the estimate.
+                if (
+                    row.get("provider") == "codex"
+                    and row.get("provider_resumed") is True
+                    and (row.get("contract_version") or 0) < 6
+                ):
+                    row = {k: v for k, v in row.items() if not k.startswith("actual_")}
+                    row["token_source"] = "estimated"
+
                 # This session only, like the token count beside it. A project-lifetime
                 # figure next to a session one reads as a ratio that was never measured:
                 # right after /clear the bar said "Second Agent 0 | Saved 129.5k", which

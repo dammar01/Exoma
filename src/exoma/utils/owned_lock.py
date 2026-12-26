@@ -12,14 +12,16 @@ handle is open:
   path belonged to the next writer, so the first writer's exit deleted a lock it no longer
   owned and let a third writer in beside the second.
 
-This lock writes `{pid, token}` into the file. A lock is taken over only when its owner
-is provably gone: the recorded pid is not running, or the file is unreadable and older
+This lock writes `{pid, token, identity}` into the file. A lock is taken over only when its
+owner is provably gone: the recorded pid is not running, it now hosts a process with another
+start identity (a reused pid), or the file is unreadable and older
 than the TTL (a writer that crashed between create and write). A live owner is waited
 for up to the deadline and then reported as `TimeoutError` — waiting longer would hang
 the caller, and taking the lock would bring back the concurrent write this exists to
 stop. Release removes the file only while it still carries this holder's token.
 """
 
+import functools
 import json
 import os
 import time
@@ -56,6 +58,34 @@ def _release_os_lock(handle) -> None:
         handle.close()
 
 
+@functools.lru_cache(maxsize=1)
+def _identity_of(pid: int) -> str | None:
+    """This process's start identity, or None where only `ps` could tell it.
+
+    `ps -o lstart=` prints local time, so two processes with a different TZ or locale read
+    one start differently, and a live owner would look like a reused pid. Those hosts keep
+    the pid-only rule. Keyed by pid so a forked child does not inherit its parent's value.
+    """
+    if not osutil.IS_WINDOWS and not Path("/proc/self/stat").exists():
+        return None
+    return osutil.process_identity(pid)
+
+
+def _pid_reused(owner: dict) -> bool:
+    """Whether the recorded pid provably hosts a different process now.
+
+    False for a lock written without an identity (an older version) or when either side
+    cannot be read: unknown is never proof, and the pid rule then decides alone.
+    """
+    recorded = owner.get("identity")
+    if not isinstance(recorded, str) or not recorded or recorded.startswith("ps:"):
+        return False
+    return (
+        osutil.process_generation(owner.get("pid"), expected_identity=recorded)
+        == osutil.PROCESS_REUSED
+    )
+
+
 class OwnedFileLock:
     def __init__(self, path: Path, ttl_seconds: float = 30.0, wait_seconds: float | None = None):
         self.path = Path(path)
@@ -68,7 +98,12 @@ class OwnedFileLock:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         deadline = time.monotonic() + self.wait_seconds
         payload = json.dumps(
-            {"pid": os.getpid(), "token": self.token, "at": time.time()}
+            {
+                "pid": os.getpid(),
+                "token": self.token,
+                "at": time.time(),
+                "identity": _identity_of(os.getpid()),
+            }
         ).encode("utf-8")
         while True:
             try:
@@ -126,6 +161,8 @@ class OwnedFileLock:
         owner = self._read_owner()
         pid = owner.get("pid")
         if isinstance(pid, int) and pid > 0:
+            if _pid_reused(owner):
+                return True
             if pid == os.getpid() and owner.get("token") != self.token:
                 # Our own process, another holder object: alive by definition.
                 return False
@@ -173,7 +210,10 @@ class OwnedFileLock:
                 return False
             pid = owner.get("pid")
             if isinstance(pid, int) and pid > 0:
-                gone = not (pid == os.getpid() and owner.get("token") != self.token) and not osutil.process_alive(pid)
+                gone = _pid_reused(owner) or (
+                    not (pid == os.getpid() and owner.get("token") != self.token)
+                    and not osutil.process_alive(pid)
+                )
             else:
                 gone = age > self.ttl_seconds
             return gone and self._unlink()

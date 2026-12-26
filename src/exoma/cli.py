@@ -44,7 +44,7 @@ from exoma.core.runtime.state import ensure_workflow_workspace
 from exoma.core.runtime.upgrade import needs_upgrade, upgrade_workflow_workspace, workspace_versions
 from exoma.core.workspace.workspace_paths import detect_project_root, workflow_paths
 from exoma.config.settings import (
-    # These two are read as `_main().DEFAULT_*` from core/evidence/result_shaping.py, and the
+    # core/evidence/result_shaping.py reads these two from this module (`_threshold`), and the
     # harness lowers them on `main` to exercise the ref_only threshold. Imported here
     # so that indirection has something to find — not unused, just used elsewhere.
     DEFAULT_CONTENT_PREVIEW_CHARS,  # noqa: F401
@@ -69,6 +69,13 @@ BACKGROUND_COMMANDS = {"explore", "plan", "analyze", "verify", "verify-browser"}
 
 # Split out in v3.4.3. Re-exported so every existing caller of `main.<name>`
 # keeps working; the singletons above stay here because this is the entry point.
+from exoma.core.evidence import result_shaping  # noqa: E402
+from exoma.core.jobs import job_lifecycle  # noqa: E402
+
+# Core reaches the singletons through this module object, so patching `main.<name>` holds.
+job_lifecycle.bind_entry_point(sys.modules[__name__])
+result_shaping.bind_entry_point(sys.modules[__name__])
+
 from exoma.core.jobs.job_lifecycle import (  # noqa: E402,F401
     capacity_busy_error,
     _apply_job_thresholds,

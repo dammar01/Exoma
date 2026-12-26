@@ -124,7 +124,8 @@ def _test_provider_threads_are_kept_per_provider() -> None:
             f"both threads are persisted, the flat key follows the active provider: {stored}",
         )
 
-        # Freshness reset: degraded low-confidence + in_scope_unreachable opens a fresh thread next call.
+        # An answer that calls a readable file unreachable opens a fresh thread next call.
+        # Ground the run really could not reach, and a large token count, do not.
         degraded_session = store.load_or_create("degraded-reset")
 
         class _DegradedAdapter(_ThreadAdapter):
@@ -139,7 +140,7 @@ def _test_provider_threads_are_kept_per_provider() -> None:
                 self.last_call_meta = {"provider_usage": {"input_tokens": self._input_tokens, "output_tokens": 50}}
                 return res
 
-        low_reply = (
+        unreachable_reply = (
             "[EVIDENCE]\nconfidence: low\ngrounded:\n- a [a.py:1]\n"
             "scope_not_covered:\n- [in_scope_unreachable] uninspected\nuncertainties:\n- incomplete\n"
             "[DIGEST]\nsummary: low.\nkey_findings:\n- x\nevidence_basis: mixed\nrisk_level: high\n"
@@ -151,9 +152,19 @@ def _test_provider_threads_are_kept_per_provider() -> None:
             "[DIGEST]\nsummary: ok.\nkey_findings:\n- x\nevidence_basis: grounded\nrisk_level: low\n"
             "recommended_next_action: none\nconfidence: high\n"
         )
+        (root / "readable.py").write_text("x = 1\n", encoding="utf-8")
+        low_reply = unreachable_reply.replace("uninspected", "`readable.py` could not be opened")
+        d0 = _DegradedAdapter("codex-bad-1", unreachable_reply, input_tokens=5_000_000)
+        Executor(router=_router("codex"), adapter=d0, session_manager=store).execute(
+            "analyze", "q0", degraded_session, str(root), allow_reuse=False, session_manager=store
+        )
         d1 = _DegradedAdapter("codex-bad-1", low_reply, input_tokens=500)
         Executor(router=_router("codex"), adapter=d1, session_manager=store).execute(
             "analyze", "q1", degraded_session, str(root), allow_reuse=False, session_manager=store
+        )
+        assert_true(
+            d1.resumed[0] == "codex-bad-1",
+            f"unreachable ground and a large token count must both keep the thread: {d1.resumed}",
         )
         d2 = _DegradedAdapter("codex-fresh-2", ok_reply, input_tokens=250_000)
         res2 = Executor(router=_router("codex"), adapter=d2, session_manager=store).execute(
@@ -168,8 +179,8 @@ def _test_provider_threads_are_kept_per_provider() -> None:
             "analyze", "q3", degraded_session, str(root), allow_reuse=False, session_manager=store
         )
         assert_true(
-            d3.resumed == [None] and (res3.get("meta") or {}).get("thread_reset_reason") == "input_token_limit",
-            f"exceeding thread input token cap must reset codex thread: resumed={d3.resumed} meta={res3.get('meta')}",
+            d3.resumed == ["codex-fresh-2"] and "thread_reset_reason" not in (res3.get("meta") or {}),
+            f"a large token count never resets a thread: resumed={d3.resumed} meta={res3.get('meta')}",
         )
     finally:
         shutil.rmtree(root, ignore_errors=True)

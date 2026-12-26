@@ -14,6 +14,7 @@ from exoma.core.evidence.fact_store import (
     _read_lines,
     current_anchor_line,
     fact_statuses,
+    read_store_text,
     resolve_project_file,
 )
 from exoma.core.workspace.workspace_paths import (
@@ -339,14 +340,15 @@ def _cached_anchor_hash(
 
 
 def _load(project_root: Path) -> list[dict]:
-    p = _path(project_root)
-    if not p.is_file():
+    """Every indexed row; [] only when there is no index.
+
+    Raises OSError when the index exists and cannot be read. `record` saves what this
+    returns plus one row, so reporting a failed read as empty would erase the index.
+    """
+    text = read_store_text(_path(project_root))
+    if text is None:
         return []
     out: list[dict] = []
-    try:
-        text = p.read_text(encoding="utf-8")
-    except OSError:
-        return []
     for ln in text.splitlines():
         ln = ln.strip()
         if not ln:

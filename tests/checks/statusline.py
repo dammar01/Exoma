@@ -38,6 +38,10 @@ _FAILED = {"session_id": "main-1", "ok": False, "prompt_id": "p2", "token_source
            "estimated_input_tokens": 50000, "estimated_output_tokens": 0, "premium_context_avoided_tokens": 999}
 _ESTIMATED = {"session_id": "main-1", "ok": True, "prompt_id": "p3", "token_source": "estimated",
               "estimated_input_tokens": 500, "estimated_output_tokens": 100, "premium_context_avoided_tokens": 300}
+# Written before contract v6: the actual counts are the codex thread's running total.
+_OLD_CODEX = {**_ESTIMATED, "prompt_id": "p4", "token_source": "provider", "provider": "codex",
+              "provider_resumed": True, "contract_version": 5,
+              "actual_input_tokens": 2_000_000, "actual_output_tokens": 9000}
 _OTHER_SESSION = {**_MEASURED, "session_id": "main-2", "prompt_id": "p9"}
 
 
@@ -83,3 +87,12 @@ def _test_statusline_failed_calls_are_not_estimates() -> None:
             "Second Agent ~1.8k tok (800 cached) / 2 calls" in mixed and "failed" not in mixed and "Saved ~500 tok" in mixed,
             f"[{flavour}] a completed call that only has an estimate still marks `~`: {mixed!r}",
         )
+
+        for ok in (True, False):
+            old = _render(command, [_MEASURED, {**_OLD_CODEX, "ok": ok}])
+            assert_true(
+                "Second Agent ~1.8k tok (800 cached) / 2 calls" in old and "failed" not in old and "Saved ~500 tok" in old,
+                f"[{flavour}] an old codex thread total is read as its estimate (ok={ok}): {old!r}",
+            )
+        current = _render(command, [_MEASURED, {**_OLD_CODEX, "contract_version": 6}])
+        assert_true("~" not in current, f"[{flavour}] a v6 codex row is a measurement: {current!r}")

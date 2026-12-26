@@ -12,6 +12,10 @@ rather than zeroed, because a zero reads as a measurement and averages into the 
 one.
 """
 
+import json
+import shutil
+import tempfile
+
 from exoma.core.workspace.workspace_paths import data_dir
 from pathlib import Path
 
@@ -129,14 +133,14 @@ def _adapters_read_usage_out_of_their_own_streams() -> None:
             '{"type":"turn.completed","usage":{"input_tokens":100,"output_tokens":300,'
             '"output_tokens_details":{"reasoning_tokens":250}}}',
             '{"type":"item.completed","item":{"type":"agent_message","text":"answer"}}',
-            '{"type":"turn.completed","usage":{"input_tokens":50,"output_tokens":20}}',
+            '{"type":"turn.completed","usage":{"input_tokens":150,"output_tokens":320}}',
         ]
     )
     usage = CodexAdapter.extract_usage(stream)
     assert_true(
         usage["input_tokens"] == 150 and usage["output_tokens"] == 320,
-        "every turn.completed in a run must be summed; a multi-turn run that reports one "
-        "turn's tokens understates the call it measures",
+        "codex reports the thread's running total on every turn.completed, so the last one is "
+        "the figure; adding them up counts the first turn twice",
     )
     assert_true(
         CodexAdapter.clean_output(stream) == "answer",
@@ -557,6 +561,145 @@ def _rows(root) -> list[dict]:
     ]
 
 
+def _a_resumed_codex_thread_is_charged_per_run() -> None:
+    from exoma.core.workspace.session_manager import (
+        provider_thread_meta,
+        reset_provider_session,
+        take_run_usage,
+    )
+
+    def total(count):
+        return {"input_tokens": count, "output_tokens": count // 10,
+                "reasoning_tokens": None, "cached_input_tokens": count // 2}
+
+    session: dict = {}
+
+    def run(count, thread="t1", fresh=False):
+        usage = None if count is None else total(count)
+        spent = take_run_usage(session, "codex", thread_id=thread, fresh=fresh, usage=usage)
+        return None if spent is None else spent["input_tokens"]
+
+    assert_true(run(1000, fresh=True) == 1000, "a fresh thread's total is the run's own spend")
+    assert_true(run(1600) == 600, "a resumed run is charged only what it added to the thread")
+    session = json.loads(json.dumps(session))
+    assert_true(run(1700) == 100, "the total survives the session record's round trip")
+    assert_true(run(None) is None and run(2500) is None,
+                "a run that reported nothing leaves the next difference covering two runs: not measured")
+    assert_true(run(2600) == 100, "and the run after that is measured again")
+    assert_true(run(50) is None and run(80) == 30, "a total that went down is not a spend, and is the new baseline")
+    assert_true(run(900, thread="t2") is None, "another thread's total is no baseline")
+    assert_true(run(400, thread="t3", fresh=True) == 400, "a resume answered on a new thread starts from zero")
+    reset_provider_session(session, "codex", "test")
+    assert_true("usage_total" not in provider_thread_meta(session, "codex"), "a reset thread leaves no baseline")
+    assert_true(take_run_usage({}, "codex", thread_id="old", fresh=False, usage=total(5)) is None,
+                "a thread opened before totals were kept is not measured on its first resume")
+
+
+def _codex_rows_hold_what_each_run_spent() -> None:
+    """Through the executor: the row, not only the helper, holds the run's own spend."""
+
+    from exoma.core.provider.executor import Executor
+    from exoma.core.runtime.state import ensure_workflow_workspace
+    from exoma.core.workspace.session_manager import SessionManager
+    from tests.checks.provider_sessions import _router, _ThreadAdapter
+
+    class _Codex(_ThreadAdapter):
+        total = 0
+
+        def run(self, prompt, session, model=None, work_dir=None):
+            resumed = bool(session.get("provider_session_id"))
+            result = super().run(prompt, session, model, work_dir)
+            self.total += 1000
+            self.last_call_meta = {
+                "returncode": 0, "resumed": resumed, "thread_changed": False, "usage_thread_id": self.issued,
+                "provider_usage": {"input_tokens": self.total, "output_tokens": 10 * self.total,
+                                   "reasoning_tokens": 0, "cached_input_tokens": 0},
+            }
+            return result
+
+    root = Path(tempfile.mkdtemp(prefix="aw-codex-usage-"))
+    try:
+        ensure_workflow_workspace(root, None)
+        store = SessionManager(data_dir(root) / "provider-sessions")
+        session = store.load_or_create("codex-usage")
+        adapter = _Codex("codex", "thread-1")
+        for task in ("first question", "second question", "third question"):
+            executor = Executor(router=_router("codex"), adapter=adapter, session_manager=store)
+            result = executor.execute("analyze", task, session, str(root), allow_reuse=False, session_manager=store)
+            assert_true(result.get("ok"), f"fixture call failed: {result}")
+        rows = _rows(root)
+        assert_true(
+            [row["actual_input_tokens"] for row in rows] == [1000, 1000, 1000],
+            f"each row holds its own run, not the thread total: {[row['actual_input_tokens'] for row in rows]}",
+        )
+        assert_true(
+            all(row["contract_version"] == 6 and row["tool_version"] for row in rows),
+            "rows name the contract and the release that wrote them",
+        )
+
+        # The thread goes on growing under a run that dies; the row after it must not pay.
+        record = data_dir(root) / "provider-sessions" / "codex-usage.json"
+        on_disk = []
+
+        class _Dying(_Codex):
+            def run(self, *args, **kwargs):
+                super().run(*args, **kwargs)
+                on_disk.append("usage_total" in record.read_text(encoding="utf-8"))
+                self.last_call_meta = {"phase": "agent"}  # what codex leaves before its process ends
+                raise RuntimeError("killed")
+
+        class _Refusing(_Codex):
+            def run(self, *args, **kwargs):
+                self.last_call_meta = None
+                return {"ok": False, "content": "refused", "meta": {"error_type": "command_not_found"}}
+
+        def ask(kind, task):
+            other = kind("codex", "thread-1")
+            other.total = adapter.total
+            executor = Executor(router=_router("codex"), adapter=other, session_manager=store)
+            before = len(_rows(root))
+            try:
+                executor.execute("analyze", task, session, str(root), allow_reuse=False, session_manager=store)
+            except RuntimeError:
+                pass
+            adapter.total = other.total
+            return [row["actual_input_tokens"] for row in _rows(root)[before:]]
+
+        ask(_Refusing, "a call that never started")
+        assert_true(ask(_Codex, "fourth") == [1000], "a refusal before any provider ran keeps the baseline")
+        ask(_Dying, "a call that is killed")
+        assert_true(on_disk == [False], "no total stays on record while a run is in flight")
+        assert_true(ask(_Codex, "fifth") == [None], "the row after a killed run is not measured, not charged for both")
+        assert_true(ask(_Codex, "sixth") == [1000], "and the one after that is measured again")
+
+        class _Continued(_Codex):
+            def run(self, *args, **kwargs):
+                result = super().run(*args, **kwargs)
+                if len(self.resumed) == 1:
+                    result["content"] = "still reading"
+                return result
+
+        assert_true(ask(_Continued, "seventh") == [1000, 1000], "a continuation is charged against its first call's total")
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+
+
+def _old_codex_thread_totals_are_not_counted() -> None:
+    old = {"provider": "codex", "provider_resumed": True, "contract_version": 5, "token_source": "provider",
+           "estimated_input_tokens": 7, "estimated_output_tokens": 3,
+           "actual_input_tokens": 2_000_000, "actual_output_tokens": 9000}
+    row = UsageRecord.from_dict(old)
+    assert_true(
+        row.actual_input_tokens is None and row.token_source == "estimated" and billable_input(row) == 7,
+        f"a pre-v6 resumed codex row holds a thread total and reads as not measured: {row}",
+    )
+    for change in ({"contract_version": 6}, {"provider_resumed": False}, {"provider": "claude"}):
+        assert_true(
+            UsageRecord.from_dict({**old, **change}).actual_input_tokens == 2_000_000,
+            f"only that combination is a thread total: {change}",
+        )
+
+
 def _the_common_single_call_path_records_who_reported_it() -> None:
     """One adapter call, one row, and the row names its provider.
 
@@ -931,6 +1074,9 @@ def _test_usage_token_accounting() -> None:
     _billing_prefers_measurement_and_refuses_to_double_count()
     _report_and_budget_read_the_measured_rows()
     _a_continuation_records_each_call_and_counts_the_saving_once()
+    _a_resumed_codex_thread_is_charged_per_run()
+    _codex_rows_hold_what_each_run_spent()
+    _old_codex_thread_totals_are_not_counted()
     _the_common_single_call_path_records_who_reported_it()
     _a_failed_call_records_what_it_burned()
     _a_continuation_that_never_spawned_does_not_double_the_first_call()

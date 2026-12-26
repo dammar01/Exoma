@@ -23,14 +23,18 @@ import hashlib
 from dataclasses import asdict, dataclass, field, fields
 from typing import Any
 
+from exoma.config.settings import TOOL_VERSION
+
 # Bumped to 2 when the actual_* token fields landed. The number is a reading aid, not a
 # gate: `_coerce` drops unknown keys either way, so a v1 row stays readable and simply
 # reports its actual_* fields as None — which is the truth about it. Bumped to 3 for
 # reuse_outcome/graph_status/graph_ms/provider_resumed/provider_thread_changed/effort; a
 # v2 row reads them as None, "not recorded". Bumped to 4 for e2e_stage/browser_seconds,
 # and because a browser run that reached no provider stopped writing a row at all.
-# Bumped to 5 for per-call knowledge attribution summary counts.
-CONTRACT_VERSION = 5
+# Bumped to 5 for per-call knowledge attribution summary counts. Bumped to 6 for
+# `tool_version` and `incomplete_reasons`, and because a resumed codex row now holds what
+# the run spent: before, it held the thread's running total (`holds_thread_total`).
+CONTRACT_VERSION = 6
 
 # Where the usage stream lands, relative to the project's `.workflow` directory. A sibling
 # of redactions.jsonl and deliberately project-local: telemetry about a codebase is
@@ -70,6 +74,21 @@ def _coerce(cls, payload: dict | None):
     known = {item.name for item in fields(cls)}
     data = {key: value for key, value in (payload or {}).items() if key in known}
     return cls(**data)
+
+
+def holds_thread_total(payload: dict) -> bool:
+    """Whether a stored usage row's counts are a codex thread's total, not the call's own.
+
+    True for a resumed codex call recorded before contract v6. The spend of that one call
+    is not recoverable from the row, and summing such rows counts the thread's early calls
+    once per later call.
+    """
+    version = payload.get("contract_version")
+    return (
+        payload.get("provider") == "codex"
+        and payload.get("provider_resumed") is True
+        and not (isinstance(version, int) and version >= 6)
+    )
 
 
 def correlation_id_for(project_root, session_id: str, task: str) -> str:
@@ -372,13 +391,26 @@ class UsageRecord:
     # A count, never the values: the whole reason they were scrubbed is that they should
     # exist nowhere on disk, and telemetry is not an exception to that.
     redactions: int = 0
+    # Why a verify ended `incomplete`, on its final row (`contract.INCOMPLETE_REASONS`).
+    # None on any other verdict and on rows before contract v6.
+    incomplete_reasons: list[str] | None = None
+    # The Exoma release that wrote the row. None before contract v6.
+    tool_version: str | None = None
 
     def to_dict(self) -> dict:
         return asdict(self)
 
     @classmethod
     def from_dict(cls, payload: dict | None) -> "UsageRecord":
-        return _coerce(cls, payload)
+        """A stored row. Counts that are a thread total are read as not measured."""
+        record = _coerce(cls, payload)
+        if holds_thread_total(payload or {}):
+            record.actual_input_tokens = None
+            record.actual_output_tokens = None
+            record.actual_reasoning_tokens = None
+            record.actual_cached_input_tokens = None
+            record.token_source = "estimated"
+        return record
 
 
 def billable_input(row: "UsageRecord") -> int:
@@ -473,8 +505,11 @@ def usage_from_result(
     if spec.command == "verify" and verdict is not None:
         accepted = verdict == "pass"
 
+    reasons = meta.get("incomplete_reasons")
     return UsageRecord(
         recorded_at=recorded_at,
+        tool_version=TOOL_VERSION,
+        incomplete_reasons=list(reasons) if verdict == "incomplete" and reasons else None,
         correlation_id=spec.correlation_id,
         session_id=spec.session_id,
         prompt_id=call.get("prompt_id"),
