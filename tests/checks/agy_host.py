@@ -22,7 +22,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from tests.checks.support import assert_true, no_console
+from tests.checks.support import assert_true, make_workspace, no_console
 
 REPO = Path(__file__).resolve().parents[2]
 HOOKS = REPO / "src" / "exoma" / "_bundle" / "config" / "hosts" / "claude" / "hooks"
@@ -65,13 +65,47 @@ def _runtime(root: Path, main_id: str) -> Path:
     return root / ".workflow" / "data" / "sessions" / main_id / "runtime"
 
 
+def _agy_workspace_contract() -> None:
+    """Only a set-up workspace is bound; one without its runner is told, not armed."""
+    with tempfile.TemporaryDirectory(prefix="exoma-agy-workspace-") as tmp:
+        home = Path(tmp) / "home"
+        stray = Path(tmp) / "stray"
+        for d in (home / ".gemini", stray / ".workflow" / "data"):
+            d.mkdir(parents=True)
+        out = _run(home, "PreInvocation", _payload(stray, "conv-stray", "/.explore x", invocationNum=0))
+        assert_true(out == {}, f"a folder holding only .workflow/data is left alone: {out}")
+        assert_true(not (home / ".gemini" / "exoma_session_registry.json").exists()
+                    and [p.name for p in (stray / ".workflow" / "data").iterdir()] == [],
+                    "nothing is bound or written for it")
+
+        # An earlier release bound conversations to such a folder, and armed them.
+        rt = _runtime(stray, "main_old")
+        rt.mkdir(parents=True)
+        (rt / "delegated.marker").write_text(json.dumps({"command": "explore"}), encoding="utf-8")
+        (home / ".gemini" / "exoma_session_registry.json").write_text(
+            json.dumps({"conv-old": {"main_session_id": "main_old", "cwd": str(stray)}}), encoding="utf-8")
+        out = _run(home, "PreToolUse", _tool(stray, "conv-old", "x", "grep_search", Query="foo"))
+        assert_true(out == {"decision": "allow"}, f"an old binding to it gates nothing: {out}")
+        assert_true(_run(home, "PreInvocation", _payload(stray, "conv-old", "halo", invocationNum=0)) == {}
+                    and [p.name for p in rt.iterdir()] == ["delegated.marker"], "and is written no further")
+
+        root = make_workspace(Path(tmp) / "norunner")
+        (root / ".workflow" / "run.sh").unlink()
+        out = _run(home, "PreInvocation", _payload(root, "conv-n1", "/.explore x", invocationNum=0))
+        assert_true(".workflow/run.sh is missing" in json.dumps(out) and "/.init" in json.dumps(out),
+                    f"the agent is told what to run: {out}")
+        assert_true(not list(root.rglob("delegated.marker")), "nothing is armed without a runner")
+
+
 def _test_agy_host_contract() -> None:
+    _agy_workspace_contract()
     with tempfile.TemporaryDirectory(prefix="exoma-agy-host-") as tmp:
         home = Path(tmp) / "home"
         root = Path(tmp) / "project"
         other = Path(tmp) / "other"
         for d in (home / ".gemini", root / ".workflow" / "data" / "sessions", other):
             d.mkdir(parents=True)
+        make_workspace(root)
         (root / ".workflow" / "config.json").write_text(json.dumps({
             "policies": {"write_allowed_outside_root": [str(other / "allowed")]},
         }), encoding="utf-8")

@@ -42,7 +42,7 @@ def _root(cwd):
         return None
     path = Path(cwd).resolve()
     for candidate in (path, *path.parents):
-        if (candidate / ".workflow").is_dir():
+        if wp.is_workspace(str(candidate)):
             return candidate
     return None
 
@@ -64,13 +64,13 @@ def _bound(session_id):
     data = wp.read_json(str(path)) if path else None
     if not isinstance(data, dict) or not data.get("main_session_id") or not data.get("cwd"):
         return None
-    if not (Path(data["cwd"]) / ".workflow").is_dir():
+    if not wp.is_workspace(data["cwd"]):
         return None
     return data
 
 
 def _bind(session_id, cwd):
-    """The session's binding, created on its first prompt in a project with .workflow/."""
+    """The session's binding, created on its first prompt in a workspace."""
     known = _bound(session_id)
     if known:
         return known, True
@@ -110,6 +110,9 @@ def _binding_text(entry, reused, contract=None):
                  "refer to those here.")
     if entry.get("hint"):
         text += "\n" + entry["hint"]
+    # Judged on every call: `init` run during the turn makes the notice false.
+    if entry.get("notice") and wp.missing_runner_notice(entry["cwd"], _profile()):
+        text += "\n" + entry["notice"]
     if contract:
         text += "\n\n" + contract
     return text
@@ -145,16 +148,18 @@ def user_prompt_submit(payload):
     # Without a prompt source, execute stays anchored; commit accepts direct requests too.
     wp.record_approvals(text, rt, True, provenance)
     intent = wp.load_intent_map(str(HERE))
-    hinted = None
+    hinted = notice = None
     if not isinstance(intent, dict):
         # A missing or broken map must not keep a previous turn's delegation armed.
         wp.set_delegated_marker(None, rt, provenance)
     else:
         resolved = wp.explicit_command(text, intent.get("prefix_regex"))
         hinted = None if resolved else wp.nl_command(text, intent)
-        wp.set_delegated_marker(resolved, rt, {**provenance, "prompt_excerpt": raw[:160]})
+        notice = wp.missing_runner_notice(root, _profile()) if resolved else None
+        wp.set_delegated_marker(None if notice else resolved, rt, {**provenance, "prompt_excerpt": raw[:160]})
     # The hint belongs to this turn only; the system hook re-reads it on every model call.
     entry["hint"] = wp.intent_hint(hinted, root, main_id, wp.runner_command(root, _profile())) if hinted else None
+    entry["notice"] = notice
     _write_entry(_entry_path(sid), entry)
     return {"context": _binding_text(entry, reused)}
 

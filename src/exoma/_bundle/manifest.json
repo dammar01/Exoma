@@ -280,15 +280,15 @@
     },
     {
       "path": "hosts/claude/hooks/agy-host.py",
-      "sha256": "2fe1ee974620acbc779abb9ed62715d46447e4cf911e1a2bd5e4487afee3b103",
-      "bytes": 18854,
+      "sha256": "c069edbb94651ee9e46bd8d9e7f23e82a1b9b51e779ceacc02b5dba4d55f3323",
+      "bytes": 19123,
       "merge": "replace",
       "component": "runtime"
     },
     {
       "path": "hosts/claude/hooks/execution-gate.py",
-      "sha256": "920b1491c74dba5d7eac31aa239fec8d3d786135979ea9301ebba212ce3df03e",
-      "bytes": 8874,
+      "sha256": "3fa3ccb8d01d74298d195fd2502316a3197336846bae8c71af2a4381748e3a4c",
+      "bytes": 8855,
       "merge": "replace",
       "component": "runtime"
     },
@@ -301,8 +301,8 @@
     },
     {
       "path": "hosts/claude/hooks/graph-refresh.py",
-      "sha256": "0ffa6d5fea95511fedc4876d460a1326010d2e4cfc205408939b6d9192925114",
-      "bytes": 13394,
+      "sha256": "2886963a963299f30111f628578ad4c6173f722f9c32ed251b201b2b3afe3a7f",
+      "bytes": 13821,
       "merge": "replace",
       "component": "runtime"
     },
@@ -322,8 +322,8 @@
     },
     {
       "path": "hosts/claude/hooks/intent-gate-check.py",
-      "sha256": "99fb89300338638d443e74eaab92ee993f68b2e5629e2a821d24e57b6dd42bb5",
-      "bytes": 14772,
+      "sha256": "7b05e044b391e2a51e33bc2a97ad635c20bf42a77869399a16938ee692ba941a",
+      "bytes": 14781,
       "merge": "replace",
       "component": "runtime"
     },
@@ -336,8 +336,8 @@
     },
     {
       "path": "hosts/claude/hooks/intent-gate-set.py",
-      "sha256": "c626764937a1260ebdf93117869f6f899411c3428c5b4c7ddacd016a43f496f1",
-      "bytes": 10181,
+      "sha256": "3ec44e63e32dfa072d01c433a05b38301921dd6f6f54ace1d0ae3b95a7dd6611",
+      "bytes": 10534,
       "merge": "replace",
       "component": "runtime"
     },
@@ -357,8 +357,8 @@
     },
     {
       "path": "hosts/claude/hooks/session-bind.py",
-      "sha256": "c7b2acf9c5755be44c9caa5eca21a9c3218d351ee29065496a96dff2ef528c0d",
-      "bytes": 7041,
+      "sha256": "20fbfb8ecf9f19032d249ddc9e12bb51c41a48e447afc1654b09183f3f449673",
+      "bytes": 7328,
       "merge": "replace",
       "component": "runtime"
     },
@@ -371,8 +371,8 @@
     },
     {
       "path": "hosts/claude/hooks/status-guard.py",
-      "sha256": "d7646f82b53a90a98f8afbf9af0d82a6d8c525cd9530feff08ed6fd5046ce8e8",
-      "bytes": 3879,
+      "sha256": "07ab201e000f115742e8a9d36671d2ea95eaa7a79df5a4f23ddd68d223af8e9f",
+      "bytes": 3854,
       "merge": "replace",
       "component": "runtime"
     },
@@ -385,8 +385,8 @@
     },
     {
       "path": "hosts/claude/hooks/task-events.py",
-      "sha256": "a09a2d25a83c8f6274b8cdcd3e12aa5539c0b3223b485eade7df8c51436f6738",
-      "bytes": 30208,
+      "sha256": "75c18aeaafc98a7ced4069face9ddd360bbebafaf135cdbe00725a95ae6db658",
+      "bytes": 30445,
       "merge": "replace",
       "component": "runtime"
     },
@@ -427,8 +427,8 @@
     },
     {
       "path": "hosts/claude/hooks/workflow_policy.py",
-      "sha256": "cb4bf235c1b5c9699d92f946906b11721d2dda7f9ad46c497816ea6b45002658",
-      "bytes": 106419,
+      "sha256": "c0c363360227bd0757ddd791e4d132c4e2a942a47334433fefdd77ac87a17303",
+      "bytes": 108730,
       "merge": "replace",
       "component": "runtime"
     },
@@ -546,8 +546,8 @@
     },
     {
       "path": "hosts/codex/codex-host.py",
-      "sha256": "cfc69645c9afb3de927e113e09a1fe0735ee4b5aa42822f2f768471eb15c7f4e",
-      "bytes": 16285,
+      "sha256": "d9b364cc9cc28eb82936550a626571b71f208b476465e671fe433d58d1bab986",
+      "bytes": 16376,
       "merge": "replace",
       "component": "runtime"
     },
@@ -574,8 +574,8 @@
     },
     {
       "path": "hosts/opencode/opencode-host.py",
-      "sha256": "92375f6fbcf22458b22634c99a391c4036d9b5018a74f54d4b4faaea792e9bf2",
-      "bytes": 13923,
+      "sha256": "bf67d22b066181cc5271aa0b84f2758f69b5a1a7ef01ce3f1ef265dbd66f6ab8",
+      "bytes": 14233,
       "merge": "replace",
       "component": "runtime"
     },

@@ -16,7 +16,7 @@ from exoma.core.audit import diagnostics as audit_diagnostics
 from exoma.core.audit import task_telemetry
 from exoma.core.audit.task_telemetry import derive_tasks
 
-from tests.checks.support import assert_true
+from tests.checks.support import assert_true, make_workspace
 from exoma.utils.osutil import find_bash
 from tests.checks.support import no_console
 
@@ -165,7 +165,7 @@ def _check_hook_flavours() -> None:
         results = {}
         for name, argv in _runners():
             project = base / name.replace(":", "-")
-            (project / ".workflow" / "data").mkdir(parents=True)
+            make_workspace(project)
             (project / "src").mkdir()
             _git(project, "init", "-q")
             _git(project, "config", "user.email", "t@example.test")
@@ -258,7 +258,7 @@ def _check_without_git() -> None:
         env = {**os.environ, "HOME": str(home), "USERPROFILE": str(home), "GIT_CEILING_DIRECTORIES": str(base)}
         for name, argv in _runners():
             project = base / name.replace(":", "-")
-            (project / ".workflow" / "data").mkdir(parents=True)
+            make_workspace(project)
             raw = json.dumps({
                 "session_id": "claude-1", "cwd": str(project),
                 "hook_event_name": "UserPromptSubmit", "prompt": "/.execute -y",
@@ -308,7 +308,7 @@ def _run_py_hook(project: Path, home: Path, payload: dict, *, extra_env: dict | 
 
 
 def _init_repo_with_commit(project: Path) -> str:
-    (project / ".workflow" / "data").mkdir(parents=True, exist_ok=True)
+    make_workspace(project)
     (project / "src").mkdir(exist_ok=True)
     _git(project, "init", "-q")
     _git(project, "config", "user.email", "t@example.test")
@@ -696,7 +696,7 @@ def _check_diagnostics_permissions_and_write_only_streams() -> None:
             json.dumps({"claude-1": {"main_session_id": "main_notes"}}), encoding="utf-8"
         )
         unborn = base / "unborn"
-        (unborn / ".workflow" / "data").mkdir(parents=True)
+        make_workspace(unborn)
         _git(unborn, "init", "-q")
         _run_py_hook(unborn, home, {"session_id": "claude-1", "cwd": str(unborn), "hook_event_name": "Stop"})
         assert_true(
@@ -704,7 +704,7 @@ def _check_diagnostics_permissions_and_write_only_streams() -> None:
             "unborn repo before baseline must not emit false hook diagnostics",
         )
         dubious = base / "dubious"
-        (dubious / ".workflow" / "data").mkdir(parents=True)
+        make_workspace(dubious)
         shim_dubious = base / "shim_dubious"
         locale_seen = base / "locale_seen.json"
         _make_git_shim(
