@@ -804,6 +804,10 @@ def _test_intent_gate_runner_tamper() -> None:
 
 def _check_unarmed_delegation_is_recorded() -> None:
     """A delegated command the user named that cannot arm is recorded; anything else is not."""
+    from unittest.mock import patch
+
+    from exoma.core.audit.diagnostics import _gate_skips
+
     for label, command in _runners():
         gate = _ArmedGate(label, command)
         try:
@@ -824,9 +828,20 @@ def _check_unarmed_delegation_is_recorded() -> None:
             submit("/.explore peta modul")
             rows = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
             assert_true(
-                [(r["reason"], r["root"]) for r in rows] == [("session_not_bound", str(gate.project))],
+                [(r["reason"], r["root"]) for r in rows] == [("session_not_bound", os.path.realpath(gate.project))],
                 f"[{label}] an unbound session that named /.explore is recorded once: {rows}",
             )
+            # Doctor started from a linked spelling of the project still finds the row.
+            linked = gate.base / "linked"
+            if os.name == "nt":  # a junction needs no privilege
+                subprocess.run(["cmd", "/d", "/c", "mklink", "/J", str(linked), str(gate.project)],
+                               check=True, capture_output=True, timeout=30, **no_console())
+            else:
+                linked.symlink_to(gate.project, target_is_directory=True)
+            with patch.dict(os.environ, {"HOME": str(gate.home), "USERPROFILE": str(gate.home)}):
+                for root in (gate.project, linked):
+                    found = _gate_skips(root, root / ".workflow" / "data")
+                    assert_true(found and found["by_reason"] == {"session_not_bound": 1}, f"[{label}] {root}: {found}")
         finally:
             gate.close()
 

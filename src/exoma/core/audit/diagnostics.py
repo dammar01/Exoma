@@ -462,8 +462,9 @@ def _gate_skips(project_root: Path, data_dir: Path) -> dict | None:
     import json as _json
 
     cutoff = datetime.now(timezone.utc) - timedelta(days=GATE_SKIP_WINDOW_DAYS)
-    own_root = os.path.normcase(os.path.abspath(str(project_root)))
     canonical_root = os.path.normcase(os.path.realpath(str(project_root)))
+    # The hooks record the real path; rows from before they did name the path as given.
+    own_roots = {canonical_root, os.path.normcase(os.path.abspath(str(project_root)))}
     own_digest = hashlib.sha256(canonical_root.encode("utf-8")).hexdigest()
     files: list[tuple[Path, bool]] = []
     sessions = Path(data_dir) / "sessions"
@@ -517,7 +518,7 @@ def _gate_skips(project_root: Path, data_dir: Path) -> dict | None:
             if shared:
                 root = row.get("root")
                 matches = row.get("root_digest") == own_digest or (
-                    root and os.path.normcase(os.path.abspath(str(root))) == own_root
+                    root and os.path.normcase(os.path.abspath(str(root))) in own_roots
                 )
                 if not matches:
                     continue
