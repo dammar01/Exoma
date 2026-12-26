@@ -38,7 +38,7 @@ from exoma.core.provider.executor import Executor
 from exoma.core.jobs.job_manager import CapacityGuardTimeout, JobManager
 from exoma.core.workspace.session_manager import SessionManager
 from exoma.utils.path_guard import safe_path_component
-from exoma.core.audit.diagnostics import retained_session_entries, run_doctor, run_sweep
+from exoma.core.audit.diagnostics import doctor_text, retained_session_entries, run_doctor, run_sweep
 from exoma.core.workspace.runtime_lock import acquire_runtime_lock, release_runtime_lock
 from exoma.core.runtime.state import ensure_workflow_workspace
 from exoma.core.runtime.upgrade import needs_upgrade, upgrade_workflow_workspace, workspace_versions
@@ -1375,7 +1375,12 @@ Examples
     else:
         full_result = present_result(_slim_result(result), args.main_host, args.command)
         shown_result = full_result
-    print(json.dumps(shown_result, indent=2) if args.pretty else json.dumps(shown_result))
+    # Agents and scripts capture stdout and parse it; only a person at a terminal gets text.
+    if (args.command == "doctor" and not args.pretty and sys.stdout.isatty()
+            and "recommended_fixes" in (shown_result.get("meta") or {})):
+        print(doctor_text(shown_result), end="")
+    else:
+        print(json.dumps(shown_result, indent=2) if args.pretty else json.dumps(shown_result))
     exit_command = args.command
     if args.command == "delegate-result" and (full_result.get("meta") or {}).get("delegation"):
         exit_command = "await"

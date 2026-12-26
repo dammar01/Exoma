@@ -461,6 +461,7 @@ def _check_git_timeout_and_retry() -> None:
             and rep["hook_diagnostics"]["by_stage"] == {"git_log": 2, "git_rev_parse": 1},
             f"report must surface hook_diagnostics counts: {rep['hook_diagnostics']}",
         )
+        (project / ".workflow" / "config.json").write_text("{}", encoding="utf-8")
         doc = audit_diagnostics.run_doctor(project, "codex")
         report_payload = json.loads(Path(doc["meta"]["doctor_report"]).read_text(encoding="utf-8"))
         doc_health = report_payload["checks"].get("task_events_health")
@@ -681,6 +682,7 @@ def _check_diagnostics_permissions_and_write_only_streams() -> None:
             rep_ok["hook_diagnostics"]["total"] == 1 and rep_ok["hook_diagnostics"]["invalid_rows"] == 5,
             f"report() must survive wrong-type and deeply-nested diagnostic fields: {rep_ok['hook_diagnostics']}",
         )
+        (project / ".workflow" / "config.json").write_text("{}", encoding="utf-8")
         doc_ok = audit_diagnostics.run_doctor(project, "codex")
         doc_ok_payload = json.loads(Path(doc_ok["meta"]["doctor_report"]).read_text(encoding="utf-8"))
         assert_true(
