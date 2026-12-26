@@ -70,7 +70,7 @@ Key repository constraints (see [CLAUDE.md](CLAUDE.md)):
 
 ## 3. Local setup
 
-Requires **Python 3.11+** (and `uv` recommended, or a standard virtual environment).
+Requires **Python 3.11+**; use 3.14, the version CI tests (and `uv` recommended, or a standard virtual environment).
 
 ```bash
 git clone https://github.com/dammar01/Exoma.git

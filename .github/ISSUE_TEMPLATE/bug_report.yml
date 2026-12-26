@@ -34,7 +34,7 @@ body:
     attributes:
       label: Python version
       description: Output of `python --version` (Python 3.11+ required)
-      placeholder: "Python 3.13.x"
+      placeholder: "Python 3.14.x"
     validations:
       required: true
 

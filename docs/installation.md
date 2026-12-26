@@ -34,7 +34,7 @@ it again. Every installer flag, target file and hook is listed in the
 
 | Requirement | Required | Notes |
 | --- | --- | --- |
-| **Python 3.11+** | Yes | The runtime needs no third-party packages. An older Python is refused with a message naming the version found and how to reinstall under a supported one. Optional browser verification uses Playwright (the `e2e` extra) |
+| **Python 3.11+**, 3.14 recommended | Yes | CI tests Exoma on Python 3.14 only; other versions from 3.11 on are accepted but not tested. On Windows, `pip install exoma` fails under Python 3.15 ([troubleshooting](#when-something-is-wrong)). The runtime needs no third-party packages. An older Python is refused with a message naming the version found and how to reinstall under a supported one. Optional browser verification uses Playwright (the `e2e` extra) |
 | **uv**, **pipx**, or **pip** | Yes | To install the `exoma` package. `uv tool install` and `pipx install` keep it in its own environment; on Linux and macOS prefer one of them, since a distribution-managed Python refuses `pip install` (PEP 668) |
 | **A secondary-agent CLI** | Yes | `codex` (reference setup), `opencode` (default with a stricter read boundary), `agy`, or `claude` (Claude Code), on `PATH`. Each workflow release is tested on one release of each CLI; `/.doctor` names it when yours differs ([provider releases](reference.md#provider-releases)) |
 | **git** | Recommended | Used by `sweep`, `syntax` verify mode, and the workspace guard |
@@ -50,9 +50,12 @@ second-agent choices are independent; Claude Code, Agy, Codex, or OpenCode can s
 ### 1. Install the package
 
 ```bash
-uv tool install exoma          # or: pipx install exoma   (or: pip install exoma)
+uv tool install --python 3.14 exoma   # or: pipx install exoma   (or: pip install exoma)
 exoma --version
 ```
+
+`--python 3.14` selects the version CI tests; uv downloads it when it is missing. `pipx` and `pip`
+use the Python they run under.
 
 `exoma` is the CLI; `python -m exoma` is the same entry point.
 
@@ -342,6 +345,7 @@ behavior you rely on, and the notes say what to set afterwards.
 | Delegated calls fail after a provider update | The provider release broke something | Pin it back to the release `/.doctor` names ([provider releases](reference.md#provider-releases)) |
 | Commands fail after reinstalling Exoma or changing Python | Baked absolute paths are stale | `/.upgrade` in that project |
 | `Exoma needs Python 3.11 or newer`, or `/.doctor` reports a pinned interpreter older than 3.11 | Exoma or its pin is still under Python 3.10 | Install Exoma under Python 3.11+ (e.g. `uv tool install --python 3.11 exoma`), run `exoma install` from it, then `/.upgrade` in each project |
+| `pip install exoma` stops with `Blocked import of 'encodings.cp437'` | pip on Windows under Python 3.15 refuses an import it needs to write `exoma.exe` (seen with Python 3.15.3 and pip 26.3 and 26.3.1) | Use `uv tool install --python 3.14 exoma`, or run pip or pipx under Python 3.14 |
 | `exoma install` refuses a CLAUDE.md or AGENTS.md | Its workflow markers do not pair up | Fix or remove the broken marker lines by hand, then re-run |
 
 More: [troubleshooting](team-guide/troubleshooting.md).

@@ -43,10 +43,10 @@ def _write_all(gate, directory, platform, **override):
 
 
 def _check_transition_cells(gate):
-    strict = _report(gate, sys.platform, "3.11", "uv", transition="real_a_to_b", release_acceptance=True)
+    strict = _report(gate, sys.platform, "3.14", "uv", transition="real_a_to_b", release_acceptance=True)
     contained = {**strict, "mode": "contained", "independent_worker_verified": False, "release_acceptance": False}
     for mode, report in (("strict", strict), ("contained", contained)):
-        assert_true(gate.check_transition_report(report, SHA, sys.platform, mode, "3.11", "uv") == [],
+        assert_true(gate.check_transition_report(report, SHA, sys.platform, mode, "3.14", "uv") == [],
                     mode + " cell qualifies within its explicit scope")
         for name in ("package", "probe", "install", "check"):
             for replacement in (None, {}, {"exit_code": 1}, {"exit_code": False}, {"exit_code": 0.0}):
@@ -56,7 +56,7 @@ def _check_transition_cells(gate):
                 else:
                     stages[name] = replacement
                 inconsistent = {**report, "state": {**report["state"], "stages": stages}}
-                assert_true(gate.check_transition_report(inconsistent, SHA, sys.platform, mode, "3.11", "uv"),
+                assert_true(gate.check_transition_report(inconsistent, SHA, sys.platform, mode, "3.14", "uv"),
                             f"{mode} refuses missing/failed/invalid {name} despite positive producer flags")
                 if mode == "strict":
                     assert_true(gate.check_report(inconsistent, SHA, sys.platform),
@@ -67,17 +67,17 @@ def _check_transition_cells(gate):
                     {"manual_recovery": True}, {"transition": None}, {"manager": "pip"},
                     {"python_version": "3.13.1"}, {"state": {"phase": "cleanup_pending"}}):
         assert_true(gate.check_transition_report({**contained, **changes}, SHA, sys.platform,
-                                                "contained", "3.11", "uv"),
+                                                "contained", "3.14", "uv"),
                     "contained evidence refuses wrong/missing proof: " + str(changes))
     assert_true(gate.check_report(contained, SHA, sys.platform), "contained CI success is never strict acceptance")
-    assert_true(gate.check_transition_report(contained, SHA, sys.platform, "strict", "3.11", "uv"),
+    assert_true(gate.check_transition_report(contained, SHA, sys.platform, "strict", "3.14", "uv"),
                 "strict CI cannot be satisfied by contained evidence")
     assert_true(gate.check_transition_report({**contained, "state": {**contained["state"],
                     "version_after": contained["state"]["version_before"]}}, SHA, sys.platform,
-                    "contained", "3.11", "uv"), "a no-op cannot be labelled as a real transition")
+                    "contained", "3.14", "uv"), "a no-op cannot be labelled as a real transition")
     with tempfile.TemporaryDirectory(prefix="transition-cell-") as tmp:
         path = Path(tmp) / "report.json"
-        args = ["check-cell", str(path), "--commit", SHA, "--mode", "contained", "--python", "3.11", "--manager", "uv"]
+        args = ["check-cell", str(path), "--commit", SHA, "--mode", "contained", "--python", "3.14", "--manager", "uv"]
         assert_true(gate.main(args) == 1, "missing report fails the CI cell")
         path.write_text("{broken", encoding="utf-8")
         assert_true(gate.main(args) == 1, "unreadable report fails the CI cell")
@@ -97,8 +97,8 @@ def _test_native_update_gate():
             directory = root / platform
             directory.mkdir()
             _write_all(gate, directory, platform)
-            assert_true(gate.validate(directory, SHA, platform) == [], f"six complete {platform} cells qualify")
-            assert_true(len(list(directory.glob("*.json"))) == 6, "two Pythons times three managers")
+            assert_true(gate.validate(directory, SHA, platform) == [], f"three complete {platform} cells qualify")
+            assert_true(len(list(directory.glob("*.json"))) == 3, "one Python times three managers")
 
         def problems(mutate, platform="linux"):
             directory = root / ("case-" + str(len(list(root.iterdir()))))
@@ -140,11 +140,11 @@ def _test_native_update_gate():
             ("an infinite caller-exit and package-start time", edit(first, state={
                 "phase": "succeeded", "cleanup_confirmed": True, "callers_exited_at": float("inf"),
                 "stages": {"package": {"started_at": float("inf")}}}), "independent"),
-            ("a Python version that only starts like 3.11", edit(first, python_version="3.110.4"), "Python"),
+            ("a Python version that only starts like 3.14", edit(first, python_version="3.140.4"), "Python"),
             ("a 401-digit integer timestamp", edit(first, state={
                 "phase": "succeeded", "cleanup_confirmed": True, "callers_exited_at": 10 ** 400,
                 "stages": {"package": {"started_at": 10 ** 400}}}), "independent"),
-            ("a Python version with a malformed suffix", edit(first, python_version="3.11.xyz"), "Python"),
+            ("a Python version with a malformed suffix", edit(first, python_version="3.14.xyz"), "Python"),
             ("a boolean schema version", edit(first, schema_version=True), "kind/schema_version"),
             ("a duplicate cell", lambda d: (d / "extra.json").write_text((d / first).read_text(encoding="utf-8")), "duplicates"),
         ):
@@ -174,7 +174,7 @@ def _test_native_update_gate():
             with patch.object(gate, "probe_interpreter", return_value=None), \
                  patch.object(gate, "checkout_identity", return_value=(SHA, False)), \
                  patch.object(gate, "run_cell", side_effect=fake_cell):
-                gate.matrix({"3.11": "a", "3.13": "b"}, os.path.relpath(out, other))
+                gate.matrix({"3.14": "a"}, os.path.relpath(out, other))
         finally:
             os.chdir(previous)
         assert_true(seen and all(path.is_absolute() and str(path).startswith(str(Path(out).resolve())) for path in seen),
@@ -245,7 +245,7 @@ def _test_native_update_gate():
                         f"producer: {platform} {label} must yield {expected}")
             assert_true(gate._independent(platform, state) is expected,
                         f"collector: {platform} {label} must yield {expected}")
-            report = _report(gate, platform, "3.11", "uv", state=state)
+            report = _report(gate, platform, "3.14", "uv", state=state)
             assert_true((not gate.check_report(report, SHA, platform)) is expected,
                         f"receipt: {platform} {label} must qualify only with valid evidence")
             assert_true(_handoff_independence_verified(platform, True, state) is False,
@@ -260,25 +260,25 @@ def _test_native_update_gate():
     assert_true(gate.probe_interpreter(sys.executable, minor) is None, "the running interpreter passes its own probe")
     with patch.object(gate, "probe_interpreter", return_value=None):
         with patch.object(gate, "checkout_identity", return_value=(SHA, True)):
-            assert_true(gate.matrix({"3.11": "a", "3.13": "b"}, tempfile.gettempdir()) == 2,
+            assert_true(gate.matrix({"3.14": "a"}, tempfile.gettempdir()) == 2,
                         "a dirty checkout stops the matrix before any cell")
         with tempfile.TemporaryDirectory(prefix="native-gate-run-") as out:
             platform, calls = sys.platform, []
 
             def fake_cell(executable, manager, report, log):
                 calls.append((executable, manager))
-                python = "3.11" if executable == "py311" else "3.13"
-                Path(report).write_text(json.dumps(_report(gate, platform, python, manager)), encoding="utf-8")
+                Path(report).write_text(json.dumps(_report(gate, platform, "3.14", manager)), encoding="utf-8")
                 return 0
 
             with patch.object(gate, "checkout_identity", return_value=(SHA, False)), \
                  patch.object(gate, "run_cell", side_effect=fake_cell):
-                assert_true(gate.matrix({"3.11": "py311", "3.13": "py313"}, out) == 0 and len(calls) == 6,
+                assert_true(gate.main(["matrix", "--python", "py314", "--output", out]) == 0,
                             "a complete matrix of qualifying cells passes")
-            assert_true([item[1] for item in calls[:3]] == list(gate.MANAGERS), "every manager runs per interpreter")
+            assert_true(calls == [("py314", manager) for manager in gate.MANAGERS],
+                        f"every manager runs once under the given interpreter: {calls}")
             with patch.object(gate, "checkout_identity", return_value=(SHA, False)), \
                  patch.object(gate, "run_cell", return_value=1):
-                assert_true(gate.matrix({"3.11": "py311", "3.13": "py313"}, out) == 1,
+                assert_true(gate.matrix({"3.14": "py314"}, out) == 1,
                             "a failing cell fails the matrix and every cell is still attempted")
 
 

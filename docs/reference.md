@@ -2575,7 +2575,9 @@ Cross-session evidence is indexed in `.workflow/data/evidence.jsonl` with a cros
 atomic rewrite. An entry may only point to an immutable artifact
 `sessions/<id>/logs/<prompt_id>/output.raw.md`; the artifact hash and every `file:line` anchor
 must still match. An anchor that does not resolve or exceeds the limit makes the evidence
-ineligible for reuse by the exact query. Old entries pointing to `response.last.md` are discarded.
+ineligible for reuse by the exact query. Old entries pointing to `response.last.md`, or without an
+artifact path or hash, are discarded. Entries keep the absolute artifact path, so after the project
+folder is moved or renamed they stay in the index but are not served until it is back in place.
 The cache query is case-sensitive and also binds the effective route/model, config version,
 fan-out mode, graph leads, and the facts used. `--fresh-session` disables the reuse
 lookup for that invocation.
@@ -2596,7 +2598,7 @@ the row is never reused (`stale`). For the same reason no facts are learned from
 With Git, any Git-visible change during the call counts, also one in a file the answer never cites.
 
 Git does not see everything, and may not be there at all, so size and timestamps of the project's
-files are also recorded before the call (`core/evidence/file_snapshot.py`). Afterwards the files
+files are also recorded right before the provider starts, and not when an answer is reused (`core/evidence/file_snapshot.py`). Afterwards the files
 the answer cites, and the files its leads and facts pointed at, are compared; a difference has the
 same effect. This covers projects without Git, ignored files and uncommitted submodule edits.
 `.git`, `node_modules`, `venv`, `.venv`, `__pycache__` and `.workflow/data` are not recorded, so
@@ -2943,32 +2945,31 @@ dispatch inputs — defaults `e2e-dispatch` and `self-hosted`.
 
 ### Toolchain and matrix
 
-The full checks matrix uses Python `3.11` and `3.13` via `actions/setup-python` on
+The full checks matrix uses Python `3.14` via `actions/setup-python` on
 `ubuntu-latest`, `windows-latest`, and `macos-latest`, with `fail-fast: false`. Hooks and
 generated runners use Bash on every OS (Git Bash on Windows, checked in the job's first
 step). Each platform runs the default source suite and local E2E checks; process identity,
-locks and path handling are exercised on the native OS. A separate POSIX-permissions job
-keeps the atomic-mode and Codex auto-review checks on Linux/macOS with Python `3.13`.
+locks and path handling are exercised on the native OS. The package floor, 3.11, is
+accepted but not run: the `lint` job only checks that the syntax is valid there.
 
-A pull request runs three macOS jobs instead of nine: both full checks and the `3.13`/uv `dist`
-cell. GitHub often assigns no hosted macOS runner, and one lost job turns the whole run red. The
-macOS POSIX-permissions job (the full checks run its suites too) and the other macOS `dist` cells
-run on pushes to `main`/`dev` and on release tags, so a pipx- or pip-only macOS break shows after
+A pull request runs two macOS jobs instead of four: the full checks and the uv `dist` cell.
+GitHub often assigns no hosted macOS runner, and one lost job turns the whole run red. The other
+macOS `dist` cells run on pushes to `main`/`dev` and on release tags, so a pipx- or pip-only macOS break shows after
 the merge. A lost runner can still happen; rerun that job.
 
 A `lint` job runs a pinned Ruff through `uvx` for syntax errors and undefined names only
-(`--select E9,F82`). It is CI tooling, not a dependency of the package.
+(`--select E9,F82 --target-version py311`). It is CI tooling, not a dependency of the package.
 
 `on: push` (`main`/`dev`) + `pull_request` + `workflow_dispatch`, with
 `concurrency: cancel-in-progress` so that a pipeline overtaken on the same ref is cancelled
 instead of being left to finish against a stale commit. Job permissions are locked to `contents: read`.
 
-The `dist` matrix uses Python `3.11` (the package floor) and `3.13` on the same three OSes (fewer
+The `dist` matrix uses Python `3.14` on the same three OSes (fewer
 macOS cells on a pull request, see above). It builds the sdist and wheel,
 installs the wheel into a clean venv with home variables and cwd pointed at temporary
 directories, and runs `exoma --version`, `exoma install claude --no-input`, `exoma init`,
 and the generated `inspect.sh`. A second clean venv installs the sdist and checks import,
-bundle presence and version. Only Ubuntu with Python `3.13` uploads `dist/` as the publish artifact.
+bundle presence and version. Only Ubuntu with uv uploads `dist/` as the publish artifact.
 These smoke checks do not run the full source suite against installed artifacts or invoke
 real provider CLIs. `ci.yml` also accepts `workflow_call`.
 
@@ -2982,10 +2983,10 @@ are needed to diagnose Windows membership refusals and macOS stalls; source chec
 results do not replace those platform results.
 
 `tools/maintain/native_update_gate.py` collects and checks those results for a release
-candidate. `matrix --python-311 <exe> --python-313 <exe> [--output <dir>]` requires a clean
-git checkout and native interpreters of the stated versions on this host (a WSL or
+candidate. `matrix --python <exe> [--output <dir>]` requires a clean
+git checkout and a native Python 3.14 on this host (a WSL or
 cross-OS interpreter is refused). It runs the strict handoff gate once per manager
-(`uv`, `pipx`, `pip`) under each interpreter and writes one report per cell, named
+(`uv`, `pipx`, `pip`) under that interpreter and writes one report per cell, named
 `<platform>-py<minor>-<manager>.json`, under `<output>/<commit>/<attempt>/`; the default
 output is the git-ignored `.workflow/release-evidence/`. Every cell is attempted, the
 checkout is re-checked afterwards, and the exit status is nonzero when any cell is missing,

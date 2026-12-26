@@ -4,12 +4,12 @@
 The strict artifact gate (`tests/run.py --update-artifacts handoff`) proves a real A-to-B
 update on one host, one Python and one package manager. RELEASE.md defines when Windows
 staging needs a representative cell or the complete strict matrix. This tool validates one
-named cell, or collects and validates all three managers under both supported Pythons with
+named cell, or collects and validates all three managers under the Python CI tests with
 uniquely named reports bound to the tested commit. Full-matrix validation is unchanged.
 
-    python tools/maintain/native_update_gate.py matrix --python-311 <exe> --python-313 <exe>
+    python tools/maintain/native_update_gate.py matrix --python <exe>
     python tools/maintain/native_update_gate.py validate <dir> --commit <sha>
-    python tools/maintain/native_update_gate.py check-cell <report> --commit <sha> --mode contained --python 3.11 --manager uv
+    python tools/maintain/native_update_gate.py check-cell <report> --commit <sha> --mode contained --python 3.14 --manager uv
 
 It does not authenticate the host: a receipt shows what the tested checkout reported about
 itself, not who ran it. It also cannot enforce anything at tagging or publication; the
@@ -32,7 +32,8 @@ REPO = Path(__file__).resolve().parents[2]
 KIND = "exoma-update-handoff"
 SCHEMA_VERSION = 1
 MANAGERS = ("uv", "pipx", "pip")
-PYTHONS = ("3.11", "3.13")
+# The Python .github/workflows/ci.yml tests; change both together.
+PYTHONS = ("3.14",)
 PLATFORMS = ("win32", "linux", "darwin")
 CELL_TIMEOUT = 1500
 
@@ -278,9 +279,8 @@ def matrix(pythons, output):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     commands = parser.add_subparsers(dest="command", required=True)
-    run = commands.add_parser("matrix", help="run the strict handoff gate for every manager and Python")
-    run.add_argument("--python-311", required=True, help="native Python 3.11 executable")
-    run.add_argument("--python-313", required=True, help="native Python 3.13 executable")
+    run = commands.add_parser("matrix", help="run the strict handoff gate for every manager")
+    run.add_argument("--python", required=True, help=f"native Python {PYTHONS[0]} executable")
     run.add_argument("--output", default=str(REPO / ".workflow" / "release-evidence"),
                      help="directory for <commit>/<attempt>/ receipts (git-ignored by default)")
     check = commands.add_parser("validate", help="check a directory of receipts against a commit")
@@ -295,7 +295,7 @@ def main(argv=None):
     cell.add_argument("--manager", choices=MANAGERS, required=True)
     args = parser.parse_args(argv)
     if args.command == "matrix":
-        return matrix({"3.11": args.python_311, "3.13": args.python_313}, args.output)
+        return matrix({PYTHONS[0]: args.python}, args.output)
     if args.command == "check-cell":
         try:
             report = json.loads(Path(args.report).read_text(encoding="utf-8"))

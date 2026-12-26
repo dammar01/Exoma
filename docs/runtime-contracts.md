@@ -73,7 +73,7 @@ group raises ESRCH. A present group, a denied or failed probe, a failed reap, a 
 exit observation or any non-EPERM signal error keeps the negative receipt. Signal 0 is the
 only signal sent after the reap.
 
-The CI artifact matrix covers Windows/Linux/macOS, Python 3.11/3.13 and uv/pipx/pip
+The CI artifact matrix covers Windows/Linux/macOS, Python 3.14 and uv/pipx/pip
 (one macOS cell on pull requests, all of them on pushes and tags)
 venvs: real candidate A-to-B, fresh provenance, install/check, user data and separate no-op.
 Console and module entrypoints use the same state/order assertions. Contained fixtures
@@ -81,12 +81,12 @@ exercise stages but cannot attest independence. Windows CI may select supported 
 labels through the JSON repository variable `EXOMA_WINDOWS_UPDATE_RUNNER`. GitHub-hosted
 Windows runs contained transitions; Linux/macOS run strict handoff. Native Windows strict
 handoff remains a maintainer-run release gate under the coverage policy in `RELEASE.md`:
-Windows launch/ownership/runtime/entrypoint/integration/support changes require all six
+Windows launch/ownership/runtime/entrypoint/integration/support changes require all three
 strict cells. A platform-specific change with reviewed unchanged Windows behavior may use
-one current strict uv/Python 3.13 cell alongside the earlier full Windows matrix and current
+one current strict uv/Python 3.14 cell alongside the earlier full Windows matrix and current
 CI coverage. Earlier reports retain their original SHA; they never become new-commit
 receipts. `tools/maintain/native_update_gate.py check-cell` validates a named cell, while
-`matrix` collects all six and `validate` still requires the complete strict native matrix
+`matrix` collects all three and `validate` still requires the complete strict native matrix
 (see `docs/reference.md`). Run native qualification outside the bounded test wrapper's
 Windows Job Object. Receipts are not host-authenticated and stay out of Git; `publish.yml`
 cannot enforce this staging gate. Restrictive-host refusal is never converted into a

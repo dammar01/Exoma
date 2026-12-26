@@ -169,6 +169,20 @@ def _same_state_hash(command: str, task: str | None, context: dict | None) -> st
     return _query_hash(command, task, kept)
 
 
+def _is_legacy_row(entry: dict) -> bool:
+    """A row from before immutable artifacts, which nothing can ever serve again.
+
+    Judged by the file name alone: a row whose artifact lies outside this data directory
+    was written where the project used to be, or by another OS's spelling of the same path,
+    and is valid again once the project is back there. Both separators count because
+    `Path` on POSIX reads a Windows path as one name.
+    """
+    value = entry.get("artifact_path")
+    if not isinstance(value, str) or not value or not entry.get("artifact_hash"):
+        return True
+    return value.replace("\\", "/").rsplit("/", 1)[-1] != "output.raw.md"
+
+
 def _content_hash(content: str) -> str:
     return hashlib.sha256((content or "").encode("utf-8")).hexdigest()
 
@@ -799,13 +813,14 @@ def _lookup_exact(
     ch = _context_hash(context)
     with _EvidenceLock(project_root):
         rows = _load(project_root)
-        usable = [
-            entry
-            for entry in rows
-            if _immutable_artifact_path(project_root, entry) is not None
-        ]
-        if len(usable) != len(rows):
-            _save(project_root, usable)
+        kept = [entry for entry in rows if not _is_legacy_row(entry)]
+        if len(kept) != len(rows):
+            _save(project_root, kept)
+    usable = [
+        entry
+        for entry in kept
+        if _immutable_artifact_path(project_root, entry) is not None
+    ]
     for entry in reversed(usable):
         if entry.get("query_hash") == qh:
             eid = evidence_id_for(entry)

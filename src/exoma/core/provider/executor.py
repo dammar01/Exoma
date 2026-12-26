@@ -562,8 +562,9 @@ class _CallContext:
     fact_stats: dict
     evidence_context: dict
     state_before: dict | None
-    files_before: dict | None
     prior_evidence: list[dict]
+    # Filled in by `_execute` once no earlier answer could be reused.
+    files_before: dict | None = None
 
 
 class Executor:
@@ -2385,11 +2386,9 @@ class Executor:
         # an answer whose code held still may be served later. The pool stays out of
         # `evidence_context`: it grows with every command and would end every exact hit.
         state_before: dict | None = None
-        files_before: dict | None = None
         prior_evidence: list[dict] = []
         if route["role"] in ("exploration", "reasoning"):
             state_before = evidence_pool.capture_state(project_root)
-            files_before = file_snapshot.capture(project_root)
             if allow_reuse and normalized_command in evidence_pool.POOL_COMMANDS:
                 prior_evidence = evidence_pool.select(project_root, session_id, state_before)
                 self._attribution_items.extend(
@@ -2404,7 +2403,6 @@ class Executor:
             fact_stats=fact_stats,
             evidence_context=evidence_context,
             state_before=state_before,
-            files_before=files_before,
             prior_evidence=prior_evidence,
         )
 
@@ -2957,6 +2955,11 @@ class Executor:
                     context.fanout,
                     audit_existing_redactions=True,
                 )
+
+        if route["role"] in ("exploration", "reasoning"):
+            # Walks the whole project, so only for a call that reaches the provider, and
+            # before it starts: what the provider reads is what gets compared.
+            context.files_before = file_snapshot.capture(project_root)
 
         result = self._run_delegated(
             route,

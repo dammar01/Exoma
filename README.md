@@ -39,7 +39,7 @@ confidence_capped_by:  2 of 135 cited anchors could not be verified in this proj
 
 ## Quick start
 
-You need Python 3.11+, bash (Git Bash on Windows), a supported coding agent, and a second-agent
+You need Python 3.11+ (3.14 recommended), bash (Git Bash on Windows), a supported coding agent, and a second-agent
 CLI that is signed in and has quota: `codex`, `opencode`, `agy`, or `claude`. For Claude Code:
 
 ```bash

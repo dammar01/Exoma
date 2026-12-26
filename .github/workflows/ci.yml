@@ -22,7 +22,9 @@ concurrency:
 
 jobs:
   lint:
-    # Only what is wrong in any style: syntax errors and undefined names. A CI tool, not a
+    # Only what is wrong in any style: syntax errors and undefined names. The jobs below run
+    # one Python, so `--target-version` is what still refuses syntax newer than the package
+    # floor (requires-python); a newer stdlib API is not caught. A CI tool, not a
     # dependency: nothing in pyproject.toml, and the version is pinned so a new rule set
     # cannot turn an unrelated change red.
     name: Lint (syntax and undefined names)
@@ -31,7 +33,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
-      - run: uvx ruff@0.17.8 check --isolated --select E9,F82 src tests tools
+      - run: uvx ruff@0.17.8 check --isolated --select E9,F82 --target-version py311 src tests tools
 
   checks:
     name: ${{ matrix.os }} / Python ${{ matrix.python }}
@@ -43,7 +45,9 @@ jobs:
         # Run the full source suite on every supported OS. Hooks and generated runners
         # use Bash (Git Bash on Windows), while locks, process identity and paths differ.
         os: [ubuntu-latest, windows-latest, macos-latest]
-        python: ['3.11', '3.13']
+        # One version, the one the docs recommend. Changing it also means PYTHONS in
+        # tools/maintain/native_update_gate.py and the publish artifact condition below.
+        python: ['3.14']
     steps:
       - uses: actions/checkout@v4
 
@@ -92,24 +96,6 @@ jobs:
         # workflow deliberately does not hold.
         run: python tools/e2e/e2e.py
 
-  posix-permissions:
-    name: POSIX permissions (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 10
-    strategy:
-      fail-fast: false
-      matrix:
-        # Both suites also run in the full macOS checks above, so a pull request does not
-        # wait for one more scarce macOS runner.
-        os: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-latest"]' || '["ubuntu-latest", "macos-latest"]') }}
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.13'
-      - name: Existing private and executable modes survive replacement
-        run: python tests/run.py --keep-going --only atomic-helpers --only codex-auto-review-context
-
   dist:
     name: dist (${{ matrix.os }} / Python ${{ matrix.python }} / ${{ matrix.manager }})
     runs-on: ${{ matrix.os == 'windows-latest' && fromJSON(vars.EXOMA_WINDOWS_UPDATE_RUNNER || '"windows-latest"') || matrix.os }}
@@ -123,14 +109,12 @@ jobs:
         # runtime finds its _bundle through the package path, and that path is
         # platform-shaped (Scripts/ vs bin/, drive letters), so all three OSes again.
         os: [ubuntu-latest, windows-latest, macos-latest]
-        # The package floor (pyproject requires-python) and the newest tested Python: the
-        # built wheel and sdist must install and run on the oldest interpreter they admit.
-        python: ['3.11', '3.13']
+        python: ['3.14']
         manager: ['uv', 'pipx', 'pip']
         # Hosted macOS runners are often not assigned at all, and one lost job cancels into a
-        # red pull request. A pull request keeps one macOS cell (3.13 / uv); pushes to main
+        # red pull request. A pull request keeps one macOS cell (uv); pushes to main
         # and dev and release tags, which call this file as a push, run all of them.
-        exclude: ${{ fromJSON(github.event_name == 'pull_request' && '[{"os":"macos-latest","python":"3.11"},{"os":"macos-latest","manager":"pipx"},{"os":"macos-latest","manager":"pip"}]' || '[]') }}
+        exclude: ${{ fromJSON(github.event_name == 'pull_request' && '[{"os":"macos-latest","manager":"pipx"},{"os":"macos-latest","manager":"pip"}]' || '[]') }}
     steps:
       - uses: actions/checkout@v4
 
@@ -244,7 +228,7 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         # One publish artifact: upload-artifact@v4 refuses a second upload under the same name.
-        if: matrix.os == 'ubuntu-latest' && matrix.python == '3.13' && matrix.manager == 'uv'
+        if: matrix.os == 'ubuntu-latest' && matrix.python == '3.14' && matrix.manager == 'uv'
         with:
           name: dist
           path: dist/

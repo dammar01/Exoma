@@ -489,6 +489,70 @@ def _bounds_and_quality(base: Path) -> None:
                 "an artifact that no longer matches its hash is skipped")
 
 
+def _index_rows(root: Path) -> list[dict]:
+    path = workflow_paths(root)["data_dir"] / "evidence.jsonl"
+    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+
+
+def _a_moved_project_keeps_its_index(base: Path) -> None:
+    """Rows of the old location are not served in the new one, and not erased by it either."""
+    root = _project(base, "home")
+    _call(root, "analyze", "what does one do", _Provider(_answer(ONE)))
+    row = _index_rows(root)[0]
+
+    away = base / "away"
+    root.rename(away)
+    asked = _Provider(_answer(ONE))
+    _call(away, "analyze", "what does one do", asked)
+    rows = _index_rows(away)
+    assert_true(len(asked.prompts) == 1, "an artifact outside this data directory is never served")
+    assert_true(len(rows) == 2 and rows[0] == row, f"the lookup kept the old row as it was: {rows}")
+
+    away.rename(root)
+    back = _Provider(_answer(ONE))
+    _call(root, "analyze", "what does one do", back)
+    assert_true(not back.prompts, "moved back, the first answer is served again")
+
+    # Another OS's spelling of a path is not legacy; a mutable or incomplete row is.
+    foreign = [{**row, "artifact_path": path} for path in (
+        "Z:\\old\\.workflow\\data\\sessions\\s\\logs\\r\\output.raw.md",
+        "/mnt/z/old/.workflow/data/sessions/s/logs/r/output.raw.md")]
+    legacy = [{**row, "artifact_path": str(Path(row["artifact_path"]).with_name("response.last.md"))},
+              {**row, "artifact_path": None}, {**row, "artifact_hash": None}]
+    index = workflow_paths(root)["data_dir"] / "evidence.jsonl"
+    index.write_text("".join(json.dumps(r) + "\n" for r in [*foreign, *legacy, row]), encoding="utf-8")
+    hit = evidence_store.find_fresh(root, "analyze", "nothing asked this")
+    assert_true(hit is None and _index_rows(root) == [*foreign, row],
+                f"only rows nothing can ever serve are dropped: {_index_rows(root)}")
+
+    # A deleted artifact keeps its row, and is asked again.
+    Path(row["artifact_path"]).unlink()
+    gone = _Provider(_answer(ONE))
+    _call(root, "analyze", "what does one do", gone)
+    assert_true(len(gone.prompts) == 1 and row in _index_rows(root), "a missing artifact is stale, not legacy")
+
+
+def _snapshot_only_when_the_provider_runs(base: Path) -> None:
+    root = _project(base, "snapshot-cost")
+    taken: list[Path] = []
+    capture = file_snapshot.capture
+
+    def counted(project_root):
+        taken.append(project_root)
+        return capture(project_root)
+
+    seen: list[int] = []
+    with patch.object(file_snapshot, "capture", counted):
+        _call(root, "analyze", "what does one do", _Provider(_answer(ONE), during=lambda: seen.append(len(taken))))
+        assert_true(seen == [1] and len(taken) == 1, f"one snapshot, taken before the provider starts: {seen}")
+        again = _Provider(_answer(ONE))
+        _call(root, "analyze", "what does one do", again)
+        assert_true(not again.prompts and len(taken) == 1, "a reused answer does not walk the project")
+        _call(root, "analyze", "what does one do", _Provider(_answer(ONE), during=lambda: seen.append(len(taken))),
+              allow_reuse=False)
+        assert_true(seen == [1, 2] and len(taken) == 2, f"without reuse the snapshot is still taken first: {seen}")
+
+
 def _test_evidence_pool() -> None:
     base = Path(tempfile.mkdtemp(prefix="evidence-pool-"))
     try:
@@ -500,5 +564,7 @@ def _test_evidence_pool() -> None:
         _skipped_files_cost_only_their_claims(base)
         _same_code_same_answer(base)
         _bounds_and_quality(base)
+        _a_moved_project_keeps_its_index(base)
+        _snapshot_only_when_the_provider_runs(base)
     finally:
         shutil.rmtree(base, ignore_errors=True)
