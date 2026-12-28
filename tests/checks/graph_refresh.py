@@ -24,7 +24,7 @@ from pathlib import Path
 
 from exoma.core.graph import graph_index
 from exoma.utils.osutil import find_bash, hidden_run_kwargs
-from tests.checks.support import assert_true
+from tests.checks.support import assert_true, make_workspace
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 HOOKS = REPO_ROOT / "src" / "exoma" / "_bundle" / "config" / "hosts" / "claude" / "hooks"
@@ -75,7 +75,7 @@ def _project(root: Path, *, stale: bool) -> Path:
     project = root / "project"
     (project / "src").mkdir(parents=True)
     (project / "graphify-out").mkdir()
-    (project / ".workflow" / "data").mkdir(parents=True)
+    make_workspace(project)
     (project / "node_modules" / "dep").mkdir(parents=True)
     (project / "Target" / "debug").mkdir(parents=True)
     graph = project / "graphify-out" / "graph.json"
@@ -230,6 +230,20 @@ def _check_runner(flavour: str, command: list[str]) -> None:
             and not (project / ".workflow").exists(),
             f"[{flavour}] a project without .workflow/data is refreshed and gets no stream",
         )
+
+        # A stray .workflow/data is no workspace: the user's graph is still refreshed, but
+        # neither the hook nor its worker writes a stream into it.
+        for name, stale in (("stray-fresh", False), ("stray-stale", True)):
+            project = _project(root / name, stale=stale)
+            for marker in ("config.json", "run.sh"):
+                (project / ".workflow" / marker).unlink()
+            _run_hook(command, project, bin_dir, extra_env={"FAKE_GRAPHIFY_SLEEP": "0"})
+            assert_true(_wait_for_release(project), f"[{flavour}] {name}: no lock is left")
+            assert_true(
+                (graph_index.load_graph(project) or {}).get("refreshed", False) is stale
+                and not list((project / ".workflow" / "data").iterdir()),
+                f"[{flavour}] {name}: nothing is written into a folder that is no workspace; got {_rows(project)}",
+            )
 
         # A lock whose holder is long gone is reclaimed.
         project = _project(root / "dead", stale=True)

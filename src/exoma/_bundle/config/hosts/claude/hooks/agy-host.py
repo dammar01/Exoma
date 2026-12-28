@@ -111,21 +111,25 @@ def _write_registry(registry):
 
 
 def workflow_root(paths):
-    """The first workspace path that holds a .workflow/, resolved; None without one."""
+    """The first workspace path that is an Exoma workspace, resolved; None without one."""
+    import workflow_policy as wp
     for path in paths or []:
         try:
             root = os.path.realpath(str(path))
         except Exception:
             continue
-        if os.path.isdir(os.path.join(root, ".workflow")):
+        if wp.is_workspace(root):
             return root
     return None
 
 
 def bound(cid):
     """(main_id, root) already bound to this conversation, or None."""
+    import workflow_policy as wp
     entry = _read_registry().get(cid) if cid else None
     if not entry or not entry.get("main_session_id") or not entry.get("cwd"):
+        return None
+    if not wp.is_workspace(str(entry["cwd"])):
         return None
     return str(entry["main_session_id"]), str(entry["cwd"])
 
@@ -180,7 +184,10 @@ def pre_invocation(payload, cid, prompt):
         hinted = None if resolved else wp.nl_command(text, mp)
         if hinted:
             lines.append(wp.intent_hint(hinted, root, main_id, wp.runner_command(root, host_profile())))
-        wp.set_delegated_marker(resolved, rt, {**provenance, "prompt_excerpt": prompt[:160]})
+        notice = wp.missing_runner_notice(root, host_profile()) if resolved else None
+        if notice:
+            lines.append(notice)
+        wp.set_delegated_marker(None if notice else resolved, rt, {**provenance, "prompt_excerpt": prompt[:160]})
     else:
         wp.set_delegated_marker(None, rt, provenance)
     return {"injectSteps": [{"ephemeralMessage": "\n\n".join(lines)}]}

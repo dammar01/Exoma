@@ -129,7 +129,7 @@ New shared fallback rows identify the project by digest, not its path. `doctor` 
 configured mode from recorded failures: no recorded failure is not proof that a hook ran.
 An intentionally disabled gate is distinguished from a failure. If no interpreter can run
 the launcher, the Python fallback cannot report that failure. Projects with no owning
-`.workflow/` have no execution checks to perform and receive no unavailable warning.
+workspace have no execution checks to perform and receive no unavailable warning.
 
 For Codex as the primary host, runner approval is controlled by the host's current policy.
 Normal permitted execution needs no escalation arguments. Escalation requires both a need

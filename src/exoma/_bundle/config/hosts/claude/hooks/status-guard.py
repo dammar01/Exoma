@@ -15,7 +15,7 @@ import json, os, sys
 # Agy host wrapper; this hook keeps Claude Code's transcript format and systemMessage.
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 try:
-    from workflow_policy import claims_completion, read_json, workflow_data_dir  # noqa: E402
+    from workflow_policy import bound_root, claims_completion, is_workspace, read_json, workflow_data_dir  # noqa: E402
 except Exception:
     # A partial install without the shared helper: the guard only warns, so it stays silent.
     sys.exit(0)
@@ -61,8 +61,8 @@ try:
     reg = read_json(os.path.join(os.path.expanduser("~"), ".claude", "session_registry.json")) or {}
     entry = reg.get(claude_sid) or {}
     main_id = str(entry.get("main_session_id") or "")
-    root = str(entry.get("cwd") or "") or str(payload.get("cwd") or "")
-    if not main_id or not root or not os.path.isdir(os.path.join(root, ".workflow")):
+    root = bound_root(entry, payload.get("cwd"))
+    if not main_id or not root or not is_workspace(root):
         sys.exit(0)
     policies = (read_json(os.path.join(root, ".workflow", "config.json")) or {}).get("policies") or {}
     if str(policies.get("enforcement") or "hybrid") == "off":

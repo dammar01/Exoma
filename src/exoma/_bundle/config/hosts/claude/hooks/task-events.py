@@ -23,6 +23,12 @@ import datetime, json, os, re, shutil, signal, subprocess, tempfile, time
 from pathlib import Path
 from task_stream import append_task_rows
 
+try:
+    from workflow_policy import is_workspace
+except Exception:
+    # A partial install without the shared helper: .workflow/data alone decides, as before.
+    is_workspace = None
+
 if os.name == "nt":
     import msvcrt
 else:
@@ -45,7 +51,7 @@ REBASELINE_SNAPSHOT = "__REBASELINE__"
 def project_root(start):
     current = os.path.abspath(start or ".")
     while True:
-        if os.path.isdir(os.path.join(current, ".workflow", "data")):
+        if os.path.isdir(os.path.join(current, ".workflow", "data")) and (is_workspace is None or is_workspace(current)):
             return current
         parent = os.path.dirname(current)
         if parent == current:

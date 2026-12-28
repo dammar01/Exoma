@@ -107,6 +107,48 @@ def workflow_data_dir(root):
     return data
 
 
+# What `exoma --command init` or a hand setup leaves. data/ alone is not one of them: the
+# hooks' own writes create it, so it cannot say the user set this folder up.
+WORKSPACE_FILES = ("config.json", "second_agent.json", "run.sh")
+
+
+def is_workspace(root):
+    return any(os.path.isfile(os.path.join(root, ".workflow", name)) for name in WORKSPACE_FILES)
+
+
+def workspace_root(start):
+    """The nearest workspace at or above `start` (realpath), or None. Never crosses another
+    repository's boundary: the folder holding `.git` is the last one looked at."""
+    if not start:
+        return None
+    current = os.path.realpath(start)
+    while True:
+        if is_workspace(current):
+            return current
+        if os.path.exists(os.path.join(current, ".git")):
+            return None
+        parent = os.path.dirname(current)
+        if parent == current:
+            return None
+        current = parent
+
+
+def missing_runner_notice(root, profile=None):
+    """What to tell the agent when a delegated command cannot be run in this workspace, or None.
+    Arming the gate then would demand a runner that does not exist and refuse `init`."""
+    if os.path.isfile(os.path.join(root, ".workflow", "run.sh")):
+        return None
+    return ("[EXOMA] .workflow/run.sh is missing in %s, so no command can be delegated. "
+            "Run %s first, then repeat the request.") % (root, format_command("init", profile))
+
+
+def bound_root(entry, payload_cwd):
+    """The root of a bound session: the workspace owning its registry `cwd` (an older
+    release recorded the raw cwd, which may be a subfolder), else that path unchanged."""
+    path = str(entry.get("cwd") or "") or str(payload_cwd or "")
+    return workspace_root(path) or path
+
+
 def _session_component(value):
     """Mirror utils.path_guard.safe_path_component for standalone hook installs.
 
@@ -193,6 +235,24 @@ def under(path, base):
         return os.path.commonpath([p, b]) == b
     except ValueError:
         return False  # different drives
+
+
+def spelled_in(path, root):
+    """`path` relative to `root` with the links inside the project as written, or "" when it
+    is not spelled below the root. `root` is a real path, but a tool may name the project
+    through a link or an 8.3 name, so the root is the outermost parent that lands on it."""
+    path = os.path.abspath(path)
+    named_root, parent = None, path
+    while True:
+        if norm(parent) == norm(root):
+            named_root = parent
+        above = os.path.dirname(parent)
+        if above == parent:
+            break
+        parent = above
+    if named_root is None:
+        return ""
+    return os.path.normcase(os.path.relpath(path, named_root)).replace("\\", "/")
 
 
 def in_scope(relative, scope):
@@ -1230,10 +1290,7 @@ def write_refusal(tool, target, cwd, root, pol, rt_dir, host_dirs=()):
     # The plan names paths as the user sees them. Containment above is decided on the
     # resolved path; scope accepts either spelling, so `linked/x.py` in a plan still
     # matches after `linked/` resolves to another in-root directory.
-    lexical = os.path.relpath(
-        os.path.normcase(os.path.abspath(target)), os.path.normcase(os.path.abspath(root))
-    ).replace("\\", "/")
-    if in_scope(relative, scope_keys) or in_scope(lexical, scope_keys):
+    if in_scope(relative, scope_keys) or in_scope(spelled_in(target, root), scope_keys):
         return None
     return "outside_scope", (
         "'%s' targets %s, which is outside the active execution's scope (plan %s).\n"

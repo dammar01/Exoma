@@ -10,7 +10,7 @@ import tempfile
 from pathlib import Path
 from unittest.mock import patch
 
-from tests.checks.support import assert_true, no_console
+from tests.checks.support import assert_true, make_workspace, no_console
 
 REPO = Path(__file__).resolve().parents[2]
 SCRIPT = REPO / "src" / "exoma" / "_bundle" / "config" / "hosts" / "codex" / "codex-host.py"
@@ -39,12 +39,37 @@ def _hook(home, event, payload, role=None, intent_map=True):
     return json.loads(proc.stdout)
 
 
+def _codex_workspace_contract():
+    """Only a set-up workspace is bound; one without its runner is told, not armed."""
+    with tempfile.TemporaryDirectory(prefix="exoma-codex-workspace-") as tmp:
+        home = Path(tmp) / "home"
+        stray = Path(tmp) / "stray"
+        (stray / ".workflow" / "data").mkdir(parents=True)
+        base = {"session_id": "stray", "cwd": str(stray)}
+        for event, extra in (("SessionStart", {"source": "startup"}), ("UserPromptSubmit", {"prompt": "/.explore x"}),
+                             ("PreToolUse", {"tool_name": "Bash", "tool_input": {"command": "git commit -m x"}})):
+            out = _hook(home, event, {**base, **extra})
+            assert_true(out == {}, f"{event}: a folder holding only .workflow/data is left alone: {out}")
+        assert_true(not (home / ".codex" / "exoma" / "sessions").exists()
+                    and [p.name for p in (stray / ".workflow" / "data").iterdir()] == [],
+                    "nothing is bound or written for it")
+
+        root = make_workspace(Path(tmp) / "norunner")
+        (root / ".workflow" / "run.sh").unlink()
+        out = _hook(home, "UserPromptSubmit", {"session_id": "n1", "cwd": str(root), "prompt": "/.explore x"})
+        context = out["hookSpecificOutput"]["additionalContext"]
+        assert_true(".workflow/run.sh is missing" in context and "$exoma-init" in context,
+                    f"the agent is told what to run: {context}")
+        assert_true(not list(root.rglob("delegated.marker")), "nothing is armed without a runner")
+
+
 def _test_codex_host_contract():
+    _codex_workspace_contract()
     _commit_gate_contract()
     with tempfile.TemporaryDirectory(prefix="exoma-codex-host-") as tmp:
         home = Path(tmp)
         root = home / "project"
-        (root / ".workflow").mkdir(parents=True)
+        make_workspace(root)
         sid = "codex-thread-1"
         start = _hook(home, "SessionStart", {"session_id": sid, "cwd": str(root), "source": "startup"})
         binding = start["hookSpecificOutput"]["additionalContext"]
@@ -456,7 +481,7 @@ def _commit_gate_contract():
     with tempfile.TemporaryDirectory(prefix="exoma-codex-commit-") as tmp:
         home = Path(tmp)
         root = home / "repo with spaces"
-        (root / ".workflow").mkdir(parents=True)
+        make_workspace(root)
         sid = "commit-session"
         binding = _hook(home, "SessionStart", {"session_id": sid, "cwd": str(root), "source": "startup"})
         main = binding["hookSpecificOutput"]["additionalContext"].split("MAIN_SESSION_ID=")[1].splitlines()[0]
@@ -545,7 +570,7 @@ def _commit_gate_contract():
 
         prompt("gas commit")
         other_root = home / "another project"
-        (other_root / ".workflow").mkdir(parents=True)
+        make_workspace(other_root)
         for native, project in (("other-session", root), ("other-project-session", other_root)):
             _hook(home, "SessionStart", {"session_id": native, "cwd": str(project), "source": "startup"})
             _hook(home, "UserPromptSubmit", {"session_id": native, "cwd": str(project), "prompt": "yes"})
@@ -575,7 +600,7 @@ def _codex_windows_hooks_launch():
     with tempfile.TemporaryDirectory(prefix="exoma-codex-win-$x`y-") as tmp:
         home = Path(tmp)
         root = home / "project"
-        (root / ".workflow").mkdir(parents=True)
+        make_workspace(root)
         _hook(home, "SessionStart", {"session_id": "warm", "cwd": str(root), "source": "startup"})
         entries = base.codex_hook_entries(home)
         old_form = json.loads(json.dumps(entries))
@@ -655,7 +680,7 @@ def _codex_hook_quoting():
         if os.name == "nt" or not shutil.which("sh"):
             return
         root = home / "project"
-        (root / ".workflow").mkdir(parents=True)
+        make_workspace(root)
         env = dict(os.environ, HOME=str(home), AGENT_HOME=str(home))
         env.pop("WORKFLOW_AGENT_ROLE", None)
         _hook(home, "SessionStart", {"session_id": "warm", "cwd": str(root), "source": "startup"})

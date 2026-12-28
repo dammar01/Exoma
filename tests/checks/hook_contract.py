@@ -20,8 +20,8 @@ import tempfile
 import time
 from pathlib import Path
 
-from tests.checks.hook_repro import check_repro_matrix
-from tests.checks.support import assert_true
+from tests.checks.hook_repro import _link_dir, check_repro_matrix
+from tests.checks.support import assert_true, make_workspace
 from exoma.utils import osutil
 from tests.checks.support import no_console
 
@@ -64,6 +64,7 @@ class _Workspace:
         (self.home / ".claude").mkdir(parents=True)
         from exoma.core.workspace.workspace_paths import workflow_paths
         self.main_id = main_id
+        make_workspace(self.project)
         self.runtime = workflow_paths(self.project, main_id)["runtime_dir"]
         self.runtime.mkdir(parents=True)
         self.registry = self.home / ".claude" / "session_registry.json"
@@ -316,19 +317,23 @@ def _case_execution_gate(ws: _Workspace, run) -> None:
     assert_true(write(str(ws.project / "docs" / "x.md")) == 2 and "outside the active execution's scope" in ws.last_stderr,
                 f"and blocks everything else in the root: {ws.last_stderr[:200]!r}")
     assert_true(write(str(ws.project / ".workflow" / "data" / "x.json")) == 0, ".workflow/ is always writable")
-    alias = ws.project / "alias"
+    alias, opened = ws.project / "alias", ws.base / "opened"
     (ws.project / "tests").mkdir(exist_ok=True)
-    try:
-        os.symlink(ws.project / "tests", alias, target_is_directory=True)
-        aliased = True
-    except (OSError, NotImplementedError):
-        aliased = False
-    if aliased:
+    if _link_dir(alias, ws.project / "tests") and _link_dir(opened, ws.project):
         execution.write_text(json.dumps({"status": "active", "plan_id": "p1", "scope": ["alias/"]}), encoding="utf-8")
         assert_true(write(str(alias / "t.py")) == 0,
                     "a scope named through an in-root link matches the path the plan wrote")
-        alias.unlink()
-        execution.write_text(json.dumps({"status": "active", "plan_id": "p1", "scope": ["core/a.py", "tests/"]}), encoding="utf-8")
+        # The project itself may be reached through a link: /var on macOS, a junction, an 8.3 name.
+        assert_true(write(str(opened / "alias" / "t.py")) == 0, "also when the project was opened through a link")
+        blocks = ws.runtime / "gate-blocks.jsonl"
+        logged = blocks.read_text(encoding="utf-8")
+        assert_true(write(str(opened / "docs" / "x.md")) == 2 and "outside the active execution's scope" in ws.last_stderr,
+                    f"which opens nothing else: {ws.last_stderr[:200]!r}")
+        blocks.write_text(logged, encoding="utf-8")  # the totals below stay the same without links
+        for made in (alias, opened):
+            os.rmdir(made) if os.name == "nt" else made.unlink()
+    else:
+        print("  hook-contract: no symlink or junction could be made; the linked-scope cases are skipped")
     execution.write_text(json.dumps({"status": "active", "plan_id": "p1", "scope": ["core/a.py", "tests/"]}), encoding="utf-8")
     config = ws.project / ".workflow" / "config.json"
     config.write_text(json.dumps({"commands": {"verify_test_commands": ["python tests/run.py"]}}), encoding="utf-8")
@@ -633,9 +638,13 @@ def _case_execution_gate(ws: _Workspace, run) -> None:
     registry = json.loads(ws.registry.read_text(encoding="utf-8"))
     registry["bound-subdir"] = {"main_session_id": "subdir-session", "cwd": str(subdirectory)}
     ws.registry.write_text(json.dumps(registry), encoding="utf-8")
-    code, out, _ = run({**payload, "session_id": "bound-subdir", "cwd": str(subdirectory)})
-    assert_true(code == 0 and "unavailable" in out,
-                "a subfolder binding is reported unavailable, not silently rebound to another runtime")
+    off = config.read_text(encoding="utf-8")
+    config.write_text("{}", encoding="utf-8")
+    code, _, _ = run({**bash_ev("git commit -m x"), "session_id": "bound-subdir", "cwd": str(subdirectory)})
+    config.write_text(off, encoding="utf-8")
+    assert_true(code == 2, f"a subfolder binding is guarded as its workspace, got {code}")
+    # The refusal is logged in the workspace's runtime; drop it so doctor's totals below stay this session's.
+    (ws.project / ".workflow" / "data" / "sessions" / "subdir-session" / "runtime" / "gate-blocks.jsonl").unlink()
     assert_true(not (subdirectory / ".workflow").exists(), "reporting never creates another workflow")
     code, out, _ = run(["invalid-payload"])
     assert_true(code == 0 and "hook_exception" in out, "unexpected payloads fail open visibly")

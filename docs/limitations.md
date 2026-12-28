@@ -79,13 +79,6 @@ guarantees more than it does.
   warnings and skip observations when Python can run, including a helper/session fallback.
   Doctor distinguishes configuration from recent failures; an empty log does not prove hooks
   are loaded or trusted. No Python means this fallback itself cannot run.
-- **Claude subfolder approval bindings remain a limitation.** Approval writers use the
-  registry's cwd, while the runtime can resolve the containing repository root. Starting a
-  session in a subfolder can put approval tokens in a different runtime, and can create an
-  incidental subfolder `.workflow/`. Ancestor lookup in skip reporting does not change
-  enforcement roots or repair these bindings. Start the host at the project root for execution
-  approvals and scope checks; a shared binding fix needs a separate change across approval
-  writers/readers.
 - **Codex may reject the runner before Exoma starts.** A host auto-review denial is not a
   shell or job failure and returns no Exoma JSON. Follow the current approval/network policy,
   report the rejection reason, and do not retry through another shell or weaker settings. Exoma

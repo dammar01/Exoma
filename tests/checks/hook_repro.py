@@ -12,6 +12,7 @@ Called from hook_contract._test_hooks_run_through_their_launchers, so it runs wh
 launcher contracts run. Needs bash (Git Bash on Windows), as those do.
 """
 
+import ast
 import json
 import os
 import shutil
@@ -21,7 +22,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from tests.checks.support import assert_true
+from tests.checks.support import assert_true, make_workspace
 from exoma.utils import osutil
 from tests.checks.support import no_console
 
@@ -40,8 +41,7 @@ class _Repro:
         self.outside = self.base / "outside"
         (self.home / ".claude" / "skills").mkdir(parents=True)
         (self.home / ".claude" / "skills" / "analyze.md").write_text("# Skill: analyze\n", encoding="utf-8")
-        (self.project / ".workflow" / "data").mkdir(parents=True)
-        (self.project / ".workflow" / "config.json").write_text("{}", encoding="utf-8")
+        make_workspace(self.project)
         self.outside.mkdir()
         (self.outside / ".git").mkdir()
         self.hooks = HOOKS
@@ -458,9 +458,11 @@ def _runner_symlink(r: _Repro) -> None:
     elsewhere = r.outside / "run.sh"
     elsewhere.write_text("#!/usr/bin/env bash\n", encoding="utf-8")
     link = r.project / ".workflow" / "run.sh"
+    link.unlink()
     try:
         os.symlink(elsewhere, link)
     except (OSError, NotImplementedError):
+        link.write_text("#!/usr/bin/env bash\n", encoding="utf-8")
         print("  hook-repro: symlinks not permitted here; runner-symlink case skipped")
         return
     try:
@@ -471,6 +473,162 @@ def _runner_symlink(r: _Repro) -> None:
     link.write_text("#!/usr/bin/env bash\n", encoding="utf-8")
     code = r.tool("s1", "intent-gate-check", "Bash", {"command": f"bash '{link.as_posix()}' plan 'x' '{m}'"})
     assert_true(code == 0, f"escalation: the project's own runner still passes: {code}")
+
+
+def _link_dir(link: Path, target: Path) -> bool:
+    """A directory junction on Windows (no privilege needed), a symlink elsewhere."""
+    try:
+        if os.name == "nt":
+            subprocess.run(["cmd", "/c", "mklink", "/J", str(link), str(target)], check=True,
+                           capture_output=True, **no_console())
+        else:
+            os.symlink(target, link, target_is_directory=True)
+    except (OSError, subprocess.CalledProcessError):
+        return False
+    return True
+
+
+def _workspace_roots(r: _Repro) -> None:
+    """Which folder is an Exoma workspace, and which one a session is bound to."""
+    from exoma._bundle.config.hosts.claude.hooks import workflow_policy as wp
+
+    base = r.base / "roots"
+    repo = make_workspace(base / "repo")
+    (repo / ".git").mkdir()
+    sub = repo / "packages" / "api"
+    sub.mkdir(parents=True)
+    nested = repo / "vendor" / "lib"
+    (nested / ".git").mkdir(parents=True)
+    stray = base / "stray"
+    (stray / ".workflow" / "data" / "sessions").mkdir(parents=True)
+
+    same = lambda a, b: a is not None and Path(a).resolve() == Path(b).resolve()
+    assert_true(wp.is_workspace(str(repo)) and not wp.is_workspace(str(stray)), "a folder with only data/ is no workspace")
+    assert_true(same(wp.workspace_root(str(sub)), repo), "a subfolder belongs to the workspace above it")
+    assert_true(wp.workspace_root(str(nested)) is None, "the search stops at another repository")
+    assert_true(same(wp.bound_root({"cwd": str(sub)}, None), repo), "an entry bound to a subfolder resolves to the workspace")
+    assert_true(same(wp.bound_root({"cwd": str(stray)}, None), stray), "without a workspace the bound cwd stays")
+    for name in wp.WORKSPACE_FILES:
+        only = base / f"only-{name}"
+        (only / ".workflow").mkdir(parents=True)
+        (only / ".workflow" / name).write_text("broken", encoding="utf-8")
+        assert_true(wp.is_workspace(str(only)), f"{name} alone still marks a workspace")
+    # execution-gate repeats the names for an install whose workflow_policy cannot be imported.
+    names = [ast.literal_eval(node.value)
+             for node in ast.parse((HOOKS / "execution-gate.py").read_text(encoding="utf-8")).body
+             if isinstance(node, ast.Assign) and getattr(node.targets[0], "id", "") == "WORKSPACE_FILES"]
+    assert_true(names == [wp.WORKSPACE_FILES], f"execution-gate's fallback names the same files: {names}")
+
+    # A linked folder belongs where it points, not to the folders above the link.
+    pkg = base / "other" / "pkg"
+    pkg.mkdir(parents=True)
+    (base / "other" / ".git").mkdir()
+    out_of_workspace, into_workspace = repo / "link", base / "alias"
+    if not (_link_dir(out_of_workspace, pkg) and _link_dir(into_workspace, sub)):
+        print("  hook-repro: no symlink or junction could be made; linked-folder cases skipped")
+        return
+    assert_true(wp.workspace_root(str(out_of_workspace)) is None,
+                "a link out of a workspace does not inherit its gate")
+    assert_true(same(wp.bound_root({"cwd": str(out_of_workspace)}, None), pkg),
+                "and the bound folder stays the linked one")
+    assert_true(same(wp.workspace_root(str(into_workspace)), repo),
+                "a link into a workspace belongs to that workspace")
+    for sid, link, expected in (("link-out", out_of_workspace, pkg), ("link-in", into_workspace, repo)):
+        _, out, _ = r.run("session-bind", {"session_id": sid, "cwd": str(link), "source": "startup",
+                                           "hook_event_name": "SessionStart"})
+        context = json.loads(out)["hookSpecificOutput"]["additionalContext"]
+        root_line = next(l for l in context.splitlines() if l.startswith("MAIN_SESSION_PROJECT_ROOT="))
+        assert_true(root_line.split("=", 1)[1] == os.path.realpath(expected), f"{sid} binds the real folder: {root_line}")
+
+
+def _subfolder_session_stays_guarded(r: _Repro) -> None:
+    sub = r.project / "packages" / "api"
+    sub.mkdir(parents=True)
+    at = lambda hook, **p: r.run(hook, {"session_id": "sub1", "cwd": str(sub), **p})
+    _, out, _ = at("session-bind", source="startup", hook_event_name="SessionStart")
+    context = json.loads(out)["hookSpecificOutput"]["additionalContext"]
+    root_line = next(l for l in context.splitlines() if l.startswith("MAIN_SESSION_PROJECT_ROOT="))
+    assert_true(Path(root_line.split("=", 1)[1]) == r.project.resolve(), f"the binding names the workspace root: {root_line}")
+    commit = dict(hook_event_name="PreToolUse", tool_name="Bash", tool_input={"command": "git commit -m x"})
+    assert_true(at("execution-gate", **commit)[0] == 2, "an unrequested commit is refused before any prompt")
+    at("intent-gate-set", prompt="hello", hook_event_name="UserPromptSubmit")
+    assert_true(at("execution-gate", **commit)[0] == 2, "and after an ordinary prompt")
+    at("intent-gate-set", prompt="commit this", hook_event_name="UserPromptSubmit")
+    assert_true(at("execution-gate", **commit)[0] == 0, "the user's own request passes")
+    assert_true(not (sub / ".workflow").exists(), "no workspace appears in the subfolder")
+    # A registry written by an older release still names the subfolder.
+    path = r.home / ".claude" / "session_registry.json"
+    registry = json.loads(path.read_text(encoding="utf-8"))
+    registry["sub1"]["cwd"] = str(sub)
+    path.write_text(json.dumps(registry), encoding="utf-8")
+    at("intent-gate-set", prompt="hello again", hook_event_name="UserPromptSubmit")
+    assert_true(at("execution-gate", **commit)[0] == 2, "an older subfolder binding is still guarded")
+    main = registry["sub1"]["main_session_id"]
+    r.arm(main, "explore")
+    code = at("intent-gate-check", hook_event_name="PreToolUse", tool_name="Grep", tool_input={"pattern": "x"})[0]
+    assert_true(code == 2, f"an older subfolder binding still meets the armed gate: {code}")
+    (r.runtime(main) / "execution.json").write_text(
+        json.dumps({"status": "implemented", "plan_id": "p1", "verification": "not_run"}), encoding="utf-8")
+    _, out, _ = at("status-guard", hook_event_name="Stop", last_assistant_message="[EXECUTION RESULT]\nstatus: done")
+    assert_true("STATUS GUARD" in out, f"and the status guard: {out[:200]!r}")
+    # A session the registry does not know is recorded against the workspace above its folder.
+    skips = r.home / ".claude" / "gate-skips.jsonl"
+    skips.unlink(missing_ok=True)
+    r.run("intent-gate-set", {"session_id": "sub-unbound", "cwd": str(sub), "prompt": "/.explore x",
+                              "hook_event_name": "UserPromptSubmit"})
+    rows = [json.loads(line) for line in skips.read_text(encoding="utf-8").splitlines()] if skips.exists() else []
+    assert_true([(row["reason"], Path(row["root"])) for row in rows] == [("session_not_bound", r.project.resolve())],
+                f"the unarmed command is recorded against the workspace: {rows}")
+
+
+def _foreign_project_is_left_alone(r: _Repro) -> None:
+    """A repository that never used Exoma: nothing written, nothing refused."""
+    repo = r.base / "foreign"
+    (repo / ".git").mkdir(parents=True)
+    at = lambda hook, **p: r.run(hook, {"session_id": "f1", "cwd": str(repo), **p})
+    commit = dict(hook_event_name="PreToolUse", tool_name="Bash", tool_input={"command": "git commit -m x"})
+    init = dict(hook_event_name="PreToolUse", tool_name="Bash", tool_input={"command": "exoma init --work-dir ."})
+    at("session-bind", source="startup", hook_event_name="SessionStart")
+    for text in ("hello, fix the typo", "commit this", "/.execute -y", "/.explore where is auth?"):
+        at("intent-gate-set", prompt=text, hook_event_name="UserPromptSubmit")
+        assert_true(not (repo / ".workflow").exists(), f"{text!r} creates no .workflow/")
+        assert_true(at("execution-gate", **commit)[0] == 0, f"after {text!r} a commit passes")
+        assert_true(at("intent-gate-check", **init)[0] == 0, f"after {text!r} exoma init passes")
+
+
+def _stray_workspace_is_inert(r: _Repro) -> None:
+    """The folder earlier releases left behind, with a marker still armed in it."""
+    repo = r.base / "stray"
+    (repo / ".git").mkdir(parents=True)
+    at = lambda hook, **p: r.run(hook, {"session_id": "s1", "cwd": str(repo), **p})
+    at("session-bind", source="startup", hook_event_name="SessionStart")
+    registry = json.loads((r.home / ".claude" / "session_registry.json").read_text(encoding="utf-8"))
+    runtime = repo / ".workflow" / "data" / "sessions" / registry["s1"]["main_session_id"] / "runtime"
+    runtime.mkdir(parents=True)
+    (runtime / "delegated.marker").write_text(json.dumps({"command": "explore", "set_at": "2099-01-01T00:00:00+00:00"}), encoding="utf-8")
+    before = sorted(p.name for p in runtime.iterdir())
+    for hook, command in (("intent-gate-check", "ls"), ("execution-gate", "git commit -m x")):
+        code = at(hook, hook_event_name="PreToolUse", tool_name="Bash", tool_input={"command": command})[0]
+        assert_true(code == 0, f"{hook} ignores a folder that is no workspace")
+    assert_true(sorted(p.name for p in runtime.iterdir()) == before, "and writes nothing into it")
+    at("task-events", hook_event_name="PostToolUse", tool_name="Edit", tool_input={"file_path": str(repo / "x.py")})
+    assert_true(not (repo / ".workflow" / "data" / "tasks.jsonl").exists(), "task-events records nothing there")
+    (runtime / "execution.json").write_text(
+        json.dumps({"status": "implemented", "plan_id": "p1", "verification": "not_run"}), encoding="utf-8")
+    _, out, _ = at("status-guard", hook_event_name="Stop", last_assistant_message="[EXECUTION RESULT]\nstatus: done")
+    assert_true(not out.strip(), f"status-guard says nothing there: {out[:200]!r}")
+
+
+def _workspace_without_runner(r: _Repro) -> None:
+    repo = make_workspace(r.base / "norunner")
+    (repo / ".workflow" / "run.sh").unlink()
+    at = lambda hook, **p: r.run(hook, {"session_id": "n1", "cwd": str(repo), **p})
+    at("session-bind", source="startup", hook_event_name="SessionStart")
+    _, out, _ = at("intent-gate-set", prompt="/.explore x", hook_event_name="UserPromptSubmit")
+    assert_true(".workflow/run.sh is missing" in out and "/.init" in out, f"the agent is told what to run: {out[:200]!r}")
+    shell = lambda c: dict(hook_event_name="PreToolUse", tool_name="Bash", tool_input={"command": c})
+    assert_true(at("intent-gate-check", **shell("exoma init --work-dir ."))[0] == 0, "init is not blocked")
+    assert_true(at("execution-gate", **shell("git commit -m x"))[0] == 2, "the commit gate stays on")
 
 
 def check_repro_matrix() -> None:
@@ -498,6 +656,11 @@ def check_repro_matrix() -> None:
         _registry_concurrency(r)
         _runner_symlink(r)
         _pin_beside_settings(r)
+        _workspace_roots(r)
+        _subfolder_session_stays_guarded(r)
+        _foreign_project_is_left_alone(r)
+        _stray_workspace_is_inert(r)
+        _workspace_without_runner(r)
         left = {p.name for p in HOOKS.iterdir() if p.name != "__pycache__"} - shipped
         assert_true(not left, f"running the hooks wrote into src/exoma/_bundle/config/hosts/claude/hooks: {sorted(left)}")
     finally:

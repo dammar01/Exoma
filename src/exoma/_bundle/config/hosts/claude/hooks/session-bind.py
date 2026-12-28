@@ -9,6 +9,13 @@
 # Never blocks session start (always exit 0). JSON via python.
 import os, sys, json, datetime, random, time
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+try:
+    from workflow_policy import workspace_root  # noqa: E402
+except Exception:
+    # A partial install without the shared helper: bind the raw cwd.
+    workspace_root = None
+
 # The registry is read, changed and replaced as one step under a sidecar lock file, so two
 # sessions starting together cannot each write back a registry missing the other's binding
 # O_CREAT|O_EXCL behaves the same on every OS and needs nothing beyond the
@@ -94,7 +101,7 @@ try:
     # Code names its project directories. The hook is handed the real one.
     transcript_path = payload.get("transcript_path")
     try:
-        root = os.path.realpath(cwd)
+        root = (workspace_root and workspace_root(cwd)) or os.path.realpath(cwd)
     except Exception:
         root = cwd
     slug = os.path.basename(root.rstrip("/")) or "root"
