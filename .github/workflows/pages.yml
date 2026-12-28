@@ -1,0 +1,59 @@
+name: pages
+
+# Separate from ci.yml: a stale citation on the site must not fail a change to the runtime.
+on:
+  push:
+    branches: [main]
+    paths: ['site/**', 'tools/site/**', '.github/workflows/pages.yml']
+  pull_request:
+    paths: ['site/**', 'tools/site/**', '.github/workflows/pages.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # The citations are compared with the release tag, which a shallow clone lacks.
+          fetch-depth: 0
+          fetch-tags: true
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Tests of the checker
+        run: python tools/site/test_check_site.py
+
+      - name: Citations, links and assets
+        run: python tools/site/check_site.py
+
+      - uses: actions/upload-pages-artifact@v3
+        if: github.ref == 'refs/heads/main' && github.repository == 'dammar01/Exoma'
+        with:
+          path: site
+
+  deploy:
+    # Needs Settings > Pages > Source: GitHub Actions. Forks and pull requests only check.
+    needs: check
+    if: github.ref == 'refs/heads/main' && github.repository == 'dammar01/Exoma'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@v4
