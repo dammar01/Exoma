@@ -1552,7 +1552,7 @@ def run_doctor(
     # reviewed.
     from exoma.config.settings import BUNDLE_CONFIG_DIR, BUNDLE_MANIFEST
 
-    from exoma.installer.method import user_site_notice
+    from exoma.installer.method import claude_config_dir_notice, user_site_notice
 
     self_update_notice = user_site_notice()
     checks["self_update"] = self_update_notice or "available"
@@ -1606,6 +1606,10 @@ def run_doctor(
     # prove: the Agy /.doctor skill asks the model in that session to look.
     hosts = _host_status()
     checks["hosts"] = hosts
+    config_dir_notice = claude_config_dir_notice() if "claude" in hosts["chosen"] else None
+    if config_dir_notice:
+        checks["claude_config_dir"] = config_dir_notice
+        recommended_fixes.append(f"WARNING: {config_dir_notice}")
     for host, state in hosts["hosts"].items():
         if state.get("refused"):
             # A chosen host that cannot be installed on this machine: one issue naming

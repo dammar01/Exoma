@@ -158,5 +158,9 @@ guarantees more than it does.
 - **Cross-OS graph paths are not fully normalized yet.** A snapshot built on Windows and then
   read from POSIX/WSL can still produce backslashed candidate paths; refresh the graph
   manually from the active environment if this happens.
+- **A custom `CLAUDE_CONFIG_DIR` is detected, not supported.** Exoma's hooks and skills go to
+  `~/.claude`, so a Claude Code session that uses another folder runs without them. `install`,
+  `install --check` and doctor warn only when the variable is set in their own environment: one set
+  in a `claude` alias or an IDE launcher is not seen.
 - **Runner scripts are not portable across OSes.** Absolute paths are baked in at init/upgrade;
   moving the repo, path, or OS means running upgrade from the new environment.

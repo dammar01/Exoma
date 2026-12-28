@@ -16,6 +16,8 @@ it again. Every installer flag, target file and hook is listed in the
 >   **blocks** reading tools from the moment a delegated command is typed or selected until its
 >   result has been collected and acknowledged.
 > - **`~/.claude/skills`, `commands`, `hooks`** receive the workflow's files.
+> - **`CLAUDE_CONFIG_DIR` is not supported.** Exoma installs into `~/.claude` only, and warns
+>   when the variable names another folder: Claude Code does not load Exoma there.
 > - **The secondary agent's own configuration** gains a marked block in its `AGENTS.md`
 >   (opencode, codex) or its own Exoma file (agy, claude) and, for opencode, a merged permission
 >   policy in `opencode.json`.

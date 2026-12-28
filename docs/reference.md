@@ -450,6 +450,12 @@ install pinned there, not the one in the real home. Doctor's bundle audit inspec
 `install --check` does; the hooks' shared `gate-skips.jsonl` stays in the user's own `~/.claude`.
 `EXOMA_HOME` moves runtime data only.
 
+`CLAUDE_CONFIG_DIR` (Claude Code's own variable) does not move the install: the Claude host's files
+always go to `~/.claude`, or `.claude` under `AGENT_HOME`. When the variable names another folder and
+`claude` is a chosen host, `exoma install` (dry run included) warns, `install --check` prints
+`claude config dir: WARNING`, and doctor adds `checks.claude_config_dir` and a recommended fix. Status
+and exit codes are unaffected. An empty value, or another spelling of the same folder, does not warn.
+
 Bundle drift (`--check`, and the install refusal) is computed in both directions: bundle files
 (`exoma/_bundle/config/`) whose hash does not match or that are not recorded in
 `exoma/_bundle/manifest.json`, **and** manifest entries whose source file no longer exists. `doctor` (`checks.bundle_integrity`) first validates the shape of each

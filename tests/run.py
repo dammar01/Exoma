@@ -37,6 +37,8 @@ sys.path.insert(0, str(REPO_ROOT / "src"))
 # exoma.config.settings, which resolves it once.
 if not os.environ.get("EXOMA_HOME"):
     os.environ["EXOMA_HOME"] = tempfile.mkdtemp(prefix="exoma-test-home-")
+# The developer's own Claude Code folder must not add its warning to what the checks read.
+os.environ.pop("CLAUDE_CONFIG_DIR", None)
 # Child interpreters the checks spawn (`python -c ...` lock holders, probes) import exoma
 # from this checkout's src/, as they used to import core/ from the repo root they ran in.
 os.environ["PYTHONPATH"] = os.pathsep.join(

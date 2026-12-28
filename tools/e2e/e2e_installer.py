@@ -51,6 +51,7 @@ def installer_checks(report: Report) -> None:
         "AGENT_HOME": str(fake_home),
         "EXOMA_HOME": str(fake_home / ".exoma"),
     }
+    env.pop("CLAUDE_CONFIG_DIR", None)
     try:
         dry = subprocess.run(
             [sys.executable, str(REPO_ROOT / "install.py"), "--dry-run"],

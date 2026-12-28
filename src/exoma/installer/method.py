@@ -19,7 +19,7 @@ import site
 import sys
 from pathlib import Path
 
-from exoma.utils.osutil import run_bounded
+from exoma.utils.osutil import agent_home, run_bounded
 
 DETECTION_TIMEOUT_SECONDS = 10
 
@@ -155,6 +155,28 @@ def user_site_notice() -> str | None:
         return None
     return ("installed with `pip install --user`, which `exoma update` cannot update; run: "
             + "; then ".join(user_site_update_steps()))
+
+
+def claude_config_dir_notice(home: Path | None = None) -> str | None:
+    """One line when Claude Code reads another folder than the one Exoma installs into, or None.
+
+    Exoma writes the Claude host's files to `<home>/.claude` only. A `~` in the value is not
+    expanded: the shell already did that where it applies, and Claude Code takes the value as
+    written.
+    """
+    value = os.environ.get("CLAUDE_CONFIG_DIR", "")
+    if not value.strip():
+        return None
+    installed = (home or agent_home()) / ".claude"
+    try:
+        same = os.path.normcase(Path(value).resolve()) == os.path.normcase(installed.resolve())
+    except (OSError, RuntimeError, ValueError):
+        same = False  # an unreadable path is not shown to be the installed one
+    if same:
+        return None
+    return (f"CLAUDE_CONFIG_DIR is {value}, but Exoma installs its Claude Code files into {installed} "
+            "and does not support another folder. Claude Code sessions that use this variable do not "
+            "load Exoma's hooks and skills; unset it for the sessions that should")
 
 
 def update_descriptor() -> dict:

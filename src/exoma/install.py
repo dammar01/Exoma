@@ -816,6 +816,12 @@ def main() -> int:
     except InstallInterrupted:
         print("[INSTALL] ABORTED — interrupted at a question. Nothing was written.")
         return 130
+    if "claude" in hosts:
+        from exoma.installer.method import claude_config_dir_notice
+
+        config_dir_notice = claude_config_dir_notice(HOME)
+        if config_dir_notice:
+            plan.warn(config_dir_notice)
     if "codex" in hosts:
         plan.warn("Codex host hooks must be reviewed and trusted in Codex with /hooks before the host gates run")
     if "opencode" in hosts:

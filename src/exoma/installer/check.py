@@ -48,7 +48,7 @@ from exoma.installer.base import (
     bundle_key,
 )
 from exoma.config.providers import PROVIDER_BUNDLES
-from exoma.installer.method import user_site_notice
+from exoma.installer.method import claude_config_dir_notice, user_site_notice
 from exoma.installer.rollback import (
     _installed_hosts,
     _stored_agy_permissions,
@@ -506,6 +506,11 @@ def _run_check(manifest: dict, project_root: Path | None = None) -> int:
     notice = user_site_notice()
     if notice:
         print(f"  self-update: UNAVAILABLE — {notice}")
+    # Nor does this one: the files are where Exoma puts them, and `exoma update` fails on a
+    # check that is not READY.
+    notice = claude_config_dir_notice(HOME) if "claude" in hosts else None
+    if notice:
+        print(f"  claude config dir: WARNING — {notice}")
 
     # Report component ownership so the required version bump is explicit.
     versions = manifest.get("versions") or {}

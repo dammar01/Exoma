@@ -1072,6 +1072,71 @@ def _test_installer_asks_every_choice() -> None:
                                 stdin=subprocess.DEVNULL, timeout=120, **no_console())
         assert_true(result.returncode == 0 and "Which" not in result.stdout,
                     f"--no-input installs without asking: {result.stdout[-400:]}{result.stderr[-400:]}")
+        _check_claude_config_dir_warning(Path(tmp), env)
+
+
+def _check_claude_config_dir_warning(home: Path, env: dict) -> None:
+    """#15: Claude Code reads CLAUDE_CONFIG_DIR, Exoma installs into <home>/.claude. `home` holds
+    a claude install. Every surface warns, and no status or exit code changes."""
+    from concurrent.futures import ThreadPoolExecutor
+    from unittest.mock import patch
+
+    from exoma.installer.method import claude_config_dir_notice
+
+    installed, other = home / ".claude", home / "claude-work"
+    with patch.dict(os.environ):
+        os.environ.pop("CLAUDE_CONFIG_DIR", None)
+        assert_true(claude_config_dir_notice(home) is None, "unset is the default folder")
+        same = ["", "  ", str(installed), str(installed) + os.sep, str(home / "x" / ".." / ".claude")]
+        if os.name == "nt":
+            same += [str(installed).upper(), installed.as_posix()]
+        link = home / "claude-link"
+        try:
+            link.symlink_to(installed, target_is_directory=True)
+            same.append(str(link))
+        except OSError:
+            pass  # Windows without the symlink privilege
+        for value in same:
+            os.environ["CLAUDE_CONFIG_DIR"] = value
+            assert_true(claude_config_dir_notice(home) is None, f"{value!r} is the installed folder")
+        for value in (str(other), "~/.claude"):
+            os.environ["CLAUDE_CONFIG_DIR"] = value
+            notice = claude_config_dir_notice(home) or ""
+            assert_true(value in notice and str(installed) in notice, f"{value!r} names both folders: {notice!r}")
+        os.environ.update(CLAUDE_CONFIG_DIR=str(installed), AGENT_HOME=str(home / "elsewhere"))
+        assert_true(claude_config_dir_notice() is not None, "compared with the folder AGENT_HOME installs into")
+
+    project = home / "project"
+    project.mkdir()
+    commands = {
+        "dry run": ["exoma.install", "claude", "--no-input", "--dry-run"],
+        "check": ["exoma.install", "--check"],
+        "doctor": ["exoma", "doctor", "--work-dir", str(project)],
+        "other host": ["exoma.install", "codex", "--no-input", "--dry-run"],
+    }
+
+    def run(job: tuple[str, bool]) -> tuple[int, str]:
+        name, custom = job
+        child = {key: value for key, value in env.items() if key != "CLAUDE_CONFIG_DIR"}
+        if custom:
+            child["CLAUDE_CONFIG_DIR"] = str(other)
+        done = subprocess.run([sys.executable, "-m", *commands[name]], cwd=project, env=child, text=True,
+                              encoding="utf-8", errors="replace", capture_output=True,
+                              stdin=subprocess.DEVNULL, timeout=120, **no_console())
+        return done.returncode, done.stdout
+
+    jobs = [(name, custom) for name in commands for custom in (False, True)]
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        seen = dict(zip(jobs, pool.map(run, jobs)))
+    for name in commands:
+        (plain_code, plain), (code, output) = seen[name, False], seen[name, True]
+        assert_true("CLAUDE_CONFIG_DIR" not in plain, f"{name}: no warning when unset")
+        assert_true(("CLAUDE_CONFIG_DIR is" in output) is (name != "other host"), f"{name}: {output[-600:]}")
+        assert_true(code == plain_code, f"{name}: the exit code is unchanged ({plain_code} to {code})")
+    before, after = (json.loads(seen["doctor", custom][1]) for custom in (False, True))
+    before, after = (report.get("meta") or report for report in (before, after))
+    assert_true(before["status"] == after["status"], "doctor's status is unchanged")
+    assert_true(not other.exists(), "nothing is written to the other folder")
 
 
 def _test_installer_seed_reports_unenforced_provider() -> None:
