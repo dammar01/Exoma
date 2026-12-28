@@ -1694,7 +1694,9 @@ after the usage and audit rows and inside the same fail-open block: `skill` (the
 blocking finding), `derived` (verify only: the runtime's derived verdict, `pass`,
 `incomplete` or `fail`), `next_action`, `prompt_id`. A finalised browser run is `verify`, its draft
 `verify-browser`, including a run that reached no provider and so wrote no usage row. The
-`task-events` hook appends `source: hook` events (`v: 2`) for what never reaches the runtime:
+`task-events` hook appends `source: hook` events (`v: 2`) for what never reaches the runtime. It
+writes to the workspace the session is bound to, the root the gates use, and only when that
+workspace already has `.workflow/data`; a `cd` during the session does not change it. The events:
 
 - `UserPromptSubmit`: `skill` for a prompt that opens with `/.<name>` naming a local workflow
   skill (delegated skills are skipped, the runtime has them);

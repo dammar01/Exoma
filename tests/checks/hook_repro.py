@@ -582,6 +582,68 @@ def _subfolder_session_stays_guarded(r: _Repro) -> None:
                 f"the unarmed command is recorded against the workspace: {rows}")
 
 
+def _telemetry_follows_the_binding(r: _Repro) -> None:
+    """task-events records into the workspace the gates guard, never one around another repository."""
+    outer = make_workspace(r.base / "telemetry" / "outer")
+    (outer / ".git").mkdir()
+    sub = outer / "packages" / "api"
+    sub.mkdir(parents=True)
+    nested = outer / "vendor" / "lib"
+    (nested / ".git").mkdir(parents=True)
+    # A workspace of its own that has no data/ yet: still not the outer one's business.
+    fresh = outer / "vendor" / "fresh"
+    (fresh / ".workflow").mkdir(parents=True)
+    (fresh / ".workflow" / "config.json").write_text("{}", encoding="utf-8")
+    stream = outer / ".workflow" / "data" / "tasks.jsonl"
+
+    def edit(sid: str, cwd: Path, target: Path, bind: bool = True) -> list[str]:
+        """The edit paths the outer workspace holds after one Edit; its stream starts empty."""
+        stream.unlink(missing_ok=True)
+        if bind:
+            r.run("session-bind", {"session_id": sid, "cwd": str(cwd), "source": "startup",
+                                   "hook_event_name": "SessionStart"})
+        code, _, err = r.run("task-events", {"session_id": sid, "cwd": str(cwd), "hook_event_name": "PostToolUse",
+                                             "tool_name": "Edit", "tool_input": {"file_path": str(target)}})
+        assert_true(code == 0 and "Traceback" not in err, f"task-events exits 0 for {sid}: {code} {err[-200:]!r}")
+        rows = stream.read_text(encoding="utf-8").splitlines() if stream.exists() else []
+        return [json.loads(row)["path"] for row in rows]
+
+    def cases(tag: str) -> None:
+        for bind in (True, False):
+            name = f"{tag}-{'bound' if bind else 'unbound'}"
+            rows = edit(f"{name}-sub", sub, sub / "a.py", bind)
+            assert_true(rows == ["packages/api/a.py"], f"{name}: a subfolder session records in its workspace: {rows}")
+            rows = edit(f"{name}-nested", nested, nested / "a.py", bind)
+            assert_true(rows == [], f"{name}: a nested repository records nothing in the outer workspace: {rows}")
+
+    cases("telemetry")
+    rows = edit("telemetry-fresh", fresh, fresh / "a.py")
+    assert_true(rows == [] and not (fresh / ".workflow" / "data" / "tasks.jsonl").exists(),
+                f"a nested workspace without data/ records nowhere: {rows}")
+    # The binding decides, not where the shell went: the session is still the outer one's.
+    r.run("session-bind", {"session_id": "telemetry-cd", "cwd": str(outer), "source": "startup",
+                           "hook_event_name": "SessionStart"})
+    rows = edit("telemetry-cd", nested, nested / "a.py", bind=False)
+    assert_true(rows == ["vendor/lib/a.py"], f"a session that moved into a nested repository keeps its workspace: {rows}")
+
+    alias = r.base / "telemetry" / "alias"
+    if _link_dir(alias, outer):
+        rows = edit("telemetry-link", alias, alias / "packages" / "api" / "a.py")
+        assert_true(rows == ["packages/api/a.py"], f"an edit named through a link to the project is recorded: {rows}")
+        rows = edit("telemetry-link", alias, alias / ".workflow" / "config.json")
+        assert_true(rows == [], f"and .workflow/ stays excluded through it: {rows}")
+    else:
+        print("  hook-repro: no symlink or junction could be made; linked telemetry cases skipped")
+
+    # Without the shared helper the hook walks up itself, under the same boundary.
+    r.hooks = r.base / "hooks-telemetry-no-policy"
+    shutil.copytree(HOOKS, r.hooks, ignore=shutil.ignore_patterns("__pycache__", "workflow_policy.py"))
+    try:
+        cases("partial")
+    finally:
+        r.hooks = HOOKS
+
+
 def _foreign_project_is_left_alone(r: _Repro) -> None:
     """A repository that never used Exoma: nothing written, nothing refused."""
     repo = r.base / "foreign"
@@ -659,6 +721,7 @@ def check_repro_matrix() -> None:
         _pin_beside_settings(r)
         _workspace_roots(r)
         _subfolder_session_stays_guarded(r)
+        _telemetry_follows_the_binding(r)
         _foreign_project_is_left_alone(r)
         _stray_workspace_is_inert(r)
         _workspace_without_runner(r)

@@ -937,8 +937,8 @@ no row outside a workspace.
 A Claude Code session is bound to the nearest workspace at or above the folder it starts in. The
 search never crosses another repository's boundary: the folder holding `.git` is the last one
 checked. With no workspace, the session stays bound to its starting folder. The approval,
-pre-flight, execution and status hooks resolve the root the same way, so a subfolder recorded by
-an older release is guarded as its workspace. Codex and OpenCode take the nearest workspace at or
+pre-flight, execution, status and task telemetry hooks resolve the root the same way, so a
+subfolder recorded by an older release is guarded as its workspace. Codex and OpenCode take the nearest workspace at or
 above the session's folder, also above `.git`; Agy takes the first workspace path that is itself
 a workspace.
 

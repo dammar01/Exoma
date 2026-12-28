@@ -24,10 +24,10 @@ from pathlib import Path
 from task_stream import append_task_rows
 
 try:
-    from workflow_policy import is_workspace
+    from workflow_policy import bound_root, is_workspace
 except Exception:
     # A partial install without the shared helper: .workflow/data alone decides, as before.
-    is_workspace = None
+    bound_root = is_workspace = None
 
 if os.name == "nt":
     import msvcrt
@@ -48,39 +48,58 @@ OID_RE = re.compile(r"^[0-9a-fA-F]{40}(?:[0-9a-fA-F]{24})?$")
 REBASELINE_SNAPSHOT = "__REBASELINE__"
 
 
-def project_root(start):
-    current = os.path.abspath(start or ".")
+def project_root(entry, cwd):
+    """The workspace this session is bound to, resolved as the gates resolve it, or None.
+
+    `.workflow/data` must already exist: creating it here would hide the data an older layout
+    keeps in `.workflow/` itself.
+    """
+    if bound_root is not None:
+        root = bound_root(entry, cwd)
+        if root and is_workspace(root) and os.path.isdir(os.path.join(root, ".workflow", "data")):
+            return root
+        return None
+    current = os.path.realpath(cwd or ".")
     while True:
-        if os.path.isdir(os.path.join(current, ".workflow", "data")) and (is_workspace is None or is_workspace(current)):
+        if os.path.isdir(os.path.join(current, ".workflow", "data")):
             return current
+        if os.path.exists(os.path.join(current, ".git")):
+            return None  # never into the repository around this one
         parent = os.path.dirname(current)
         if parent == current:
             return None
         current = parent
 
 
-def main_session(claude_sid):
+def registry_entry(claude_sid):
     try:
         path = os.path.join(os.path.expanduser("~"), ".claude", "session_registry.json")
         with open(path, encoding="utf-8") as fh:
-            entry = (json.load(fh) or {}).get(claude_sid) or {}
-        return entry.get("main_session_id") or None
+            entry = (json.load(fh) or {}).get(claude_sid)
+        return entry if isinstance(entry, dict) else {}
     except Exception:
-        return None
+        return {}
+
+
+def main_session(claude_sid):
+    return registry_entry(claude_sid).get("main_session_id") or None
 
 
 def inside(root, path):
+    """`path` relative to `root`, or None when it is outside or in .workflow/ or .git/."""
     if not path:
         return None
     full = os.path.abspath(path if os.path.isabs(path) else os.path.join(root, path))
-    try:
-        rel = os.path.relpath(full, root)
-    except ValueError:
-        return None
-    rel = rel.replace("\\", "/")
-    if rel.startswith("../") or rel == ".." or rel.split("/")[0] in (".workflow", ".git"):
-        return None
-    return rel
+    # As written first, so a link inside the project keeps its name. `root` is a real path,
+    # but a tool may name the project through a link or an 8.3 name: then the real path.
+    for candidate in (full, os.path.realpath(full)):
+        try:
+            rel = os.path.relpath(candidate, root).replace("\\", "/")
+        except ValueError:
+            continue
+        if rel != ".." and not rel.startswith("../"):
+            return None if rel.split("/")[0] in (".workflow", ".git") else rel
+    return None
 
 
 def hidden_window():
@@ -765,7 +784,7 @@ def commit_snapshot(pending):
 
 try:
     payload = json.loads(globals().get("HOOK_RAW") or os.environ.get("CLAUDE_HOOK_RAW", ""))
-    root = project_root(payload.get("cwd"))
+    root = project_root(registry_entry(payload.get("session_id")), payload.get("cwd"))
     if root:
         hook_event = payload.get("hook_event_name")
         session = main_session(payload.get("session_id"))
