@@ -25,6 +25,7 @@ def _test_verify_followup():
     _check_first_failure_handoffs()
     _check_ambiguous_case_and_assertion_controls()
     _check_quoted_markers()
+    _check_reused_pass_binds_first_assertion()
 
 
 def _check_quoted_markers():
@@ -529,6 +530,71 @@ def _check_first_binding(root):
         assert execution.current_execution(root, SESSION)["assertion_baselines"][item["id"]] == baseline
 
 
+def _check_reused_pass_binds_first_assertion():
+    """A `run.sh test` pass on these very inputs is the first observation of an assertion."""
+    from exoma import cli
+    from exoma.core.evidence import tree_fingerprint, verify_tests
+    from tools.maintain.verify_followup_eval import COMMAND, SESSION, drive, write_json
+
+    with (TemporaryDirectory() as temp, patch.object(cli, "EXECUTOR", cli.EXECUTOR),
+          patch.dict(os.environ, {"PYTHONDONTWRITEBYTECODE": "1"})):
+        root = Path(temp)
+        drive(root, "clean", "replay", "fixture")
+        state = execution._runtime_file(root, SESSION, execution.EXECUTION_FILE)
+        selection = execution.current_execution(root, SESSION)["selection"]
+        item = selection["obligations"][0]
+        item["due"] = "verify"
+        runs = verify_tests.runs_path(root, SESSION)
+
+        def close(name, scope):
+            selection["execution_id"] = name
+            execution._write(state, {"execution_id": name, "status": "active", "scope": scope})
+            assert execution.end_execution(root, SESSION)["ok"]
+            runs.unlink(missing_ok=True)
+            assert cli.run("test", COMMAND, SESSION, str(root))["ok"]
+
+        def review():
+            prepared = cli.run("verify-prepare", "", SESSION, str(root))["meta"]
+            write_json(Path(prepared["request"]["path"]), {"commands": [COMMAND], "selection": selection,
+                                                          "selection_input": prepared["selection_input"]})
+            meta = cli.run("verify", "review reused pass", SESSION, str(root), model="fixture")["meta"]
+            baseline = execution.current_execution(root, SESSION).get("assertion_baselines", {}).get(item["id"])
+            return meta["verdict"], meta["runtime_tests"]["reused"], baseline
+
+        bound = {"source": "current_observation", "receipt": follow.assertion_receipt(root, item["assertion"])}
+        for name, scope in (("whole-tree", []), ("listed", ["check_quantity.py"]), ("glob", ["check_*.py"])):
+            close(name, scope)
+            assert review() == ("pass", 1, bound), name
+
+        # Outside the plan's files the identity does not see the assertion: one fresh run binds it.
+        close("outside", ["pricing.py"])
+        assert review() == ("pass", 0, bound)
+
+        # A recorded pass whose log was not kept can never bind, so it is run again too.
+        close("no-log", [])
+        row = json.loads(runs.read_text(encoding="utf-8").splitlines()[-1])
+        row.pop("log_ref")
+        runs.write_text(json.dumps(row) + "\n", encoding="utf-8")
+        assert review() == ("pass", 0, bound)
+
+        covers = tree_fingerprint.covers
+        assert covers(root, ["check_quantity.py"], None) and covers(root, ["check_quantity.py"], ["check_*.py"])
+        assert not covers(root, ["check_quantity.py"], ["pricing.py"])
+        assert not covers(root, ["check_quantity.py", "elsewhere.py"], None), "every name must be in the identity"
+        assert not covers(root, [".workflow/config.json"], None), "runtime state is never part of the identity"
+        assert covers(root, ["CHECK_QUANTITY.py"], None) is (os.name == "nt")
+        assert follow._identity_covers(root, {}, "./check_quantity.py:1")
+        try:
+            (root / "linked.py").symlink_to("check_quantity.py")
+        except (OSError, NotImplementedError):
+            pass  # Windows without the privilege; the Linux and macOS jobs run this
+        else:
+            assert not follow._identity_covers(root, {}, "linked.py:1"), (
+                "the identity holds a link's own target, not the ones behind it")
+        assert not follow._observed({"fingerprint": "x", "log_ref": "log", "reused": True, "status": "passed"}, "x"), (
+            "closing a finding still needs a fresh run")
+
+
 def _check_binding_publication(root):
     from concurrent.futures import ThreadPoolExecutor
     from threading import Barrier
@@ -561,7 +627,8 @@ def _check_binding_publication(root):
     row = runtime["coverage"]["obligations"][0]
     receipt = row["assertion_baseline"]["receipt"]
     outcome = runtime["outcomes"][0]
-    for controls in ([], [dict(outcome, reused=True)], [dict(outcome, status="refused")],
+    for controls in ([], [dict(outcome, reused=True, fingerprint=None)], [dict(outcome, reused=True, log_ref=None)],
+                     [dict(outcome, reused=True, status="failed")], [dict(outcome, status="refused")],
                      [dict(outcome, command="unrelated")], [dict(outcome, log_ref=None)],
                      [dict(outcome, fingerprint="stale")]):
         coverage = verify_tests._coverage(selection, controls, bound=True)

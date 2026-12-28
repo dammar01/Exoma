@@ -1959,6 +1959,11 @@ The worker keeps its internal `WORKFLOW_JOB_WORKER` ownership marker out of both
 the test environment and the selection fingerprint. Starting a fresh worker can
 therefore run the selected commands against the inputs seen by preparation.
 Each behavior needs every listed command to pass, either freshly or through exact reuse.
+An obligation's `assertion` that `execute-end` did not bind is bound by the first run seen on the
+current inputs. A reused `run.sh test` pass counts as that run when the reuse identity holds the
+asserting file, which it never does through a symbolic link, and the run's log was kept.
+Otherwise the obligation's commands are run once instead of reused, and that run binds it.
+Closing an open finding always needs a fresh run.
 An empty list within an obligation records missing evidence. Reassess the diff and
 selection after input drift. Without a fingerprint, fresh command outcomes are reported
 individually and required coverage stays open. An open verify obligation produces a runtime

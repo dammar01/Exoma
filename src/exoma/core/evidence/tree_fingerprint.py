@@ -211,6 +211,28 @@ def scope_fingerprint(project_root, scope) -> str | None:
     return digest.hexdigest()
 
 
+def covers(project_root, names, scope) -> bool:
+    """Whether an edit to any of `names` would change the identity a test run is reused under.
+
+    `names` are project-relative paths. Each must be a file Git lists outside `.workflow/`,
+    which both identities start from: a file inside a submodule or behind a linked directory
+    is not listed. With a `scope` it must also match an entry, by the rule
+    `scope_fingerprint` selects files with. False when Git cannot list the tree."""
+    from exoma.core.runtime.execution import in_scope
+
+    listed = _git_bytes(Path(project_root), ["ls-files", "-z", "--cached", "--others", "--exclude-standard"])
+    if listed is None:
+        return False
+    fold = str.lower if os.name == "nt" else str
+    visible = {fold(p.decode("utf-8", "surrogateescape")) for p in listed.split(b"\0") if p}
+    entries = [e for e in (str(e).strip().replace("\\", "/").strip("/") for e in scope or []) if e]
+    return bool(names) and all(
+        fold(name) in visible and not fold(name).startswith(".workflow/")
+        and (not entries or in_scope(name, entries))
+        for name in names
+    )
+
+
 def _staged_modes(root: Path) -> dict[str, tuple[str, str]] | None:
     """Path -> (mode, object id) as the index holds it, or None when Git cannot list it."""
     listed = _git_bytes(root, ["ls-files", "-z", "--stage"])

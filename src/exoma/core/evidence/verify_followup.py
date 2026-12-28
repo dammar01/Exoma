@@ -5,6 +5,7 @@ import contextlib
 from contextvars import ContextVar
 import hashlib
 import json
+import os
 from pathlib import Path, PureWindowsPath
 import re
 import uuid
@@ -215,15 +216,63 @@ def changed_assertions(root, execution, selection):
     return changed
 
 
-def _first_baseline(execution, item, current, outcomes, fingerprint):
+def _historical_assertions(execution, oid):
     findings = execution.get("finding_history", {}).get("findings", {}).values()
-    previous = [f["assertion"] for f in findings if f.get("obligation") == item["id"] and f.get("assertion")]
+    return [f["assertion"] for f in findings if f.get("obligation") == oid and f.get("assertion")]
+
+
+def _identity_covers(root, execution, ref):
+    """Whether the reuse identity holds the assertion's file.
+
+    Never through a symbolic link: the identity records where a link points, not the content
+    behind it, and a chain can change in the middle.
+    """
+    from exoma.core.evidence.tree_fingerprint import covers
+
+    root = Path(root).resolve()
+    named = Path(ref.rpartition(":")[0])
+    try:
+        linked = Path(os.path.normcase((root / named).resolve(strict=True))) != Path(os.path.normcase(root / named))
+    except (OSError, RuntimeError):
+        return False
+    return not linked and covers(root, [named.as_posix()], execution.get("scope"))
+
+
+def _reused_pass(check, fingerprint):
+    """A recorded pass on exactly these inputs. Never enough to close a finding: `_observed`."""
+    return (bool(fingerprint) and check.get("reused") is True and check.get("status") == "passed"
+            and check.get("fingerprint") == fingerprint and bool(check.get("log_ref")))
+
+
+def unbindable_reuse(root, execution, selection, reusable):
+    """Commands to run again because their recorded pass cannot bind a first assertion.
+
+    Such a pass is reused on every retry, so its obligation would stay open for good. It
+    cannot bind when the identity does not hold the asserting file (the pass may predate an
+    edit to it) or when its log was not kept.
+    """
+    commands = set()
+    for item in selection["obligations"]:
+        rows = [reusable[command] for command in item["commands"] if command in reusable]
+        if (not rows or not item.get("assertion") or _bound_baseline(execution, item["id"]) is not None
+                or _historical_assertions(execution, item["id"])):
+            continue
+        if not (any(row.get("log_ref") for row in rows) and _identity_covers(root, execution, item["assertion"])):
+            commands.update(item["commands"])
+    return commands
+
+
+def _first_baseline(root, execution, item, current, outcomes, fingerprint):
+    previous = _historical_assertions(execution, item["id"])
     if previous:
         original = previous[0]
         if (original.get("reference") != item["assertion"] or any(receipt != original for receipt in previous)):
             return None, "conflicting historical assertion receipts"
         return {"source": "finding_history", "receipt": original}, None
-    if current and any(c.get("command") in item["commands"] and _observed(c, fingerprint) for c in outcomes):
+    own = [c for c in outcomes if c.get("command") in item["commands"]]
+    if current and (any(_observed(c, fingerprint) for c in own)
+                    or any(_reused_pass(c, fingerprint) for c in own)
+                    and _identity_covers(root, execution, item["assertion"])):
         return {"source": "current_observation", "receipt": current}, None
     return None, "original assertion missing or unobserved"
 
@@ -250,7 +299,7 @@ def check_assertions(root, execution, coverage, outcomes=(), fingerprint=None):
         current = assertion_receipt(root, item["assertion"])
         baseline = _bound_baseline(execution, oid)
         if baseline is None:
-            baseline, reason = _first_baseline(execution, item, current, outcomes, fingerprint)
+            baseline, reason = _first_baseline(root, execution, item, current, outcomes, fingerprint)
             if baseline is None:
                 row.update(status="open", reason=reason)
                 continue
@@ -283,7 +332,7 @@ def bind_assertions(root, execution, coverage, outcomes):
         if covered and current != receipt:
             return False
         if baseline is None:
-            baseline, _ = _first_baseline(execution, item, current, outcomes,
+            baseline, _ = _first_baseline(root, execution, item, current, outcomes,
                                           None if coverage.get("inputs_changed") else fingerprint)
             if baseline is None:
                 return False

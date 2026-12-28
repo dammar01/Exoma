@@ -42,7 +42,8 @@ verify then requests the exact same command string and its latest recorded run p
 under the identity the project still has, its outcome is that run, marked `reused`, and
 `checks_run` says so. A filtered command never stands in for another: the key is the
 command text. A failed run, any change to those inputs, an unknown tree (no Git), an
-unreadable record, or a command no longer allowlisted is run as usual.
+unreadable record, or a command no longer allowlisted is run as usual. So is a pass that
+could not bind an obligation's first assertion (`verify_followup.unbindable_reuse`).
 """
 
 from __future__ import annotations
@@ -599,6 +600,7 @@ def run_tests(
             outcomes.append({
                 "command": command, "status": "passed", "reused": True,
                 "seconds": 0.0, "ran_at": earlier.get("at"), "ran_seconds": earlier.get("seconds"),
+                "fingerprint": earlier.get("fingerprint"),
                 **{k: earlier[k] for k in _DIAGNOSTIC_FIELDS if k in earlier},
             })
             continue
@@ -862,6 +864,11 @@ def apply(project_root, session_id: str, result: dict, on_progress=None) -> dict
                     eligible.pop(command, None)
     request = _selection_request(request, current, fingerprint, project_root)
     selection = (request or {}).get("selection") or current.get("selection")
+    if selected and eligible and not request.get("invalid"):
+        from exoma.core.evidence import verify_followup
+
+        for command in verify_followup.unbindable_reuse(project_root, current, selection, eligible):
+            eligible.pop(command, None)
     outcomes = (
         run_tests(project_root, request, on_progress, eligible,
                   identity=sample if selected and fingerprint is not None else None,
