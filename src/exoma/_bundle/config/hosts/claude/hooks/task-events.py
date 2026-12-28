@@ -227,10 +227,67 @@ def log_diagnostic(root, event, session_id, stage, reason):
         release_lock(lock_fh)
 
 
+_WINDOWS_JOB_API = None
+
+
+def windows_job_api():
+    """Kernel32 job functions on Windows, loaded once; None elsewhere."""
+    global _WINDOWS_JOB_API
+    if os.name != "nt":
+        return None
+    if _WINDOWS_JOB_API is None:
+        try:
+            import ctypes
+            from ctypes import wintypes
+            api = ctypes.WinDLL("kernel32", use_last_error=True)
+            api.CreateJobObjectW.argtypes = [ctypes.c_void_p, wintypes.LPCWSTR]
+            api.CreateJobObjectW.restype = wintypes.HANDLE
+            api.AssignProcessToJobObject.argtypes = [wintypes.HANDLE, wintypes.HANDLE]
+            api.AssignProcessToJobObject.restype = wintypes.BOOL
+            api.TerminateJobObject.argtypes = [wintypes.HANDLE, wintypes.UINT]
+            api.TerminateJobObject.restype = wintypes.BOOL
+            api.CloseHandle.argtypes = [wintypes.HANDLE]
+            api.CloseHandle.restype = wintypes.BOOL
+            _WINDOWS_JOB_API = api
+        except Exception:
+            _WINDOWS_JOB_API = False
+    return _WINDOWS_JOB_API or None
+
+
+def assign_windows_job(proc):
+    """Best-effort Job Object for proc and descendants it spawns afterwards."""
+    api = windows_job_api()
+    if api is None:
+        return None
+    try:
+        job = api.CreateJobObjectW(None, None)
+        if not job:
+            return None
+        if api.AssignProcessToJobObject(job, int(proc._handle)):
+            return job
+        api.CloseHandle(job)
+    except Exception:
+        pass
+    return None
+
+
+def close_windows_job(job):
+    api = windows_job_api()
+    if api is not None and job:
+        try:
+            api.CloseHandle(job)
+        except Exception:
+            pass
+
+
 def kill_process_tree(proc):
     """Best-effort process-tree termination without blocking on grandchild pipes."""
     try:
         if os.name == "nt":
+            job = getattr(proc, "_windows_job", None)
+            api = windows_job_api()
+            if job and api is not None and api.TerminateJobObject(job, 1):
+                return
             info, flags = hidden_window()
             try:
                 subprocess.run(
@@ -308,6 +365,7 @@ def git_out(root, *args, deadline=None, capture_err=False):
     git_bin = shutil.which("git") or "git"
     info, flags = hidden_window()
     git_env = {**os.environ, "LC_ALL": "C", "LANG": "C"}
+    job = None
     try:
         with tempfile.TemporaryFile() as out_fh, tempfile.TemporaryFile() as err_fh:
             proc = subprocess.Popen(
@@ -319,6 +377,9 @@ def git_out(root, *args, deadline=None, capture_err=False):
                 startupinfo=info, creationflags=flags,
                 start_new_session=(os.name != "nt"),
             )
+            job = assign_windows_job(proc)
+            if job:
+                proc._windows_job = job
             wait_remaining = GIT_DEADLINE_SECONDS if deadline is None else deadline - time.monotonic()
             if wait_remaining <= 0:
                 kill_process_tree(proc)
@@ -339,6 +400,8 @@ def git_out(root, *args, deadline=None, capture_err=False):
             return (stdout_text, None, 0, "") if capture_err else (stdout_text, None)
     except OSError:
         return (None, "git_spawn_error", None, "") if capture_err else (None, "git_spawn_error")
+    finally:
+        close_windows_job(job)
 
 
 def snapshot_path(root, payload):

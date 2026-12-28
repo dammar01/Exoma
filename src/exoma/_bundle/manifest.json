@@ -385,8 +385,8 @@
     },
     {
       "path": "hosts/claude/hooks/task-events.py",
-      "sha256": "75c18aeaafc98a7ced4069face9ddd360bbebafaf135cdbe00725a95ae6db658",
-      "bytes": 30445,
+      "sha256": "ace281507d141d77619104504420def30c755ece1178728958b42ea0b3acfde6",
+      "bytes": 32468,
       "merge": "replace",
       "component": "runtime"
     },

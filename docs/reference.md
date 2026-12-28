@@ -1887,6 +1887,8 @@ source file (same extensions and skip directories as above). A content change, a
 
 ## Task telemetry
 
+On Windows, Git observation assigns the spawned process to a Job Object when the OS accepts it. Timeout cleanup terminates that job, covering descendants created after assignment, without depending on `taskkill` finishing. Assignment happens after process creation and is best-effort, not a sandbox: a descendant spawned before assignment may escape. If job creation or assignment fails, cleanup falls back to bounded `taskkill /T` and a direct-child kill. The shared Git wait budget stays two seconds; cleanup time is additional.
+
 `--command report` → `tasks` reads `.workflow/data/tasks.jsonl`. One task = a series of events within one MAIN_SESSION_ID, from its first event until a verify whose runtime-**derived** verdict is `pass` after that task edited files. A commit is the recommended next step, not the closer. Events are written by two parties, with no additional instructions in the prompt:
 
 - runtime: one event per delegated command (`explore`, `analyze`, `plan`, `verify`, `verify-browser`). A verify event carries `verdict` (the one **declared** by the reply; `DONE` with a blocking finding counts as `NEEDS FIX`) and `derived` (the runtime-derived verdict: `pass`, `incomplete`, or `fail`). Only `derived: pass` closes a task; a `DONE` that the runtime considers `incomplete`, including because of `not_verified`, leaves the task `open`;
