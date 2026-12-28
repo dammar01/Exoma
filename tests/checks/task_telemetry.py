@@ -1176,6 +1176,29 @@ def _check_snapshot_recovery_retry_attribution_deadline_and_cleanup() -> None:
             time.sleep(0.05)
         assert_true(not _pid_alive(grandchild_pid), f"grandchild pid {grandchild_pid} must be terminated on timeout")
 
+        if os.name == "nt":
+            # A stalled taskkill must not leave descendants alive; the Job Object owns them.
+            gc_pid_file.unlink()
+            real_run = subprocess.run
+
+            def _stalled_taskkill(argv, *args, **kwargs):
+                if argv[0] == "taskkill":
+                    raise subprocess.TimeoutExpired(argv, kwargs.get("timeout", 0))
+                return real_run(argv, *args, **kwargs)
+
+            with patch.dict(os.environ, {"PATH": f"{shim_gc}{os.pathsep}{os.environ.get('PATH', '')}"}), \
+                    patch.object(mod.subprocess, "run", _stalled_taskkill):
+                started = time.monotonic()
+                _, err3 = mod.git_out(str(project), "rev-parse", "HEAD", deadline=started + 2.0)
+            elapsed = time.monotonic() - started
+            assert_true(err3 == "git_timeout" and elapsed < 4.5, f"stalled taskkill must keep bounded git timeout: err={err3} elapsed={elapsed:.2f}s")
+            assert_true(gc_pid_file.is_file(), "stalled-taskkill grandchild handshake pid file must exist")
+            grandchild_pid = int(gc_pid_file.read_text(encoding="utf-8").strip())
+            wait_end = time.monotonic() + 2.0
+            while time.monotonic() < wait_end and _pid_alive(grandchild_pid):
+                time.sleep(0.05)
+            assert_true(not _pid_alive(grandchild_pid), f"grandchild pid {grandchild_pid} must be terminated when taskkill stalls")
+
         # 6) Blank lines from concurrent newline probe must NOT count as invalid_rows in tasks.jsonl.
         stream = project / ".workflow" / "data" / "tasks.jsonl"
         stream.write_text(
