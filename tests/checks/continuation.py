@@ -119,6 +119,38 @@ def _session(provider_session_id="ses_scripted") -> dict:
     }
 
 
+def _check_failed_continuation_keeps_its_error(root: Path) -> None:
+    """Out of quota during the follow-up is not "would not answer": the next step differs."""
+
+    class _CutOff(_ScriptedAdapter):
+        def run(self, *args, **kwargs):
+            result = super().run(*args, **kwargs)
+            if len(self.calls) == 1:
+                return result
+            return {"ok": False, "content": "usage limit reached",
+                    "meta": {"error_type": "rate_limited", "next_action": "Wait for the limit to reset."}}
+
+    for command in ("analyze", "verify"):
+        failed = Executor(adapter=_CutOff([_STALLED])).execute(command, "map the thing", _session(), str(root))
+        meta = failed.get("meta") or {}
+        assert_true(
+            not failed.get("ok") and meta.get("error_type") == "rate_limited"
+            and meta.get("next_action") == "Wait for the limit to reset."
+            and "usage limit reached" in failed["content"],
+            f"{command}: the failure that ended the call is the one reported: {failed}",
+        )
+
+    partial = Executor(adapter=_CutOff([_TRUNCATED_BODY])).execute("analyze", "map the thing", _session(), str(root))
+    meta = partial.get("meta") or {}
+    assert_true(
+        partial.get("ok") and "job timestamps persisted" in partial["content"]
+        and meta.get("continuation_error_type") == "rate_limited"
+        and "continuation_failed" in [w["kind"] for w in meta.get("contract_warnings") or []]
+        and (partial.get("digest") or {}).get("confidence") not in ("medium", "high"),
+        f"a usable first reply is kept, and says why it is partial: {partial}",
+    )
+
+
 def _test_contract_continuation() -> None:
     root = Path(tempfile.mkdtemp(prefix="continuation-"))
     try:
@@ -367,6 +399,8 @@ def _test_contract_continuation() -> None:
             or "continuation" in str(failed.get("meta")),
             f"the failure must say a continuation was already tried: {failed.get('meta')}",
         )
+
+        _check_failed_continuation_keeps_its_error(root)
 
         # Without a captured provider session there is no thread to continue; asking again
         # would open an empty one. Fail, but say which of the two happened.

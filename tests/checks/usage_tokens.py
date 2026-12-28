@@ -12,6 +12,7 @@ rather than zeroed, because a zero reads as a measurement and averages into the 
 one.
 """
 
+import contextlib
 import json
 import shutil
 import tempfile
@@ -701,8 +702,87 @@ def _codex_rows_hold_what_each_run_spent() -> None:
                 return result
 
         assert_true(ask(_Continued, "seventh") == [1000, 1000], "a continuation is charged against its first call's total")
+        _interrupted_calls_keep_their_finished_runs(root, store, session, adapter, _Continued)
     finally:
         shutil.rmtree(root, ignore_errors=True)
+
+
+def _interrupted_calls_keep_their_finished_runs(root, store, session, adapter, continued) -> None:
+    """A run that finished was paid for, whatever ended the command after it."""
+    from unittest.mock import patch
+
+    from exoma.core.jobs.job_manager import JobCancellation
+    from exoma.core.provider.executor import Executor
+    from tests.checks.provider_sessions import _router
+
+    def interrupted(kind, error, *patches):
+        other = kind("codex", "thread-1")
+        other.total = adapter.total
+        executor = Executor(router=_router("codex"), adapter=other, session_manager=store)
+        before = len(_rows(root))
+        caught = None
+        with contextlib.ExitStack() as stack:
+            for name in patches:
+                stack.enter_context(patch.object(executor, name, side_effect=error))
+            try:
+                executor.execute("analyze", f"interrupted {before}", session, str(root),
+                                 allow_reuse=False, session_manager=store)
+            except BaseException as exc:  # noqa: BLE001 — the point is which one arrives
+                caught = exc
+        adapter.total = other.total
+        assert_true(caught is error, f"the original exception reaches the caller: {caught!r}")
+        return [(row["ok"], row["error_type"], row["actual_input_tokens"]) for row in _rows(root)[before:]]
+
+    def dying(error):
+        class _DiesInContinuation(continued):
+            def run(self, *args, **kwargs):
+                if self.resumed:
+                    self.last_call_meta = {"returncode": None, "usage_thread_id": "thread-1",
+                                           "provider_usage": {"input_tokens": 999_999, "output_tokens": 1}}
+                    raise error
+                return super().run(*args, **kwargs)
+        return _DiesInContinuation
+
+    plain = continued.__mro__[1]
+    for error, name in ((KeyboardInterrupt(), "cancelled"), (JobCancellation("stop"), "cancelled"),
+                        (ValueError("broken"), "worker_crashed")):
+        rows = interrupted(dying(error), error)
+        assert_true(len(rows) == 1 and rows[0][:2] == (False, name) and rows[0][2] != 999_999,
+                    f"the first run is recorded once, with its own count: {rows}")
+        rows = interrupted(plain, error, "_grade_evidence")
+        assert_true(len(rows) == 1 and rows[0][:2] == (False, name), f"so is a run whose grading raised: {rows}")
+
+    error = KeyboardInterrupt()
+    rows = interrupted(continued, error, "_grade_evidence")
+    assert_true(len(rows) == 2, f"both runs of a continued call are recorded: {rows}")
+
+    # Raised after the rows were written: they must not be written again.
+    executor = Executor(router=_router("codex"), adapter=plain("codex", "thread-1"), session_manager=store)
+    executor.adapter.total = adapter.total
+    before, record = len(_rows(root)), executor._record_usage
+
+    def record_then_raise(*args, **kwargs):
+        record(*args, **kwargs)
+        raise error
+
+    with patch.object(executor, "_record_usage", side_effect=record_then_raise):
+        try:
+            executor.execute("analyze", "raised late", session, str(root), allow_reuse=False, session_manager=store)
+        except KeyboardInterrupt:
+            pass
+    assert_true(len(_rows(root)) == before + 1, "a recorded run is not recorded again")
+
+    # A browser command records its draft first; only the stage in flight is still owed.
+    for last, stage in (("e2e_spec", "draft"), ("verify", "run")):
+        before = len(_rows(root))
+        executor._last_call_meta = {"command": last, "provider": "codex"}
+        executor._call_metas = [
+            {"adapter_meta": {"returncode": 0}, "prompt_chars": 4, "response_chars": 4, "recorded": True},
+            {"adapter_meta": {"returncode": 0}, "prompt_chars": 8, "response_chars": 8},
+        ]
+        executor._record_interrupted_call(error, root, "verify-browser", "check the page", "codex-usage")
+        rows = [(row["e2e_stage"], row["prompt_chars"], row["error_type"]) for row in _rows(root)[before:]]
+        assert_true(rows == [(stage, 8, "cancelled")], f"one row for the unrecorded {stage} stage: {rows}")
 
 
 def _old_codex_thread_totals_are_not_counted() -> None:

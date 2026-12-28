@@ -9,6 +9,7 @@ from exoma.adapters.contract.registry import hint_conflict, resolve_adapter, sel
 from exoma.config.providers import provider_boundary, transport_budget
 from exoma.config.settings import DEFAULT_TASK_TRUNCATION_HARD_RATIO
 from exoma.core.evidence.contract import (
+    ERROR_TYPES,
     FANOUT_DECLINED,
     anchor_cap,
     FANOUT_DENIED,
@@ -62,6 +63,7 @@ from exoma.core.workspace.session_manager import (
     provider_thread_meta,
     record_provider_session,
     record_provider_thread_state,
+    record_thread_failure,
     reset_provider_session,
     restore_usage_total,
     take_run_usage,
@@ -112,6 +114,10 @@ from exoma.core.workspace.workspace_paths import (
     workflow_paths,
 )
 
+
+# Failures the resumed thread itself may have caused. A provider names none of them as such:
+# a thread it cannot reopen ends as an unexplained exit or an answer with nothing in it.
+_THREAD_FAULTS = frozenset({"unknown", "empty_output", "invalid_evidence"})
 
 # One line per way fan-out can fail to happen. Each says what to DO about it, because
 # "no fan-out" alone left the reader unable to tell a repairable config wall from a
@@ -951,7 +957,7 @@ class Executor:
         except Exception:
             pass
 
-    def _per_invocation_metas(self, call_meta: dict) -> list[dict]:
+    def _per_invocation_metas(self, call_meta: dict, *, interrupted: bool = False) -> list[dict]:
         """The archived call meta, split into one row per provider invocation.
 
         Returns an empty list when the command made at most one provider call: a single
@@ -961,9 +967,12 @@ class Executor:
         Built from the ALREADY-REDACTED call meta, overriding only counts and durations.
         Merging each invocation's raw adapter meta in here would route metadata into the
         usage stream around the redaction boundary the aggregate row goes through.
+
+        For an `interrupted` command one snapshot gets its row too: the call meta may
+        describe the run that raised instead, with a count nobody charged to a run.
         """
         snapshots = list(self._call_metas)
-        if len(snapshots) < 2:
+        if len(snapshots) < (1 if interrupted else 2):
             return []
         rows: list[dict] = []
         for index, snap in enumerate(snapshots):
@@ -1028,6 +1037,8 @@ class Executor:
         command: str,
         task: str,
         session_id: str,
+        *,
+        interrupted: bool = False,
     ) -> None:
         """Append this call to the usage stream, from the one place every call passes.
 
@@ -1108,9 +1119,11 @@ class Executor:
             # alternative — recording inside the provider flow — would lose the reuse hit,
             # which reaches here having made no provider call at all and is the one row in
             # the stream proving a delegated call can cost nothing.
-            metas = self._per_invocation_metas(self._last_call_meta or {}) or [
+            metas = self._per_invocation_metas(self._last_call_meta or {}, interrupted=interrupted) or [
                 self._last_call_meta
             ]
+            # One row per snapshot, in the same order, or a single row for at most one.
+            snapshots = list(self._call_metas)
             result_meta = result.get("meta") if isinstance(result.get("meta"), dict) else {}
             # A browser run that ended before its review (incomplete, preflight, spec or
             # env refused, no request) reached no provider. A row for it carried no prompt
@@ -1168,6 +1181,8 @@ class Executor:
                 )
                 payload = record.to_dict()
                 write_usage_record(project_root, payload)
+                if index < len(snapshots):
+                    snapshots[index]["recorded"] = True
             # The audit row is a strict subset, written separately rather than derived
             # from the usage stream at read time: telemetry may legitimately be pruned or
             # resampled, and an audit trail that disappears with it is not a trail.
@@ -1300,6 +1315,39 @@ class Executor:
             return result
         self._record_usage(result, project_root, command, task, session_id)
         return result
+
+    def _record_interrupted_call(
+        self, exc: BaseException, project_root: Path, command: str, task: str, session_id: str
+    ) -> None:
+        """Usage for provider runs that finished before the command raised or was cancelled.
+
+        Every run up to there was paid for, but the exception leaves past the place that
+        records them. Only finished, unrecorded runs get a row: the run that raised reported
+        nothing, and a browser draft is recorded before its review starts. Never raises an
+        ordinary error, so the caller re-raises the original one.
+        """
+        try:
+            pending = [snap for snap in self._call_metas if not snap.get("recorded")]
+            if not pending:
+                return
+            self._call_metas = pending
+            from exoma.core.jobs.job_manager import JobCancellation
+
+            stopped = isinstance(exc, (KeyboardInterrupt, JobCancellation))
+            meta = {}
+            if command == "verify-browser":
+                meta = {"invocation": command}
+                if (self._last_call_meta or {}).get("command") == "verify":
+                    command = "verify"  # the review stage, recorded as a completed one is
+            result = make_error(
+                "cancelled" if stopped else "worker_crashed",
+                f"interrupted after {len(pending)} provider run(s): {type(exc).__name__}",
+                next_action="Rerun the command; the finished provider run(s) are already billed.",
+                meta=meta,
+            )
+            self._record_usage(result, project_root, command, task, session_id, interrupted=True)
+        except Exception:  # noqa: BLE001 — instrumentation; the original exception matters
+            pass
 
     def _maybe_reuse(
         self,
@@ -1520,6 +1568,7 @@ class Executor:
 
         adapter_session = dict(session)
         adapter_session["session_id"] = session_id
+        resumed_thread = adapter_session.get("provider_session_id")
 
         # The id the provider handed over but storage has not confirmed. Tracked apart from
         # `session`, because `update_provider_session_id` sets the id on the dict BEFORE it
@@ -1618,11 +1667,15 @@ class Executor:
         )
 
         if not result.get("ok"):
+            self._track_thread_failures(session, provider_name, session_manager, resumed_thread, result)
             return record_failed(
                 result, project_root, command, task, session_id
             )
 
         refused = self._non_evidence_error(command, route, result, continuation_meta)
+        self._track_thread_failures(
+            session, provider_name, session_manager, resumed_thread, refused or result
+        )
         if refused is not None:
             # Recorded despite the adapter having succeeded: the provider ran, the tokens
             # are spent, and it is this guard rather than the provider that judged the
@@ -1727,6 +1780,31 @@ class Executor:
                     reset_provider_session(session, provider_name, thread_reset_reason)
         return thread_reset_reason
 
+    def _track_thread_failures(
+        self, session: dict, provider_name: str | None, session_manager, resumed_thread: str | None, result: dict
+    ) -> None:
+        """Count failures in a row on one resumed thread; the second one retires the thread.
+
+        No provider says "this thread is broken", so a thread that cannot be resumed would be
+        offered again on every call. Only failures the thread itself may cause are counted:
+        quota, network, permission, a timeout or a lost stream would fail a fresh one as well,
+        and dropping the thread would only lose its context. The next call opens a new one.
+        """
+        meta = result.get("meta") or {}
+        error_type = None if result.get("ok") else meta.get("error_type")
+        if error_type is not None:
+            if not resumed_thread or session.get("provider_session_id") != resumed_thread:
+                return
+            if not self._reached_a_provider(self._last_call_meta or {}):
+                return
+            if error_type not in _THREAD_FAULTS and meta.get("reason") != "resume_sandbox_failed":
+                return
+        try:
+            record = getattr(session_manager, "record_thread_failure", record_thread_failure)
+            record(session, provider_name, resumed_thread, error_type)
+        except OSError:
+            pass
+
     def _call_provider(
         self,
         call: "_ProviderCall",
@@ -1789,6 +1867,13 @@ class Executor:
                 # the contract still spent its tokens, and a stream that only records
                 # the attempts that worked reports the cheap half of the bill.
                 self._snapshot_invocation(continuation_text, retry)
+                if not retry.get("ok"):
+                    # Kept apart from the first reply: "out of quota" and "would not answer"
+                    # need opposite next steps.
+                    retry_meta = retry.get("meta") or {}
+                    continuation_meta["continuation_error_type"] = retry_meta.get("error_type") or "unknown"
+                    continuation_meta["continuation_error"] = str(retry.get("content") or "")[:300]
+                    continuation_meta["continuation_next_action"] = retry_meta.get("next_action")
                 if retry.get("ok"):
                     merged = {
                         **retry,
@@ -1977,7 +2062,28 @@ class Executor:
     def _non_evidence_error(
         command: str, route: dict, result: dict, continuation_meta: dict
     ) -> dict | None:
-        """The `invalid_evidence` error for a menu, refusal or question; None for an answer."""
+        """The error for a menu, refusal or question; None for an answer.
+
+        `invalid_evidence`, unless the continuation itself failed: then its error, because
+        the second agent was cut off rather than unwilling.
+        """
+        failed_type = continuation_meta.get("continuation_error_type")
+
+        def refusal(detail: str, meta: dict) -> dict:
+            error_type = "invalid_evidence"
+            next_action = "STOP. Warn user [PROXY FAILED]. Do NOT auto-fallback. Ask user: retry or /.local? (yes/no)."
+            if failed_type in ERROR_TYPES:
+                error_type = failed_type
+                next_action = continuation_meta.get("continuation_next_action") or next_action
+            return make_error(
+                error_type, detail, next_action=next_action, meta=meta,
+                raw_preview=(result.get("content") or "")[:240],
+            )
+
+        failed_note = (
+            f"; the continuation failed with {failed_type}: {continuation_meta.get('continuation_error')}"
+            if failed_type else ""
+        )
         # Verify sits in the `verification` role alongside init/doctor/submit, which have no
         # second_agent reply to judge — hence the command check rather than a role check.
         # Without this, a menu or a refusal returned for /.verify skipped the guard entirely
@@ -1995,19 +2101,15 @@ class Executor:
                 "second_agent returned no [VERIFICATION] block (menu/refusal/question), "
                 "not a verification"
             )
-            if attempted:
+            if failed_type:
+                detail += failed_note
+            elif attempted:
                 detail += "; a continuation in the same session was requested and still returned none"
             elif continuation_meta.get("continuation_skipped"):
                 detail += (
                     f"; no continuation was possible ({continuation_meta['continuation_skipped']})"
                 )
-            return make_error(
-                "invalid_evidence",
-                detail,
-                next_action="STOP. Warn user [PROXY FAILED]. Do NOT auto-fallback. Ask user: retry or /.local? (yes/no).",
-                meta=verify_meta,
-                raw_preview=(result.get("content") or "")[:240],
-            )
+            return refusal(detail, verify_meta)
 
         if route["role"] in ("exploration", "reasoning"):
             body = (result.get("content") or "").lower()
@@ -2021,19 +2123,15 @@ class Executor:
                     "second_agent returned non-evidence output (menu/refusal/question), "
                     "not analysis"
                 )
-                if attempted:
+                if failed_type:
+                    detail += failed_note
+                elif attempted:
                     detail += "; a continuation in the same session was requested and still returned none"
                 elif continuation_meta.get("continuation_skipped"):
                     detail += (
                         f"; no continuation was possible ({continuation_meta['continuation_skipped']})"
                     )
-                return make_error(
-                    "invalid_evidence",
-                    detail,
-                    next_action="STOP. Warn user [PROXY FAILED]. Do NOT auto-fallback. Ask user: retry or /.local? (yes/no).",
-                    meta=result.get("meta", {}),
-                    raw_preview=(result.get("content") or "")[:240],
-                )
+                return refusal(detail, result.get("meta", {}))
         return None
 
     def _build_delegated_prompt(
@@ -2141,15 +2239,9 @@ class Executor:
     ) -> dict:
         """One delegated dispatch, mirrored into `.workflow/current/` while it runs.
 
-        The mirror is written once per dispatch, by the outer call: the lock-holding
-        re-entry below (`_runtime_lock` set) is the same dispatch, not a new one.
+        The mirror is written once per dispatch, whether the caller holds the runtime lock
+        (the CLI does) or `_execute` takes it: that one re-enters itself, never this method.
         """
-        if _runtime_lock is not None:
-            return self._execute(
-                command, task, session, work_dir, model, on_progress, allow_reuse,
-                session_manager, workflow_session_id,
-                _runtime_lock=_runtime_lock, _resolved_route=_resolved_route,
-            )
         from exoma.core.workspace import current
 
         project_root = detect_project_root(work_dir)
@@ -2164,13 +2256,19 @@ class Executor:
                 on_progress(beat)
 
         result: dict = {}
+        # Cleared here too: a call that raises before `_execute` clears them must not record
+        # the previous command's runs.
+        self._begin_call()
         try:
             result = self._execute(
                 command, task, session, work_dir, model, mirrored, allow_reuse,
                 session_manager, workflow_session_id,
-                _resolved_route=_resolved_route,
+                _runtime_lock=_runtime_lock, _resolved_route=_resolved_route,
             )
             return result
+        except BaseException as exc:
+            self._record_interrupted_call(exc, project_root, normalized, task, session_id)
+            raise
         finally:
             current.finish(project_root, session_id, result)
 
@@ -2481,6 +2579,14 @@ class Executor:
                     "paths": readable_unreachable,
                 }
             )
+        failed_type = (result.get("meta") or {}).get("continuation_error_type")
+        if failed_type:
+            issues.append(
+                {
+                    "kind": "continuation_failed",
+                    "detail": f"the reply is partial: the call that would have completed it failed with {failed_type}",
+                }
+            )
         if issues:
             result.setdefault("meta", {})["contract_warnings"] = issues
 
@@ -2510,6 +2616,8 @@ class Executor:
                 caps.append(("low", f"output structurally incomplete: {issue['kind']}"))
             elif issue["kind"] == "false_in_scope_unreachable":
                 caps.append(("low", "in_scope_unreachable lists readable project files"))
+            elif issue["kind"] == "continuation_failed":
+                caps.append(("low", issue["detail"]))
             elif issue["kind"] == "trailing_non_evidence":
                 caps.append(
                     ("medium", "output closes by addressing the user, not on evidence")
@@ -2846,7 +2954,7 @@ class Executor:
                 )
                 return _sanitize_result(result)[0]
             try:
-                return self.execute(
+                return self._execute(
                     command,
                     task,
                     session,

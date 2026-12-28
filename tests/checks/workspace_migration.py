@@ -635,6 +635,41 @@ def _check_current_mirrors_the_latest_dispatch() -> None:
         shutil.rmtree(root, ignore_errors=True)
 
 
+def _check_cli_dispatch_is_mirrored_once() -> None:
+    """The CLI holds the runtime lock itself; that path used to skip the mirror."""
+    from unittest.mock import patch
+
+    from exoma import cli
+    from exoma.core.provider.executor import Executor
+    from exoma.core.runtime.state import ensure_workflow_workspace
+    from exoma.core.workspace import current
+    from tests.checks.continuation import _EVIDENCE, _ScriptedAdapter
+
+    root = Path(tempfile.mkdtemp(prefix="aw-current-cli-"))
+    seen = []
+
+    class _Watching(_ScriptedAdapter):
+        def run(self, *args, **kwargs):
+            seen.append(json.loads((root / ".workflow/current/session.json").read_text(encoding="utf-8")))
+            return super().run(*args, **kwargs)
+
+    try:
+        ensure_workflow_workspace(root, None)
+        (root / ".workflow" / "second_agent.json").write_text(
+            json.dumps({"provider": "codex", "provider_command": "codex", "default_model": "fixture"}), encoding="utf-8")
+        with patch.object(cli, "EXECUTOR", Executor(adapter=_Watching([_EVIDENCE]))), \
+                patch.object(current, "start", wraps=current.start) as start:
+            result = cli.run("analyze", "map the thing", session_id="cli-mirror", work_dir=str(root))
+        assert_true(result.get("ok"), f"fixture call failed: {result}")
+        assert_true(start.call_count == 1, f"one dispatch is mirrored once: {start.call_count}")
+        assert_true([(s["session_id"], s["status"]) for s in seen] == [("cli-mirror", "running")],
+                    f"the mirror names the call while it runs: {seen}")
+        final = json.loads((root / ".workflow/current/session.json").read_text(encoding="utf-8"))
+        assert_true(final["status"] == "done" and final["command"] == "analyze", f"and its end: {final}")
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+
+
 def _test_workspace_migration() -> None:
     _check_migration_moves_everything_once()
     _check_live_job_blocks_migration()
@@ -652,3 +687,4 @@ def _test_workspace_migration() -> None:
     _check_evidence_paths_match_any_spelling()
     _check_config_holds_overrides_only()
     _check_current_mirrors_the_latest_dispatch()
+    _check_cli_dispatch_is_mirrored_once()

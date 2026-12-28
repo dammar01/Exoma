@@ -1622,6 +1622,10 @@ changes one meaning:
   killed or raised) the row stays `token_source: estimated`. Rows before v6 of a resumed Codex call hold the thread total;
   the report, the budget and the statusline read them as estimated, the stored rows are not
   rewritten.
+- **An interrupted command keeps the rows of its finished runs.** When a command is cancelled or
+  raises after a provider run ended, each finished run gets one row with `ok: false` and
+  `error_type: cancelled` (Ctrl+C, a cancelled job) or `worker_crashed`. The run that was cut off
+  itself reported nothing and gets no row, and neither does a killed process.
 - **A truncated OpenCode stream is not measured.** OpenCode reports tokens per step and the row holds
   their sum. When the front of stdout was dropped, or stdout was not read to its end, the sum would
   be a part of the bill, so the row stays `token_source: estimated`. Codex and Claude report a total
@@ -1813,7 +1817,7 @@ A live job refuses the upgrade before anything moves. `doctor`
 reports `workspace_layout` (layout version, data dir, unrecognised root files).
 
 `current/` is a mirror of the latest delegated dispatch, written by `Executor.execute` and the
-browser runner and never read back: `session.json` (session, command, status, phase,
+browser runner, and never read back as a source (retention only spares the session it names): `session.json` (session, command, status, phase,
 `other_active` sessions holding a runtime lock), `progress.jsonl` (reset per dispatch), and
 for a browser run `e2e/events.jsonl` (scrubbed like the stored events), `e2e/last.png`, and
 the run's `report.json`, `verification.md`, `evidence.md`. A newer dispatch takes it over and

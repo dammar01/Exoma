@@ -100,6 +100,33 @@ def record_provider_thread_state(
         entry["degraded_reason"] = degraded_reason if degraded else None
 
 
+# Failures in a row on one resumed thread before it is given up.
+MAX_THREAD_FAILURES = 2
+
+
+def record_thread_failure(
+    session: dict, provider: str | None, thread_id: str | None, error_type: str | None
+) -> bool:
+    """Count one failed resume of `thread_id`, or forget the count when `error_type` is None.
+
+    At `MAX_THREAD_FAILURES` in a row the thread is marked degraded, so the next call opens a
+    fresh one. Returns whether the record changed.
+    """
+    if not provider:
+        return False
+    entry = provider_thread_meta(session, provider)
+    if error_type is None:
+        return entry.pop("failures", None) is not None
+    held = entry.get("failures")
+    same = isinstance(held, dict) and held.get("thread_id") == thread_id
+    count = (int(held.get("count") or 0) if same else 0) + 1
+    entry["failures"] = {"thread_id": thread_id, "count": count}
+    if count >= MAX_THREAD_FAILURES:
+        entry["degraded"] = True
+        entry["degraded_reason"] = f"repeated_failure:{error_type}"
+    return True
+
+
 _USAGE_FIELDS = ("input_tokens", "output_tokens", "reasoning_tokens", "cached_input_tokens")
 
 
@@ -180,6 +207,7 @@ def reset_provider_session(session: dict, provider: str | None, reason: str) -> 
     entry = provider_thread_meta(session, provider)
     entry.pop("last_input_tokens", None)
     entry.pop("usage_total", None)
+    entry.pop("failures", None)
     entry["degraded"] = False
     entry["degraded_reason"] = None
     entry["reset_count"] = int(entry.get("reset_count") or 0) + 1
@@ -265,6 +293,14 @@ class SessionManager:
             degraded_reason=degraded_reason,
         )
         self._save(session)
+
+    def record_thread_failure(
+        self, session: dict, provider: str | None, thread_id: str | None, error_type: str | None
+    ) -> bool:
+        changed = record_thread_failure(session, provider, thread_id, error_type)
+        if changed:
+            self._save(session)
+        return changed
 
     def hold_usage_total(self, session: dict, provider: str | None) -> dict | None:
         held = hold_usage_total(session, provider)

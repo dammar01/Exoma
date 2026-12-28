@@ -201,5 +201,54 @@ def _test_provider_threads_are_kept_per_provider() -> None:
             and (res5.get("meta") or {}).get("thread_reset_reason") == "prior_degraded:content_incomplete",
             f"an answer without a digest must not be resumed: resumed={d5.resumed} meta={res5.get('meta')}",
         )
+        _check_a_thread_that_keeps_failing_is_replaced(root, store)
     finally:
         shutil.rmtree(root, ignore_errors=True)
+
+
+def _check_a_thread_that_keeps_failing_is_replaced(root: Path, store: SessionManager) -> None:
+    """Two failures in a row that the thread may have caused end it; anything else keeps it."""
+
+    class _Failing(_ThreadAdapter):
+        def __init__(self, error_type: str | None, reason: str | None = None, reached: bool = True) -> None:
+            super().__init__("codex", "thread-new")
+            self.outcome, self.reason, self.reached = error_type, reason, reached
+
+        def run(self, prompt, session, model=None, work_dir=None) -> dict:
+            result = super().run(prompt, session, model, work_dir)
+            self.last_call_meta = {"returncode": 1 if self.outcome else 0} if self.reached else None
+            if self.outcome:
+                meta = {"error_type": self.outcome, "next_action": "x"}
+                if self.reason:
+                    meta["reason"] = self.reason
+                return {"ok": False, "content": "failed", "meta": meta}
+            return result
+
+    def resumed_after(name: str, *outcomes) -> tuple[str | None, dict]:
+        """What the call after `outcomes` resumes, starting from an open thread."""
+        session = store.load_or_create(name)
+        store.bind_provider(session, "codex")
+        store.update_provider_session_id(session, "thread-old")
+        for index, outcome in enumerate([*outcomes, None]):
+            adapter = _Failing(*outcome) if isinstance(outcome, tuple) else _Failing(outcome)
+            session = store.load_or_create(name)  # each call is its own process
+            result = Executor(router=_router("codex"), adapter=adapter, session_manager=store).execute(
+                "analyze", f"question {index}", session, str(root), allow_reuse=False, session_manager=store)
+        return adapter.resumed[0], result.get("meta") or {}
+
+    thread, meta = resumed_after("fail-twice", "unknown", "empty_output")
+    assert_true(thread is None and meta.get("thread_reset_reason") == "prior_degraded:repeated_failure:empty_output",
+                f"the second failure in a row retires the thread: {thread} {meta}")
+    thread, _ = resumed_after("fail-sandbox", *[("sandbox_unavailable", "resume_sandbox_failed")] * 2)
+    assert_true(thread is None, "a sandbox that cannot reopen the thread counts")
+    kept = {
+        "one": ["unknown"],
+        "broken-row": ["unknown", None, "unknown"],
+        "quota": ["rate_limited"] * 3,
+        "timeout": ["timeout"] * 3,
+        "sandbox": ["sandbox_unavailable"] * 3,
+        "refused-before-start": [("unknown", None, False)] * 3,
+    }
+    for name, outcomes in kept.items():
+        thread, _ = resumed_after(f"keep-{name}", *outcomes)
+        assert_true(thread == "thread-old", f"{name} keeps the thread: {thread}")

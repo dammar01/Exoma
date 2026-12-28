@@ -83,6 +83,13 @@ When Codex exits with an error and explains it in its event stream, that text is
 `content` if there is no answer, and always `meta.provider_error` (redacted, at most 600 characters).
 The last `turn.failed` event is preferred over `error` events. It does not change the `error_type`.
 
+A reply that stops short of its contract is continued once in the same thread. When that
+continuation fails, `meta.continuation_error_type`, `meta.continuation_error` and
+`meta.continuation_next_action` hold its failure. A first reply without evidence then returns that
+error (for example `rate_limited`) instead of `invalid_evidence`. A usable partial reply stays
+`ok: true`; for `explore`, `analyze` and `plan` it gets a `continuation_failed` contract warning and
+its confidence is capped at `low`.
+
 | Group | `error_type` |
 |---|---|
 | Provider and worker | `timeout`, `worker_died`, `worker_crashed`, `worker_stalled`, `job_expired`, `rate_limited`, `streaming_failed`, `sandbox_unavailable`, `network_denied`, `second_agent_unavailable`, `command_not_found`, `permission_denied` |
@@ -1765,13 +1772,20 @@ Per route is also possible: `"plan": { "model": "...", "timeout_seconds": 3600 }
 **Provider threads are kept, whatever their size.** `explore`, `analyze`, `plan` and `verify`
 resume the session's thread of the selected provider. Exoma does not reset a thread by token
 count: the provider CLI compacts its own context when it fills up (observed in headless codex
-and claude runs, documented by OpenCode and Antigravity). The next call opens a fresh thread
-only when the previous `explore`/`analyze`/`plan` answer had `low` confidence and was damaged:
-a missing or incomplete `[DIGEST]` (`content_incomplete`; a missing one has no confidence and
-counts as `low`), or readable project files reported as
-`in_scope_unreachable` (`false_in_scope_unreachable`). The result then carries
-`meta.thread_reset_reason: prior_degraded:<reason>`. Ground the run really could not reach does
-not reset it. `--fresh-session` always starts anew.
+and claude runs, documented by OpenCode and Antigravity). The next call opens a fresh thread in
+two cases, and its result then carries `meta.thread_reset_reason: prior_degraded:<reason>`:
+
+- The previous `explore`/`analyze`/`plan` answer had `low` confidence and was damaged:
+  a missing or incomplete `[DIGEST]` (`content_incomplete`; a missing one has no confidence and
+  counts as `low`), or readable project files reported as
+  `in_scope_unreachable` (`false_in_scope_unreachable`). Ground the run really could not reach
+  does not reset it.
+- Two calls in a row that resumed the thread failed in a way the thread may have caused
+  (`repeated_failure:<error_type>`): `unknown`, `empty_output`, `invalid_evidence`, or a
+  `sandbox_unavailable` with `meta.reason: resume_sandbox_failed`. Quota, timeout, network,
+  permission and lost-stream failures are not counted, and one usable answer clears the count.
+
+`--fresh-session` always starts anew.
 
 **Retired keys.** `thread_input_token_limit` (and `EXOMA_THREAD_INPUT_TOKEN_LIMIT`) set that
 token reset in earlier releases; both are ignored now and `doctor` flags the key as retired.
