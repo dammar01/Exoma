@@ -1,11 +1,11 @@
 # Skill: help
-description: Command reference v1.4.4
+description: Command reference v1.4.5
 
 ## Trigger
 {{CMD:help}}
 
 ## Output
-[COMMAND GUIDE — v1.4.4]
+[COMMAND GUIDE — v1.4.5]
 
 LOCAL (main_agent directly):
   {{CMD:execute}} -y      implement code (-y required)

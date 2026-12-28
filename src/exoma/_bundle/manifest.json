@@ -1,13 +1,13 @@
 {
-  "version": "1.4.4",
+  "version": "1.4.5",
   "versions": {
-    "prompt_bundle": "1.4.4",
-    "runtime": "1.4.4"
+    "prompt_bundle": "1.4.5",
+    "runtime": "1.4.5"
   },
   "files": [
     {
       "path": "hosts/claude/CLAUDE.md",
-      "sha256": "c2e0532f797affc4b47e57939279125b6ec3a1afe7a5f043f13ce376ca12ea3e",
+      "sha256": "38c50e21ffecdb5f2dbd5bae0ebe49c7e5637ea2881d6337c87db1ac64241c01",
       "bytes": 28691,
       "merge": "merge",
       "component": "prompt_bundle"
@@ -35,7 +35,7 @@
     },
     {
       "path": "hosts/claude/skills/doctor.md",
-      "sha256": "cc0d2b48b27c2612b856d31c1ec4606319396da62a5496e02800a551e1741cc6",
+      "sha256": "81b695423e84776dc2dddce8b6258472ba85ed94a35322ab62389652cf538e64",
       "bytes": 3250,
       "merge": "replace",
       "component": "prompt_bundle"
@@ -63,14 +63,14 @@
     },
     {
       "path": "hosts/claude/skills/help.md",
-      "sha256": "4ff88aab8d331d52d23ce6f72076c17f662d000fbf1d9e5aa9646932ee7a05f5",
+      "sha256": "abf59ce52aa6bd26c4732adfc574122146b5439436dff73d4d9ce1e2d59fb052",
       "bytes": 2262,
       "merge": "replace",
       "component": "prompt_bundle"
     },
     {
       "path": "hosts/claude/skills/init.md",
-      "sha256": "8d05e0075491fc50f973eb161ba6878f46f51f8e8ec2c1ef84397105fc6bf8a0",
+      "sha256": "214394946e214e09399e4272bdbc7224fa194fc5ec09ab6162741cc513743859",
       "bytes": 2598,
       "merge": "replace",
       "component": "prompt_bundle"
@@ -203,7 +203,7 @@
     },
     {
       "path": "hosts/claude/commands/.help.md",
-      "sha256": "e122bd3cc91037a70258918a741c6424426f682c139c9d3d4b6003bd8fbd335a",
+      "sha256": "bbced1fa304703b0297004fbd79d7c7ab29682891c4f0dc13b853c425b017cbe",
       "bytes": 145,
       "merge": "replace",
       "component": "prompt_bundle"
@@ -434,7 +434,7 @@
     },
     {
       "path": "providers/opencode/AGENTS.md",
-      "sha256": "7b2d4d92117da80f1f4c70898e9f31291edcf19d870e870801b2c7782d614d8b",
+      "sha256": "2490415708e529f050ef751cafffa3bb9f10ebf3ef6e599344c4b131170f1b3e",
       "bytes": 21801,
       "merge": "merge",
       "component": "prompt_bundle"
@@ -476,21 +476,21 @@
     },
     {
       "path": "providers/codex/AGENTS.md",
-      "sha256": "5034088ad050ab06a618cc462b5a9f47146a7570d8d7d1b70925c8dd6075b143",
+      "sha256": "124df0d4616e0148da66b727071712a809906b86118e5c1da7f92dca77d747de",
       "bytes": 19220,
       "merge": "merge",
       "component": "prompt_bundle"
     },
     {
       "path": "providers/agy/agent.md",
-      "sha256": "282a41a1156c39b7e6a53b1d315031b4115fe3e2abf8ae9cd3b117b197a7d640",
+      "sha256": "5fc3c574cc815c7b7dd15365681e46858596b8456731c2e3f5b858cf4a314bc6",
       "bytes": 20981,
       "merge": "merge",
       "component": "prompt_bundle"
     },
     {
       "path": "providers/claude/second-agent.md",
-      "sha256": "c7cc3a0b44eb1c48be9fd4051b97a85db10985772744e26f5c7afb3c910003e1",
+      "sha256": "291378546af9a36387bcb0321dc7b13c7f3a1279834af2d7fb0c401df29f2f69",
       "bytes": 15495,
       "merge": "merge",
       "component": "prompt_bundle"

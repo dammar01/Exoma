@@ -11,6 +11,7 @@ Release procedure: `RELEASE.md`.
 
 | Version | Notes | Theme |
 |---------|-------|-------|
+| 1.4.5 | [docs/releases/v1.4.5.md](docs/releases/v1.4.5.md) | Hooks leave projects without an Exoma workspace alone, provider threads are kept whatever their size and Codex usage is counted per run, verify says why it is `incomplete` and accepts a test that already passed as proof of a new assertion, Codex failures carry Codex's own message, and `exoma COMMAND --help` and `doctor` are readable in a terminal |
 | 1.4.4 | [docs/releases/v1.4.4.md](docs/releases/v1.4.4.md) | Session evidence pool (`explore`, `analyze` and `plan` start from what earlier commands found while the code is unchanged), answers whose code changed mid-run are never reused, `exoma update` explains `pip --user` installs, refusals and blocking jobs, and BOM/CRLF runner scripts are detected and repaired |
 | 1.4.3 | [docs/releases/v1.4.3.md](docs/releases/v1.4.3.md) | Project test commands run by shell are refused while an execution is active, verify preparation goes through `verify-prepare` only and verify judges every file of a patch, provider contracts separate `supporting_gaps` from `not_verified`, and the Claude model list adds Opus 5.6, Sonnet 5.6 and Fable 5.2 |
 | 1.4.2 | [docs/releases/v1.4.2.md](docs/releases/v1.4.2.md) | `plan-record` and `promote-*` accept the JSON document as well as its path (`--task-file` and inline), with refusals that name both forms instead of printing the JSON as a file name |

@@ -290,7 +290,9 @@ def _case_execution_gate(ws: _Workspace, run) -> None:
     scratch.mkdir()
     ws.env.update(TEMP=str(scratch), TMP=str(scratch), TMPDIR=str(scratch))
     inside, other = str(ws.project / "core" / "a.py"), str(ws.base / "sibling" / "b.py")
-    assert_true(write(inside) == 0, "with no active execution a write inside the root passes")
+    code = write(inside)
+    assert_true(code == 0, "with no active execution a write inside the root passes: "
+                f"exit {code}, stderr {ws.last_stderr[-400:]!r}")
     assert_true(write(other) == 2 and "outside the session's project root" in ws.last_stderr,
                 f"a write into another project is blocked: {ws.last_stderr[:200]!r}")
     assert_true(write(str(ws.home / ".claude" / "memory" / "m.md")) == 0, "~/.claude stays writable")

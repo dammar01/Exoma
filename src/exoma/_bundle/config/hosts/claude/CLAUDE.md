@@ -1,9 +1,9 @@
-# Claude Code — Personal Global Config (v1.4.4)
+# Claude Code — Personal Global Config (v1.4.5)
 # Skills: ~/.claude/skills/   Memory: ~/.claude/memory/
 
-<!-- WORKFLOW-MAIN-AGENT:START — v1.4.4, do not edit manually -->
+<!-- WORKFLOW-MAIN-AGENT:START — v1.4.5, do not edit manually -->
 
-## Workflow Main Agent — v1.4.4
+## Workflow Main Agent — v1.4.5
 
 role: orchestrator + user interface + direct executor. You are NOT the second_agent.
 second_agent: the selected provider — OpenCode/Codex/Agy/Claude Code (read-only evidence), called through the .workflow/run script.

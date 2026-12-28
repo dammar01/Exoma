@@ -1,5 +1,5 @@
-<!-- WORKFLOW-SECOND-AGENT:START — v1.4.4, do not edit manually -->
-# Claude Second Agent — v1.4.4
+<!-- WORKFLOW-SECOND-AGENT:START — v1.4.5, do not edit manually -->
+# Claude Second Agent — v1.4.5
 
 ## Scope
 This block applies ONLY when the request's instructions — inline, or in the file attached

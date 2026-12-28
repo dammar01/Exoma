@@ -384,10 +384,11 @@ def _policy_helper_missing(r: _Repro) -> None:
         assert_true(str(r.project) not in skips.read_text(encoding="utf-8"),
                     "emergency logging does not expose the raw project path")
         prior = skips.read_text(encoding="utf-8")
-        code, out, _ = r.run("execution-gate", {"cwd": str(r.outside), "session_id": "outside",
-                                               "tool_name": "Write", "tool_input": {}})
+        code, out, err = r.run("execution-gate", {"cwd": str(r.outside), "session_id": "outside",
+                                                 "tool_name": "Write", "tool_input": {}})
         assert_true(code == 0 and not out.strip() and skips.read_text(encoding="utf-8") == prior,
-                    "a missing helper does not produce false warnings in non-Exoma projects")
+                    "a missing helper does not produce false warnings in non-Exoma projects: "
+                    f"exit {code}, stdout {out[-400:]!r}, stderr {err[-400:]!r}")
         code, _, _ = r.run("status-guard", {"session_id": "p1", "cwd": str(r.project), "hook_event_name": "Stop"})
         assert_true(code == 0, f"partial install: status-guard fails open, got {code}")
         after = log_path.read_text(encoding="utf-8").count("--- ") if log_path.exists() else 0
