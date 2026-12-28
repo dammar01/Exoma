@@ -338,6 +338,27 @@ def _opencode_survives_a_stream_that_is_not_all_events() -> None:
     )
 
 
+def _a_truncated_opencode_stream_is_not_measured() -> None:
+    """#17: a sum over what is left of the stream is a part of the bill, not the bill."""
+    import os
+    import sys
+    from unittest.mock import patch
+
+    from exoma.adapters.providers import opencode_adapter
+
+    step = json.dumps({"type": "step_finish", "part": {"tokens": {"input": 1000, "output": 100}}})
+    program = ("import sys\nfor n in range(3):\n    print(sys.argv[1], flush=True)\n"
+               "    print('x' * 3000, file=getattr(sys, sys.argv[2]), flush=True)\n")
+    for stream, limit, measured in (("stdout", 4096, False), ("stderr", 4096, True), ("stdout", 1_000_000, True)):
+        adapter = OpenCodeAdapter()
+        adapter.poll_interval = 0.05
+        with patch.object(opencode_adapter, "MAX_CAPTURE_CHARS", limit):
+            adapter._popen_capture([sys.executable, "-c", program, step, stream], os.environ.copy(), None, 30, "probe")
+        usage = adapter.last_call_meta["provider_usage"]
+        assert_true((usage or {}).get("input_tokens") == (3000 if measured else None),
+                    f"{stream} capped at {limit}: {usage}")
+
+
 def _billing_prefers_measurement_and_refuses_to_double_count() -> None:
     measured = UsageRecord(
         estimated_input_tokens=10,
@@ -1071,6 +1092,7 @@ def _test_usage_token_accounting() -> None:
     _opencode_maps_its_own_arithmetic_onto_the_shared_shape()
     _claude_folds_its_cache_siblings_into_input()
     _opencode_survives_a_stream_that_is_not_all_events()
+    _a_truncated_opencode_stream_is_not_measured()
     _billing_prefers_measurement_and_refuses_to_double_count()
     _report_and_budget_read_the_measured_rows()
     _a_continuation_records_each_call_and_counts_the_saving_once()

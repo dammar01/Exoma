@@ -207,6 +207,7 @@ def _test_stdin_failure_reaches_call_meta() -> None:
         f"a successful handover reported a failure, which would make the signal noise: {meta}",
     )
     _check_transport_boundaries()
+    _check_codex_names_its_own_failure()
 
 
 def _check_transport_boundaries() -> None:
@@ -328,6 +329,40 @@ def _test_stream_observations():
         assert_true(time.monotonic() - started < 15 and adapter.last_call_meta["terminal_error"]
                     and out["returncode"] != 0, "terminal provider event ends waiting and cleans the process before its deadline")
 _MAKE_ERROR_LITERAL = re.compile(r'make_error\(\s*"([a-z_]+)"')
+
+
+def _check_codex_names_its_own_failure() -> None:
+    """#14: codex explains a failed turn on stdout; the result must carry that sentence."""
+    import json
+    from unittest.mock import patch
+
+    failed = {"type": "turn.failed", "error": {"message": "The 'nope' model is not supported."}}
+    notice = {"type": "error", "message": "Reconnecting... 1/5"}
+    limited = {"type": "turn.failed", "error": {"message": "You have hit your usage limit: 429 rate limit"}}
+
+    def run(*events, cls=codex_adapter.CodexAdapter):
+        adapter = cls()
+        outcome = {"returncode": 1, "stdout": "\n".join(json.dumps(event) for event in events), "stderr": "",
+                   "duration_seconds": 1, "idle_seconds": 0, "timed_out": False, "kill": None}
+        with patch.object(adapter, "_popen_capture", return_value=outcome), \
+                patch.object(codex_adapter, "codex_version", return_value="0"):
+            return adapter.run("prompt", {}, None, None)
+
+    result = run(notice, failed, notice)
+    assert_true(result["content"] == failed["error"]["message"] == result["meta"]["provider_error"],
+                f"the failed turn names the cause, not a later notice: {result}")
+    assert_true("/.provider" in result["meta"]["next_action"], f"a rerun alone cannot help: {result}")
+    assert_true(run(notice)["content"] == notice["message"], "an error event is used when no turn failed")
+    assert_true(run(limited)["meta"]["error_type"] == "rate_limited", "classification is unchanged")
+    assert_true(run({"type": "turn.failed", "error": None})["content"] == "codex exited 1",
+                "an unknown event shape keeps the old text")
+    leaked = run({"type": "turn.failed", "error": {"message": f"bad key {_SECRET}"}})
+    assert_true(_SECRET not in json.dumps(leaked), "the provider's text is redacted")
+    padding = "x" * (codex_adapter.MAX_FAILURE_MESSAGE_CHARS - 12)
+    cut = run({"type": "turn.failed", "error": {"message": f"{padding} {_SECRET}"}})
+    assert_true(_SECRET[:8] not in json.dumps(cut), "a key across the length limit leaves no readable part")
+    assert_true(cut["meta"].get("redaction_count") == 1, f"and the removal is counted once: {cut['meta']}")
+    assert_true(len(cut["content"]) <= codex_adapter.MAX_FAILURE_MESSAGE_CHARS, "the message stays short")
 
 
 def _test_error_types_are_registered() -> None:

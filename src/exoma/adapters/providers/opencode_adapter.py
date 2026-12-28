@@ -625,7 +625,11 @@ class OpenCodeAdapter:
                 # Read from the captured stdout while it is still raw. Expected to be
                 # None on current OpenCode builds; see extract_usage for why that is
                 # recorded as an absent measurement rather than as a zero.
-                "provider_usage": self.extract_usage(meta["stdout"]),
+                # The counts are summed per step, so a stream that lost its front, or was
+                # not read to its end, holds only a part of them: not measured.
+                "provider_usage": (
+                    None if truncated["stdout"] or not drained else self.extract_usage(meta["stdout"])
+                ),
                 # Which environment the child ran with, as counts — so an auth failure
                 # after the switch to project-scoped env reads as that, not as a mystery.
                 **(getattr(self, "_env_meta", None) or {}),

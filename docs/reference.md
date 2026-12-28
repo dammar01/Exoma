@@ -79,6 +79,10 @@ Every result has the shape `{ok, content, meta}`. Other fields are conditional:
 
 A closed set in `core/evidence/contract.py` `ERROR_TYPES`; `make_error` rejects names outside that set, and the `error-types` suite ensures every literal used in code is registered.
 
+When Codex exits with an error and explains it in its event stream, that text is the result's
+`content` if there is no answer, and always `meta.provider_error` (redacted, at most 600 characters).
+The last `turn.failed` event is preferred over `error` events. It does not change the `error_type`.
+
 | Group | `error_type` |
 |---|---|
 | Provider and worker | `timeout`, `worker_died`, `worker_crashed`, `worker_stalled`, `job_expired`, `rate_limited`, `streaming_failed`, `sandbox_unavailable`, `network_denied`, `second_agent_unavailable`, `command_not_found`, `permission_denied` |

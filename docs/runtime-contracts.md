@@ -1622,6 +1622,10 @@ changes one meaning:
   killed or raised) the row stays `token_source: estimated`. Rows before v6 of a resumed Codex call hold the thread total;
   the report, the budget and the statusline read them as estimated, the stored rows are not
   rewritten.
+- **A truncated OpenCode stream is not measured.** OpenCode reports tokens per step and the row holds
+  their sum. When the front of stdout was dropped, or stdout was not read to its end, the sum would
+  be a part of the bill, so the row stays `token_source: estimated`. Codex and Claude report a total
+  in their last event and are not affected.
 
 Version 3 added six fields, all `None` on older rows:
 

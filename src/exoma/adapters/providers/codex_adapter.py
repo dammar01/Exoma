@@ -90,6 +90,8 @@ CODEX_SANDBOX = os.getenv("CODEX_SANDBOX", "read-only")
 # hundred KB; this only clamps a runaway process. The FRONT is dropped — the evidence
 # contract is emitted at the end, and the tail is what the runtime consumes.
 MAX_CAPTURE_CHARS = 4_000_000
+# A provider's own failure text is a sentence, not a dump.
+MAX_FAILURE_MESSAGE_CHARS = 600
 
 # `thread.started` is the first event `--json` emits, verified against codex-cli 0.147.0:
 # `{"type":"thread.started","thread_id":"019febbb-012d-7710-83c8-5a59d3c6d7ed"}` on stdout
@@ -318,6 +320,7 @@ def _argv_meta(args: list[str]) -> dict:
 # Shared with every other adapter. The local copy this replaces dropped the redaction
 # hits, so a codex call that scrubbed a secret still recorded `redactions: 0`.
 from exoma.adapters.shared.redaction import (  # noqa: E402
+    attach_redactions,
     make_error,
     make_ok,
     sanitize_meta as _sanitize_meta,
@@ -366,6 +369,30 @@ class CodexAdapter:
             if match:
                 return match.group(1)
         return None
+
+    @staticmethod
+    def failure_message(text: str) -> str:
+        """Why codex says the run failed, from its JSONL stream; "" when it does not say.
+
+        The last `turn.failed` wins over any `error` event: codex also reports passing
+        trouble, such as a reconnect, as `error`.
+        """
+        found = {"turn.failed": "", "error": ""}
+        for line in ensure_text(text).splitlines():
+            if not line.strip().startswith("{"):
+                continue
+            try:
+                event = json.loads(line)
+            except ValueError:
+                continue
+            kind = event.get("type")
+            if not isinstance(kind, str) or kind not in found:
+                continue
+            holder = event.get("error") if kind == "turn.failed" else event
+            message = holder.get("message") if isinstance(holder, dict) else None
+            if isinstance(message, str) and message.strip():
+                found[kind] = message.strip()
+        return found["turn.failed"] or found["error"]
 
     @staticmethod
     def clean_output(text: str) -> str:
@@ -572,20 +599,28 @@ class CodexAdapter:
             )
 
         if outcome["returncode"] != 0:
+            # The Claude adapter shares this method and reads its own error event.
+            provider_error = self.failure_message(outcome["stdout"]) if self.adapter == "codex" else ""
+            if provider_error:
+                # Redacted whole, then cut: a key across the limit would no longer look like one.
+                provider_error, hits = redact(provider_error)
+                provider_error = provider_error[:MAX_FAILURE_MESSAGE_CHARS]
+                attach_redactions(meta, hits)
+                meta["provider_error"] = provider_error
             # First: os error 10013 names its cause outright, while the same stderr can also
             # carry stream or rate words ("stream error", a retry notice) that would file it as
             # a transient. stderr only, for the same reason as the sandbox signs below.
             if _matches(_error_tail(outcome["stderr"]), _SOCKET_DENIED_SIGNS):
                 return make_error(
                     "network_denied",
-                    content or "codex was refused a network socket (os error 10013)",
+                    content or provider_error or "codex was refused a network socket (os error 10013)",
                     next_action=_NETWORK_DENIED_NEXT_ACTION,
                     meta=meta,
                 )
             if _matches(tail, _RATE_LIMIT_SIGNS):
                 return make_error(
                     "rate_limited",
-                    content or "codex refused: provider quota exhausted",
+                    content or provider_error or "codex refused: provider quota exhausted",
                     next_action=(
                         "Second agent is out of quota. Wait for the limit to reset or "
                         "switch default_model in .workflow/second_agent.json."
@@ -595,7 +630,7 @@ class CodexAdapter:
             if _matches(tail, _STREAM_FAIL_SIGNS):
                 return make_error(
                     "streaming_failed",
-                    content or "codex lost the provider stream mid-answer",
+                    content or provider_error or "codex lost the provider stream mid-answer",
                     next_action=(
                         "Transient — the request itself was fine. Retry once; if it dies "
                         "again, split the task into two narrower delegated calls. Do NOT "
@@ -610,20 +645,20 @@ class CodexAdapter:
                     meta["reason"] = _RESUME_SANDBOX_REASON
                     return make_error(
                         "sandbox_unavailable",
-                        content or "codex's Windows sandbox could not resume the thread",
+                        content or provider_error or "codex's Windows sandbox could not resume the thread",
                         next_action=_resume_sandbox_next_action(meta["provider_version"]),
                         meta=meta,
                     )
                 return make_error(
                     "sandbox_unavailable",
-                    content or "codex's Windows sandbox could not start the session",
+                    content or provider_error or "codex's Windows sandbox could not start the session",
                     next_action=_SANDBOX_NEXT_ACTION,
                     meta=meta,
                 )
             if _matches(tail, _PERMISSION_SIGNS):
                 return make_error(
                     "permission_denied",
-                    content or "codex was refused access while reading the target",
+                    content or provider_error or "codex was refused access while reading the target",
                     next_action=(
                         "Grant read access to the path or move the context inside the "
                         "project, then retry."
@@ -632,9 +667,12 @@ class CodexAdapter:
                 )
             return make_error(
                 "unknown",
-                content or f"codex exited {outcome['returncode']}",
+                content or provider_error or f"codex exited {outcome['returncode']}",
                 next_action=(
-                    "Inspect .workflow/data/sessions/<session>/logs for the raw JSONL events "
+                    "Fix what the provider message names, then rerun; for a rejected model "
+                    "choose another with /.provider."
+                    if provider_error
+                    else "Inspect .workflow/data/sessions/<session>/logs for the raw JSONL events "
                     "and rerun."
                 ),
                 meta=meta,
