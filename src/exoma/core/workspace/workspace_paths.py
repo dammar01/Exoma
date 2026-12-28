@@ -186,6 +186,17 @@ def slugify_project_name(name: str) -> str:
     return slug or "project"
 
 
+# What `init` puts at the root of `.workflow/`. Any one of them marks a workspace; `data/`
+# alone does not, because a hook or an older doctor may have left it in a project that never
+# ran init.
+WORKSPACE_FILES = ("config.json", "second_agent.json", "run.sh")
+
+
+def is_workspace(project_root: Path) -> bool:
+    """Whether `init` has set this project up, even if one of its files was lost since."""
+    return any((project_root / WORKFLOW_DIRNAME / name).is_file() for name in WORKSPACE_FILES)
+
+
 DATA_DIRNAME = "data"
 # What a v3.5.x-layout workspace kept at the .workflow root that a v3.6.0 one keeps under data/.
 # Its presence without data/ marks a workspace the upgrade migration has not moved yet.
