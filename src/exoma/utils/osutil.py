@@ -885,6 +885,36 @@ def _join_readers(readers: list, seconds: float) -> bool:
     return not any(thread.is_alive() for thread in readers)
 
 
+def _wait_child(proc: "subprocess.Popen", timeout: float) -> bool:
+    """Wait up to `timeout`; True when the child exited.
+
+    On Windows this waits in bounded native chunks instead of calling Popen.wait(timeout).
+    On Python 3.11 an interrupt during that wait makes its Ctrl+C fallback pass a negative
+    timeout to WaitForSingleObject, which Windows treats as INFINITE and hangs cleanup.
+    """
+    import time
+
+    if not IS_WINDOWS:
+        try:
+            proc.wait(timeout=timeout)
+            return True
+        except subprocess.TimeoutExpired:
+            return False
+    deadline = time.monotonic() + timeout
+    while True:
+        if proc.poll() is not None:
+            return True
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return False
+        milliseconds = max(1, min(100, int(remaining * 1000)))
+        result = _windows_kernel32().WaitForSingleObject(int(proc._handle), milliseconds)
+        if result == 0:  # WAIT_OBJECT_0
+            return proc.poll() is not None
+        if result != 0x102:  # WAIT_TIMEOUT
+            raise OSError(f"WaitForSingleObject failed: {result}")
+
+
 def run_bounded(
     args: list[str],
     timeout: float,
@@ -956,11 +986,8 @@ def run_bounded(
             wake = min(deadline, next_tick) if on_tick is not None else deadline
             if descendants is not None:
                 wake = min(wake, now + 0.02)
-            try:
-                proc.wait(timeout=max(0.01, wake - now))
+            if _wait_child(proc, max(0.01, wake - now)):
                 break
-            except subprocess.TimeoutExpired:
-                pass
             if on_tick is not None and time.monotonic() >= next_tick:
                 try:
                     on_tick(round(time.monotonic() - started, 1))
