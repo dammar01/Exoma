@@ -127,6 +127,22 @@ jobs:
       - name: Build sdist and wheel
         run: uv build
 
+      - name: Wheel names carry no UTF-8 flag
+        # With every name flagged, nothing loads `encodings.cp437` before pip blocks imports,
+        # and pip on Windows under Python 3.15 fails while writing exoma.exe. The jobs here run
+        # an older Python that would not show it. The uv_build cap in pyproject.toml prevents it.
+        shell: bash
+        run: |
+          python - dist/exoma-*-py3-none-any.whl <<'EOF'
+          import sys, zipfile
+
+          [wheel] = sys.argv[1:]
+          entries = zipfile.ZipFile(wheel).infolist()
+          flagged = [entry.filename for entry in entries if entry.flag_bits & 0x800]
+          print(f"{wheel}: {len(entries)} entries, {len(flagged)} flagged as UTF-8")
+          sys.exit(f"flagged, e.g. {flagged[:3]}: see build-system in pyproject.toml" if flagged else 0)
+          EOF
+
       - name: Install pipx for its native update gate
         if: matrix.manager == 'pipx'
         run: uv tool install pipx

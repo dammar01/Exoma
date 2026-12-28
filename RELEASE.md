@@ -266,3 +266,9 @@ The runtime has no third-party dependencies, so `uv.lock` pins only the optional
 extra (Playwright). Reproducibility here means "the same bundle bytes for the same tag",
 verified by step 9, plus a wheel built by a pinned `uv_build` range — not a pinned
 toolchain. The Python version is pinned only in CI.
+
+`uv_build` is capped below 0.11.15 in `pyproject.toml`. Later versions flag every wheel entry name
+as UTF-8, and pip (seen with 26.3 and 26.3.1) on Windows under Python 3.15 then stops with
+`Blocked import of 'encodings.cp437'`; Exoma 1.4.3 and 1.4.4 on PyPI are affected. CI refuses a
+flagged wheel. Raise the cap, and drop that CI step, only after pip on Windows under Python 3.15
+installs a wheel built by the newer version.
