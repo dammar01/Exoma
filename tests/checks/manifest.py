@@ -328,6 +328,31 @@ def _test_doctor_agrees_with_install_check() -> None:
     finally:
         shutil.rmtree(root, ignore_errors=True)
     _check_doctor_sees_unregistered_prompt_hook()
+    _check_bundle_audit_follows_agent_home()
+
+
+def _check_bundle_audit_follows_agent_home() -> None:
+    """#16: doctor inspects the install AGENT_HOME names, as `install --check` does."""
+    import json
+    import os
+    import tempfile
+    from unittest.mock import patch
+
+    from exoma.core.audit import bundle_integrity
+
+    with tempfile.TemporaryDirectory() as temp:
+        real, isolated = Path(temp) / "real", Path(temp) / "isolated"
+        for home, hosts in ((real, ["agy"]), (isolated, ["codex"])):
+            (home / ".claude").mkdir(parents=True)
+            (home / ".claude" / ".workflow-install-mode.json").write_text(
+                json.dumps({"hosts": hosts, "only_command": home == isolated}), encoding="utf-8")
+        with patch.dict(os.environ, {"HOME": str(real), "USERPROFILE": str(real), "AGENT_HOME": str(isolated)}):
+            assert_true(bundle_integrity._installed_hosts() == {"codex"} and bundle_integrity._installed_intent_mode(),
+                        "the install mode is read from AGENT_HOME")
+            for template in ("{{HOME}}/x", "{{PROJECT_ROOT}}/x"):
+                assert_true(bundle_integrity._expand_home(template) == f"{isolated}/x", f"{template} follows AGENT_HOME")
+            os.environ.pop("AGENT_HOME")
+            assert_true(bundle_integrity._installed_hosts() == {"agy"}, "without the override it is the user's home")
 
 
 def _check_doctor_sees_unregistered_prompt_hook() -> None:

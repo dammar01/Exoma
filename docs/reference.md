@@ -446,7 +446,9 @@ session argument and consults cached state only when none was supplied.
 `AGENT_HOME` (env) replaces `~` as the target home — used by tests and the installer e2e to
 install into a temporary HOME. The runtime reads the interpreter pin (`.claude/hooks/python.path`)
 from the same home, so `.workflow/*.sh` generated under `AGENT_HOME` name the interpreter that
-install pinned there, not the one in the real home. `EXOMA_HOME` moves runtime data only.
+install pinned there, not the one in the real home. Doctor's bundle audit inspects that home too, as
+`install --check` does; the hooks' shared `gate-skips.jsonl` stays in the user's own `~/.claude`.
+`EXOMA_HOME` moves runtime data only.
 
 Bundle drift (`--check`, and the install refusal) is computed in both directions: bundle files
 (`exoma/_bundle/config/`) whose hash does not match or that are not recorded in

@@ -576,9 +576,10 @@ def _check_doctor_and_clean_read_the_lock() -> None:
                 json.dumps({"hooks": {"Stop": [{"hooks": [{"type": "command", "command": "bash ~/.claude/hooks/graph-refresh.sh"}]}]}}),
                 encoding="utf-8",
             )
-            (fake_home / ".claude/hooks").mkdir()
-            (fake_home / ".claude/hooks/graph-refresh.sh").touch()
             from exoma.core.audit.diagnostics import _graphify_instruction_conflict
+            (fake_home / ".claude/hooks").mkdir()
+            # The shipped launcher: doctor audits the install under AGENT_HOME, where an empty one is drift.
+            shutil.copy(HOOKS / "graph-refresh.sh", fake_home / ".claude/hooks/graph-refresh.sh")
             from unittest.mock import patch
             with patch.dict(os.environ, {"PATH": str(fake_home)}):
                 unavailable = _graphify_instruction_conflict(workspace)

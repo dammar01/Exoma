@@ -5,7 +5,6 @@ and stays clear of judgement about what to do next.
 """
 
 import hashlib
-import os
 import re
 from pathlib import Path
 
@@ -13,6 +12,7 @@ from exoma.config.bundle_keys import HOSTS_DIR, host_dir, provider_dir
 from exoma.config.hosts import HOOK_DATA_FILES
 from exoma.config.providers import PROVIDER_BUNDLES
 from exoma.core.workspace.workspace_paths import read_json_file
+from exoma.utils.osutil import agent_home
 
 
 def _expand_home(template: str, project_root: Path | str | None = None) -> str:
@@ -23,11 +23,11 @@ def _expand_home(template: str, project_root: Path | str | None = None) -> str:
     degrades to home, so a caller without a workspace still resolves to a real path
     instead of a literal `{{PROJECT_ROOT}}` directory.
     """
-    text = str(template).replace("{{HOME}}", os.path.expanduser("~"))
+    text = str(template).replace("{{HOME}}", str(agent_home()))
     if "{{PROJECT_ROOT}}" in text:
         text = text.replace(
             "{{PROJECT_ROOT}}",
-            str(project_root) if project_root else os.path.expanduser("~"),
+            str(project_root) if project_root else str(agent_home()),
         )
     return text
 
@@ -101,7 +101,7 @@ def _installed_config_alias(installed: Path):
 
 def _install_mode() -> dict:
     try:
-        mode = read_json_file(Path(os.path.expanduser("~")) / ".claude" / ".workflow-install-mode.json")
+        mode = read_json_file(agent_home() / ".claude" / ".workflow-install-mode.json")
     except (OSError, ValueError):
         return {}
     return mode if isinstance(mode, dict) else {}
@@ -116,7 +116,7 @@ def _installed_hosts() -> set[str]:
     """The recorded hosts, or hosts recovered from registrations when mode is missing."""
     hosts = _install_mode().get("hosts")
     return ({h for h in hosts if isinstance(h, str)} if isinstance(hosts, list)
-            else set(_fallback_hosts(Path(os.path.expanduser("~")))))
+            else set(_fallback_hosts(agent_home())))
 
 
 def _fallback_hosts(home: Path) -> list[str]:
@@ -315,7 +315,7 @@ def _bundle_integrity(
         )
         return result
 
-    home = os.path.expanduser("~")
+    home = str(agent_home())
     only_command = _installed_intent_mode()
     result["intent_mode"] = "command_only" if only_command else "auto_intent"
     hosts = _installed_hosts()
@@ -554,8 +554,6 @@ def _host_status(home: Path | None = None) -> dict:
     A lost mode file also adds Codex when ~/.codex/hooks.json registers Exoma's lifecycle
     hooks, so a Codex install is not dropped from the report.
     """
-    from exoma.utils.osutil import agent_home
-
     home = Path(home or agent_home())
     try:
         mode = read_json_file(home / ".claude" / ".workflow-install-mode.json")
