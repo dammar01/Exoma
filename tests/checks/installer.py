@@ -332,6 +332,51 @@ def _test_installer_settings_merge() -> None:
 
     _check_hook_ownership_is_by_directory()
     _check_only_command_keeps_approval_hook()
+    _check_incomplete_install()
+
+
+def _check_incomplete_install() -> None:
+    """The public command distinguishes a refused merge from a user preference."""
+    with tempfile.TemporaryDirectory(prefix="exoma-required-config-") as tmp:
+        home = Path(tmp)
+        env = dict(os.environ, HOME=tmp, USERPROFILE=tmp, AGENT_HOME=tmp, EXOMA_HOME=str(home / "data"),
+                   PYTHONPATH=str(Path(__file__).resolve().parents[2] / "src"), PYTHONUTF8="1",
+                   EXOMA_MODEL_CATALOG="static", AGENT_ENV_FILE=str(home / "no-env"))
+        for key in ("PI_CONFIG_DIR", "PI_CODING_AGENT_DIR", "OMP_PROFILE", "CLAUDE_CONFIG_DIR",
+                    "WORKFLOW_AGENT_ROLE", "WORKFLOW_UPDATE_OWNER"):
+            env.pop(key, None)
+
+        def install(*flags):
+            return subprocess.run([sys.executable, "-m", "exoma", "install", "claude", "--no-input", *flags],
+                                  cwd=home, env=env, capture_output=True, encoding="utf-8",
+                                  stdin=subprocess.DEVNULL, timeout=60, **no_console())
+
+        settings = home / ".claude/settings.json"
+        provider = home / ".config/opencode/opencode.jsonc"
+        for path, content in ((settings, b'{"hooks":'), (provider, b'// my config\r\n[]')):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(content)
+            if path == settings:
+                preview = install("--dry-run")
+                assert_true(preview.returncode == 0 and "refused" in preview.stdout and not provider.parent.exists()
+                            and settings.read_bytes() == content,
+                            f"a preview reports the refusal without applying it: {preview.stdout[-500:]}{preview.stderr}")
+            result = install()
+            assert_true(result.returncode == 1 and "INCOMPLETE" in result.stdout and str(path) in result.stdout
+                        and path.read_bytes() == content,
+                        f"a refused {path.name} must survive and fail install: {result.stdout[-600:]}{result.stderr}")
+            path.write_text("{}", encoding="utf-8")
+
+        settings.write_text('{"hooks":{"SessionStart":"mine"}}', encoding="utf-8")
+        result = install()
+        assert_true(result.returncode == 1 and "hooks.SessionStart" in result.stdout
+                    and json.loads(settings.read_text(encoding="utf-8"))["hooks"]["SessionStart"] == "mine",
+                    "an unmergeable required event stays intact and fails the install")
+        settings.write_text('{"statusLine":{"command":"mine"}}', encoding="utf-8")
+        result = install()
+        assert_true(result.returncode == 0 and "settings.json[statusLine]" in result.stdout
+                    and json.loads(settings.read_text(encoding="utf-8"))["statusLine"]["command"] == "mine",
+                    f"a custom status line only warns: {result.stdout[-500:]}{result.stderr}")
 
 
 def _prompt_hook_scripts(settings: dict) -> list[str]:

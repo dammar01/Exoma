@@ -1013,7 +1013,11 @@ def main() -> int:
             from exoma.core.jobs.job_manager import CapacityGuardTimeout
 
             try:
-                upgrade_workflow_workspace(project_root)
+                boundary = upgrade_workflow_workspace(project_root)["project_opencode"]
+                if boundary["status"] in ("invalid_json", "invalid_root"):
+                    plan.add("refused", boundary["path"], "project permissions")
+                    for warning in boundary["warnings"]:
+                        plan.warn(warning)
             except CapacityGuardTimeout as exc:
                 plan.warn(f"workspace not upgraded: {exc}. Another Exoma process is using the shared "
                           f"job store: wait about a minute, then run `exoma upgrade --work-dir {project_root}`")
@@ -1081,6 +1085,9 @@ def main() -> int:
     if not apply:
         print()
         print("  DRY RUN — nothing was written. Re-run without --dry-run to install.")
+    elif "refused" in counts:
+        print("  INCOMPLETE — required configuration was skipped. Fix the refusals above and rerun exoma install.")
+        return 1
     return 1 if workspace_upgrade_failed or e2e_failure or plan.codex_policy_problem else 0
 
 

@@ -1677,11 +1677,15 @@ def _install_agy_permissions(
     try:
         current = json.loads(_read_text_lenient(dest)) if dest.exists() else {}
     except (OSError, ValueError):
+        if enabled or owned:
+            plan.add("refused", dest, "permission rules")
         plan.warn(f"{dest}: not readable JSON — permission rules not changed; fix it, then install again")
         return list(owned)
     permissions = current.get("permissions", {}) if isinstance(current, dict) else None
     allow = permissions.get("allow", []) if isinstance(permissions, dict) else None
     if not isinstance(allow, list):
+        if enabled or owned:
+            plan.add("refused", dest, "permission rules")
         plan.warn(f"{dest}: `permissions.allow` is not a list — permission rules not changed")
         return list(owned)
     kept = [rule for rule in allow if not (rule in owned and rule not in desired)]

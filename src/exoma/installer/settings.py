@@ -369,10 +369,12 @@ def _install_settings(
 
     try:
         current = json.loads(_read_text_lenient(dest))
-    except json.JSONDecodeError as exc:
-        plan.warn(f"{dest} is not valid JSON ({exc}); left untouched")
+    except (OSError, ValueError) as exc:
+        plan.add("refused", dest, "Claude settings")
+        plan.warn(f"{dest} is not readable JSON ({exc}); left untouched")
         return
     if not isinstance(current, dict):
+        plan.add("refused", dest, "Claude settings")
         plan.warn(f"{dest} root is not a JSON object; left untouched")
         return
 
@@ -395,6 +397,7 @@ def _install_settings(
     merged_hooks: dict | None = None
     if "hooks" in differing and not isinstance(current["hooks"], dict):
         differing.remove("hooks")
+        plan.add("refused", dest, "hooks")
         plan.warn(f"{dest} hooks is not a JSON object; kept yours, workflow hooks not registered")
     if "hooks" in differing:
         differing.remove("hooks")
@@ -414,10 +417,8 @@ def _install_settings(
             ):
                 # Non-list shape we do not understand: keep the user's, report it.
                 if current_entries != tmpl_entries:
-                    plan.warn(
-                        f"settings.json[hooks.{event}] differs from the shipped template — "
-                        "kept yours (your hook wins)"
-                    )
+                    plan.add("refused", dest, f"hooks.{event}")
+                    plan.warn(f"settings.json[hooks.{event}] is not a list; kept yours, workflow hooks not registered")
                 continue
             new_entries, updated = _merge_hook_entries(current_entries, tmpl_entries)
             if updated:
@@ -516,12 +517,14 @@ def _install_provider_config(
     if dest.exists():
         try:
             current = policy.load_config(dest)
-        except json.JSONDecodeError:
+        except (OSError, ValueError):
+            plan.add("refused", dest, "provider permissions")
             plan.warn(
-                f"{dest} is not valid JSON/JSONC — skipped (fix or remove it, then rerun)"
+                f"{dest} is not readable JSON/JSONC — skipped (fix or remove it, then rerun)"
             )
             return
         if not isinstance(current, dict):
+            plan.add("refused", dest, "provider permissions")
             plan.warn(
                 f"{dest} root is not a JSON object; skipped (replace it with an object, then rerun)"
             )

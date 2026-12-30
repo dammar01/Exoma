@@ -494,6 +494,11 @@ What an install does:
 | `~/.config/opencode/agents/*.md` | replace — one global subagent roster (`exm-*`), used by every project managed by the workflow. The `wf-*` files of 0.x go through the stale prune; the `wf-*` entries 0.x merged into `permission.task` of the user's `opencode.json` stay (they allow agents that no longer exist) |
 | `<project_root>/opencode.json` | **not** the installer's job — installed and refreshed by `init`/`upgrade` (the secret-file deny rule is enforced every time) |
 
+A writing install that cannot merge required settings, hooks, permissions or managed
+instruction blocks finishes other steps, reports `INCOMPLETE`, and exits 1. Correct the
+reported configuration and rerun. Ordinary warnings, including a custom `statusLine`, do
+not fail installation. `--dry-run` previews refusals without writing.
+
 Everything that will be overwritten is backed up first to `~/.claude/backups/install_<timestamp>/`.
 Receipt schema v2 records the before and after hash of every file created or
 changed, including `settings.json`, the intent mode, the installed-file ledger and the
