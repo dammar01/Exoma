@@ -955,7 +955,7 @@ def _test_bundle_layout_and_agy_agent() -> None:
             installed = targets[0][1]
             installed.parent.mkdir(parents=True, exist_ok=True)
             installed.write_text(text, encoding="utf-8")
-            stale.write_ledger(targets, True)
+            stale.write_ledger(targets, base.Plan(), True, home / "backup-ledger")
             known = stale.previously_installed()
             assert_true(str(installed) in known and all(home in Path(d).parents for d in known),
                         f"the ledger records the agent file, and only temp-home files: {sorted(known)}")

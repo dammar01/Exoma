@@ -30,6 +30,7 @@ from exoma.installer.base import (
     _record,
     _resolve_in_json,
     _resolve_placeholders,
+    _write_generated,
 )
 
 # A script path inside a command: quoted (the shape every shipped command uses) or a bare
@@ -230,7 +231,7 @@ def _merge_env(current: dict, template: dict, plan: Plan) -> tuple[dict | None, 
     return {**cur_env, **{k: tmpl_env[k] for k in missing}}, missing
 
 
-def _pin_python(settings_dest: Path, plan: Plan, apply: bool) -> None:
+def _pin_python(settings_dest: Path, plan: Plan, apply: bool, backup_root: Path) -> None:
     """Write hooks/python.path beside the settings.json being installed (~/.claude/hooks on
     a real install): the interpreter this install runs under.
 
@@ -243,13 +244,8 @@ def _pin_python(settings_dest: Path, plan: Plan, apply: bool) -> None:
     """
     dest = settings_dest.parent / "hooks" / osutil.PINNED_PYTHON_FILE
     value = Path(sys.executable).as_posix()
-    if dest.is_file() and _read_text_lenient(dest).strip() == value:
-        plan.add("unchanged", dest)
-        return
-    plan.add("replace" if dest.exists() else "create", dest, value)
-    if apply:
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        dest.write_text(value + "\n", encoding="utf-8", newline="\n")
+    # Not a shipped hook: stale pruning and uninstall must leave the runner pin alone.
+    _write_generated(dest, f"{CLAUDE_HOST}/{dest.name}", value + "\n", plan, apply, backup_root, detail=value)
 
 
 def _drop_retired_hooks(hooks: dict, retired: set[str]) -> tuple[dict, int]:
@@ -355,7 +351,7 @@ def _install_settings(
     runs_launchers = _HOOK_BASH in json.dumps(template)
     template = _render_hook_commands(template)
     if runs_launchers:
-        _pin_python(dest, plan, apply)
+        _pin_python(dest, plan, apply, backup_root)
         if _git_bash_env():
             template["env"] = {**(template.get("env") or {}), **_git_bash_env()}
     # `only_command` does not change the hooks: intent-gate-set stays registered in either

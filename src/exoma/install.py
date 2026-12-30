@@ -965,7 +965,7 @@ def main() -> int:
     settings_src = DIST_CONFIG / CLAUDE_SETTINGS
     if "claude" not in hosts:
         # The generated .workflow scripts still run the pinned interpreter.
-        _pin_python(HOME / ".claude" / "settings.json", plan, apply)
+        _pin_python(HOME / ".claude" / "settings.json", plan, apply, backup_root)
     elif settings_src.exists():
         _install_settings(
             settings_src,
@@ -1037,7 +1037,7 @@ def main() -> int:
         codex_auto_review_context=plan.codex_auto_review_context,
         codex_auto_review_context_opt_out=codex_opt_out,
     )
-    _write_ledger(targets, apply)
+    _write_ledger(targets, plan, apply, backup_root)
 
     # The last write marks the receipt complete; every earlier one left it `complete:
     # false`, which is what an interrupted install leaves behind.

@@ -603,12 +603,63 @@ rb._run_rollback(None, True)
     assert restored.read_text() == "installed content" and created.exists()
 
 
+def _check_generated_rollback(root: Path) -> None:
+    from exoma.installer import base, stale
+
+    for existing in (False, True):
+        home = root / f"generated-{existing}"
+        claude = home / ".claude"
+        pin = claude / "hooks" / "python.path"
+        ledger = claude / ".workflow-installed.json"
+        mode = claude / ".workflow-install-mode.json"
+        backup = claude / "backups" / "install_20260101_000000"
+        original = {pin: b"old-python\r\n", ledger: b'{"files":{}}\r\n', mode: b'{}\r\n'}
+        if existing:
+            pin.parent.mkdir(parents=True)
+            for path, data in original.items():
+                path.write_bytes(data)
+        with patch.object(stale, "LEDGER", ledger), patch.object(rollback_mod, "HOME", home), \
+                patch.object(rollback_mod, "_MODE_FILE", mode):
+            def install():
+                plan = Plan()
+                settings_mod._pin_python(claude / "settings.json", plan, True, backup)
+                stale.write_ledger([], plan, True, backup)
+                rollback_mod._store_install_mode(False, ("claude",), False, [], False, plan, True, backup)
+
+            base._reset_receipt()
+            try:
+                base._begin_receipt(backup / "install_receipt.json", {})
+                install()
+                base._flush_receipt(complete=True)
+                base._reset_receipt()
+                install()
+                assert_true(not base._RECEIPT, "unchanged generated files leave no new receipt")
+                installed = {p: p.read_bytes() for p in original}
+                windows_mode = installed[mode].replace(b"\n", b"\r\n")
+                mode.write_bytes(windows_mode)
+                install()
+                assert_true(not base._RECEIPT and mode.read_bytes() == windows_mode,
+                            "a Windows mode file stays byte-identical on reinstall")
+                mode.write_bytes(installed[mode])
+                ledger.write_bytes(b"edited")
+                assert_true(_run_quiet(None, True)[0] == 2 and pin.read_bytes() == installed[pin],
+                            "a ledger edit stops the entire rollback before touching the pin")
+                ledger.write_bytes(installed[ledger])
+                assert_true(_run_quiet(None, True)[0] == 0, "generated state rolls back together")
+                for path, data in original.items():
+                    assert_true(path.read_bytes() == data if existing else not path.exists(),
+                                f"rollback restores exact prior bytes or removes a new {path.name}")
+            finally:
+                base._reset_receipt()
+
+
 def _test_installer_rollback_receipt() -> None:
     original_home = rollback_mod.HOME
     original_mode_file = rollback_mod._MODE_FILE
     root = Path(tempfile.mkdtemp(prefix="aw-inst-rb-"))
     try:
         _check_rollback_recovery(root)
+        _check_generated_rollback(root)
         # Dry run: report everything, write nothing.
         home, restored, created = _rollback_fixture(root / "dry")
         rollback_mod.HOME = home

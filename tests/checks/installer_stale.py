@@ -126,7 +126,7 @@ def _check_ledger_is_evidence_too() -> None:
     with _sandbox() as (home, _backups):
         skill = home / "skills" / "from-ledger.md"
         skill.write_text("recorded by the ledger\n", encoding="utf-8")
-        stale.write_ledger([(skill, skill, "hosts/claude/skills/from-ledger.md")], True)
+        stale.write_ledger([(skill, skill, "hosts/claude/skills/from-ledger.md")], Plan(), True, _backups)
         assert_true(str(skill) in stale.previously_installed(), "the ledger alone identifies an installed file")
         removable, _ = stale.stale_files(set())
         assert_true([p for p, _ in removable] == [skill], "and makes it removable once no longer shipped")
@@ -140,7 +140,7 @@ def _check_ledger_is_evidence_too() -> None:
                 assert_true(stale.stale_files(set()) == ([], []), "damaged metadata cannot authorize removal")
             assert_true(str(history) in warnings.getvalue() and str(stale.LEDGER) in warnings.getvalue(),
                         "identify both unusable history files")
-            stale.write_ledger([(skill, skill, "hosts/claude/skills/from-ledger.md")], True)
+            stale.write_ledger([(skill, skill, "hosts/claude/skills/from-ledger.md")], Plan(), True, _backups)
 
 
 def _check_legacy_opencode_agents_migrate() -> None:

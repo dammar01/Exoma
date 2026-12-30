@@ -42,6 +42,7 @@ from exoma.installer.base import (
     Plan,
     _backup,
     _file_sha256,
+    _write_generated,
     omp_home,
 )
 
@@ -234,7 +235,7 @@ def prune(
     return removed_stems
 
 
-def write_ledger(targets: list[tuple[Path, Path, str]], apply: bool) -> None:
+def write_ledger(targets: list[tuple[Path, Path, str]], plan: Plan, apply: bool, backup_root: Path) -> None:
     """Record what this install left in place, so the next one can tell ours from yours."""
     if not apply:
         return
@@ -244,11 +245,8 @@ def write_ledger(targets: list[tuple[Path, Path, str]], apply: bool) -> None:
         sha = _file_sha256(dest)
         if sha and key.startswith(prefixes):
             files[str(dest)] = {"key": key, "sha256": sha}
-    from exoma.core.workspace.workspace_paths import atomic_write_text
-
-    atomic_write_text(
-        LEDGER, json.dumps({"schema": _LEDGER_SCHEMA, "files": files}, indent=2) + "\n"
-    )
+    content = json.dumps({"schema": _LEDGER_SCHEMA, "files": files}, indent=2) + "\n"
+    _write_generated(LEDGER, f"{CLAUDE_HOST}/{LEDGER.name}", content, plan, apply, backup_root)
 
 
 def shipped_hook_stems() -> set[str]:

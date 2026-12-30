@@ -454,12 +454,10 @@ def run_uninstall(apply: bool) -> int:
     # the workflow's files from the user's.
     for path, key in ((LEDGER, f"{CLAUDE_HOST}/.workflow-installed.json"), (MODE_FILE, f"{CLAUDE_HOST}/.workflow-install-mode.json")):
         if path == LEDGER and _other_omp_files():
-            pre_sha256 = _file_sha256(path)
-            saved = _backup(path, backup_root, plan, apply, f"uninstall/{key}")
-            plan.add("merge", path, "kept only ownership evidence for other OMP profiles")
             if apply:
-                write_ledger([], True)
-                _record("merge", path, f"uninstall/{key}", saved, pre_sha256)
+                write_ledger([], plan, True, backup_root)
+            else:
+                plan.add("merge", path, "keep only ownership evidence for other OMP profiles")
             continue
         if path == MODE_FILE and rules_left:
             # It is the only record of which Agy rules are Exoma's: kept until they are out.

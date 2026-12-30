@@ -803,6 +803,23 @@ def _backup(
     return target
 
 
+def _write_generated(dest: Path, key: str, content: str, plan: Plan, apply: bool,
+                     backup_root: Path, *, action: str = "", detail: str = "") -> None:
+    """Back up and receipt generated install state, never a newline-only change."""
+    from exoma.core.workspace.workspace_paths import atomic_write_text
+
+    if dest.is_file() and _read_text_lenient(dest) == content:
+        plan.add("unchanged", dest, detail)
+        return
+    before = _file_sha256(dest)
+    saved = _backup(dest, backup_root, plan, apply, key)
+    verb = action or ("replace" if saved else "create")
+    plan.add(verb, dest, detail)
+    if apply:
+        atomic_write_text(dest, content, newline="\n")
+        _record(verb, dest, key, saved, before)
+
+
 def _read_text_lenient(path: Path) -> str:
     """Read a possibly non-UTF-8 dest file without crashing.
 

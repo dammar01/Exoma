@@ -496,7 +496,10 @@ What an install does:
 
 Everything that will be overwritten is backed up first to `~/.claude/backups/install_<timestamp>/`.
 Receipt schema v2 records the before and after hash of every file created or
-changed, including `settings.json` and the intent mode file. Rollback validates every
+changed, including `settings.json`, the intent mode, the installed-file ledger and the
+interpreter pin (`hooks/python.path`). Rollback restores their previous bytes or removes
+files created by that install. Uninstall keeps the pin for existing project runners.
+Unchanged generated files do not create rollback entries. Rollback validates every
 destination and backup before writing anything; a single change after installation makes
 rollback stop with a conflict, rather than overwriting user edits or doing a partial rollback.
 When host and provider blocks share an instruction file, rollback checks each intermediate

@@ -24,10 +24,9 @@ from exoma.installer.base import (
     codex_hooks_state,
     Plan,
     _RECEIPT_SCHEMA_VERSION,
-    _backup,
     _file_sha256,
-    _record,
     _save_displaced_conflict,
+    _write_generated,
 )
 
 _MODE_FILE = HOME / ".claude" / ".workflow-install-mode.json"
@@ -149,27 +148,8 @@ def _store_install_mode(
         f"hosts: {', '.join(hosts)}"
         + (f"; agy permissions: {'on' if agy_permissions else 'off'}" if "agy" in hosts else "")
     )
-    if _MODE_FILE.is_file() and _MODE_FILE.read_bytes() == content.encode("utf-8"):
-        plan.add("unchanged", _MODE_FILE, detail)
-        return
-
-    pre_sha256 = _file_sha256(_MODE_FILE)
-    saved = (
-        _backup(
-            _MODE_FILE,
-            backup_root,
-            plan,
-            apply,
-            f"{CLAUDE_HOST}/workflow-install-mode.json",
-        )
-        if _MODE_FILE.exists()
-        else None
-    )
-    plan.add("mode", _MODE_FILE, detail)
-    if apply:
-        _MODE_FILE.parent.mkdir(parents=True, exist_ok=True)
-        _MODE_FILE.write_text(content, encoding="utf-8")
-        _record("mode", _MODE_FILE, f"{CLAUDE_HOST}/workflow-install-mode.json", saved, pre_sha256)
+    _write_generated(_MODE_FILE, f"{CLAUDE_HOST}/workflow-install-mode.json", content, plan, apply,
+                     backup_root, action="mode", detail=detail)
 
 
 def _backup_dirs() -> list[Path]:
