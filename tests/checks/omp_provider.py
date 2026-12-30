@@ -191,12 +191,42 @@ def _test_omp_provider():
         assert_true(listing.call_args.args == ("omp", ["models", "--json", "--no-extensions"]), "catalog cannot load providers unavailable to delegated session")
         with patch.object(model_catalog, "_run_list", return_value='{"models":null}'):
             assert_true(model_catalog._read_omp() == [], "a malformed catalog still allows manual model selection")
-        with patch.object(model_catalog, "_live", return_value=(entries, "live")):
-            applied = provider_select.run(Path(tmp), "omp|" + model + "|high")
-        config = json.loads((Path(tmp) / ".workflow" / "second_agent.json").read_text(encoding="utf-8"))
-        assert_true(applied["ok"] and config["provider"] == "omp" and config["effort"] == "high"
-                    and config["provider_agent"] is None, "OMP provider picker writes coherent selection")
         path = Path(tmp) / ".workflow" / "second_agent.json"
+        rows["models"].append({"selector": "example/light", "thinking": ["low"]})
+        with patch.dict(os.environ, OMP_PROFILE="first", PI_CONFIG_DIR=tmp, PI_CODING_AGENT_DIR=tmp,
+                        EXOMA_MODEL_CATALOG="live"), \
+                patch.object(model_catalog, "LIVE_ENABLED", True), \
+                patch.object(model_catalog, "CACHE_PATH", Path(tmp) / "catalog.json"), \
+                patch.object(model_catalog, "_run_list", return_value=json.dumps(rows)) as listing:
+            applied = provider_select.run(Path(tmp), "omp|" + model + "|high")
+            config = json.loads(path.read_text(encoding="utf-8"))
+            assert_true(applied["ok"] and config["provider"] == "omp" and config["effort"] == "high"
+                        and config["provider_agent"] is None, "OMP provider picker writes coherent selection")
+            before = path.read_bytes()
+            for route in ("example/plain", "example/light"):
+                refused = provider_select.run(Path(tmp), f"omp|{model}|high|explore={route}")
+                assert_true(not refused["ok"] and "routes.explore" in refused["content"] and route in refused["content"]
+                            and path.read_bytes() == before, "an incompatible OMP route cannot overwrite the selection")
+
+            listing.return_value = json.dumps({"models": [{"selector": model, "thinking": ["low"]}]})
+            with patch.dict(os.environ, OMP_PROFILE="second"):
+                refused = provider_select.run(Path(tmp), f"omp|{model}|high")
+                assert_true(not refused["ok"] and path.read_bytes() == before,
+                            "switching OMP profiles rechecks the same selector's thinking levels")
+            with patch.dict(os.environ, PI_CONFIG_DIR=str(Path(tmp) / "other")):
+                assert_true(model_catalog.catalog("omp")["source"] == "live", "a new OMP config has its own catalog")
+            os.environ["PI_CODING_AGENT_DIR"] = str(Path(tmp) / "alternate")
+            assert_true(model_catalog.catalog("omp")["source"] == "cache",
+                        "a named profile ignores agent overrides and reuses its own catalog")
+            mixed = provider_select.run(Path(tmp), f"omp|{model}|low|explore=example/light,plan=example/manual,verify=")
+            routes = json.loads(path.read_text(encoding="utf-8"))["routes"]
+            assert_true(mixed["ok"] and routes["explore"]["model"] == "example/light"
+                        and routes["plan"]["model"] == "example/manual" and routes["verify"]["model"] is None,
+                        "compatible, unlisted and cleared OMP route models remain selectable")
+            os.environ["OMP_PROFILE"] = "default"
+            model_catalog.catalog("omp")
+            os.environ["PI_CODING_AGENT_DIR"] = tmp
+            assert_true(model_catalog.catalog("omp")["source"] == "live", "default-profile agent overrides isolate catalogs")
         before = path.read_bytes()
         with patch.object(model_catalog, "LIVE_ENABLED", False):
             for payload in ("omp", "omp|   |high", "omp||low|explore=example/model"):

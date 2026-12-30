@@ -1762,6 +1762,9 @@ levels are `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`, and `auto`
 restricted by the model's live catalog entry when available. `OMP_COMMAND` or
 `provider_command` can name an OMP executable; on Windows it must be native `omp.exe`,
 not a `.cmd` or `.bat` shim.
+When both are available, the installer, doctor, discovery and delegation prefer the native
+executable. OMP model lists are cached separately per active agent directory. A listed
+route override must also support the selected thinking level.
 
 Every OMP call disables extensions, skills, rules, ambient context files, LSP, PTY,
 title generation and prewalk (`--no-extensions --no-skills --no-rules --no-context-files

@@ -283,11 +283,18 @@ def set_registry_user_env(name: str, value: str) -> str | None:
     return None
 
 
-def resolve_exe(name: str) -> str:
-    """Resolve an executable, honoring the Windows `.cmd` shim."""
+def _which_exe(name: str) -> str | None:
     if not IS_WINDOWS or os.path.splitext(name)[1]:
-        return shutil.which(name) or name
-    return shutil.which(f"{name}.cmd") or shutil.which(name) or name
+        return shutil.which(name)
+    # OMP needs a native executable for its multiline contract, unlike npm providers.
+    if os.path.basename(name).lower() == "omp":
+        return shutil.which(f"{name}.exe") or shutil.which(name)
+    return shutil.which(f"{name}.cmd") or shutil.which(name)
+
+
+def resolve_exe(name: str) -> str:
+    """Resolve an executable, honoring the provider's Windows shim policy."""
+    return _which_exe(name) or name
 
 
 def provider_callable(command_name: str) -> tuple[bool, str]:
@@ -302,7 +309,9 @@ def provider_callable(command_name: str) -> tuple[bool, str]:
     `adapters.install.opencode_install` meant core/ reached into one provider's module to test
     every provider's binary.
     """
-    resolved = shutil.which(f"{command_name}.cmd") or shutil.which(command_name)
+    resolved = _which_exe(command_name)
+    if IS_WINDOWS and resolved and Path(resolved).name.lower() in ("omp.cmd", "omp.bat"):
+        return False, "OMP requires native omp.exe, not a command shim"
     if resolved:
         return True, resolved
     return False, f"{command_name} not found in PATH"

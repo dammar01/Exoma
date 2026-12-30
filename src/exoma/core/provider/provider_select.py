@@ -355,9 +355,14 @@ def _apply(project_root: Path, payload: str) -> dict:
                 )
             route_models[name] = model_catalog.compose_model_id(route_model, variant_effort)
             continue
-        # Same standard the default model is held to: the shortlist is a menu, so an
-        # off-menu pin is reported and kept. Effort is global (`Router._effort_for`), so
-        # there is nothing per-route to check it against.
+        # OMP's live-only models are unknown to Router._effort_for, so each route
+        # receives the selected --thinking level unchanged.
+        if provider == "omp" and effort and route_entry and effort not in route_entry["efforts"]:
+            return _refuse(
+                f"routes.{name}: {effort!r} is not accepted by {route_model}",
+                next_action=f"Choose a route model that accepts {effort!r}, or omit the effort.",
+            )
+        # As for the default model, keep off-menu pins.
         if route_entry is None and has_menu:
             warnings.append(
                 f"routes.{name}: {route_model!r} is not in the catalog for {provider}"

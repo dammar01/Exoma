@@ -395,7 +395,12 @@ def _cache_path() -> Path | None:
 
 
 def _cache_key(provider: str) -> str:
-    return f"{provider}|{provider_command_default(provider, os.getenv)}"
+    key = f"{provider}|{provider_command_default(provider, os.getenv)}"
+    if provider == "omp":
+        from exoma.installer.base import omp_home
+
+        key += "|" + os.path.normcase(omp_home(osutil.agent_home()))
+    return key
 
 
 def _cache_lookup(provider: str) -> list[dict] | None:
@@ -404,7 +409,11 @@ def _cache_lookup(provider: str) -> list[dict] | None:
     path = _cache_path()
     if path is None:
         return None
-    entry = (_read_json(path) or {}).get(_cache_key(provider))
+    try:
+        key = _cache_key(provider)
+    except ValueError:  # An invalid OMP_PROFILE has no cache identity.
+        return None
+    entry = (_read_json(path) or {}).get(key)
     if not isinstance(entry, dict):
         return None
     read_at = entry.get("read_at")

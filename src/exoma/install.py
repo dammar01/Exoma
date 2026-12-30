@@ -29,7 +29,6 @@ import argparse
 import json
 import os
 import re
-import shutil
 import sys
 
 # Before any import that the newer syntax would break: the oldest supported Python is
@@ -297,7 +296,8 @@ def _prompt_second_agent(
     print(f"  Which second agent should {who} use? ({current})")
     for index, name in enumerate(providers, start=1):
         command = provider_command_default(name, os.getenv)
-        notes = ["on PATH" if shutil.which(command) else f"{command} not on PATH"]
+        available, detail = osutil.provider_callable(command)
+        notes = ["on PATH" if available else detail]
         if provider_boundary(name)["reads"] == "unbounded":
             notes.append("no enforced read boundary — trusted provider")
         print(f"    {index}) {name:<10} ({'; '.join(notes)})")
