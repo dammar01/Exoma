@@ -74,11 +74,13 @@ def _migrated_hosts() -> tuple[str, ...] | None:
     # still Exoma's, and this install repairs it rather than withdrawing the host.
     if codex_current and codex_hook_events_present(codex_current.get("hooks"), launchable=False):
         hosts += ("codex",)
-    from exoma.installer.base import opencode_home
+    from exoma.installer.base import opencode_home, omp_home
 
-    # OpenCode's only registration is the plugin file itself.
+    # OpenCode's only registration is the plugin file; omp's is its native extension.
     if (opencode_home() / "plugins" / "exoma.js").is_file():
         hosts += ("opencode",)
+    if (omp_home() / "extensions" / "exoma.js").is_file():
+        hosts += ("omp",)
     return hosts
 
 

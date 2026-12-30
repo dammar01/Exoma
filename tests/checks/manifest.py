@@ -250,7 +250,7 @@ def _test_doctor_agrees_with_install_check() -> None:
         from unittest.mock import patch
         from exoma.config.providers import PROVIDER_BUNDLES
         from exoma.config.verification_policy import render_verification_routing
-        from exoma.installer.base import HOSTS, MARKERS
+        from exoma.installer.base import MARKERS
 
         shipped_entries = {item["path"]: item for item in json.loads(
             (REPO_ROOT / "src" / "exoma" / "_bundle" / "manifest.json").read_text(encoding="utf-8")
@@ -274,7 +274,9 @@ def _test_doctor_agrees_with_install_check() -> None:
                 }), encoding="utf-8")
                 with (
                     patch("exoma.core.audit.bundle_integrity._installed_intent_mode", return_value=only_command),
-                    patch("exoma.core.audit.bundle_integrity._installed_hosts", return_value=set(HOSTS)),
+                    # This manifest installs just one instruction file, not every host's rendered copies.
+                    patch("exoma.core.audit.bundle_integrity._installed_hosts",
+                          return_value={rel.split("/")[1]} if rel.startswith("hosts/") else {"claude"}),
                     patch("exoma.core.audit.bundle_integrity._agy_refusal", return_value=None),
                 ):
                     result = _bundle_integrity(dist, manifest, project)

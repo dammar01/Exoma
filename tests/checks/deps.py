@@ -63,6 +63,7 @@ _HOOK_SIBLINGS = {
         "src/exoma/_bundle/config/hosts/claude/hooks/",
         "src/exoma/_bundle/config/hosts/codex/",
         "src/exoma/_bundle/config/hosts/opencode/",
+        "src/exoma/_bundle/config/hosts/omp/",
     ),
 }
 

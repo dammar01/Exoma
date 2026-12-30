@@ -156,6 +156,13 @@ def _is_registered_session(project_root: Path, session_id: str) -> bool:
         Path.home() / ".config" / "opencode" / "exoma" / "sessions",
         Path.home() / ".gemini" / "antigravity-cli" / "exoma" / "sessions",
     )
+    if session_id.startswith("main_omp_"):
+        from exoma.installer.base import omp_home
+
+        try:
+            binding_dirs = (omp_home() / "exoma" / "sessions", *binding_dirs)
+        except ValueError:
+            pass
     for directory in binding_dirs:
         try:
             if not directory.is_dir():
@@ -169,7 +176,7 @@ def _is_registered_session(project_root: Path, session_id: str) -> bool:
             except (OSError, ValueError):
                 continue
             if isinstance(data, dict) and data.get("main_session_id") == session_id:
-                return True
+                return data.get("host") != "omp" or data.get("cwd") == str(project_root.resolve())
     for reg_path in (home / ".claude" / "session_registry.json", Path.home() / ".claude" / "session_registry.json"):
         try:
             if not reg_path.is_file():

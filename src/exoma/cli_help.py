@@ -11,9 +11,8 @@ from collections.abc import Iterable, Sequence
 from difflib import get_close_matches
 from textwrap import fill
 
+from exoma.config.hosts import HOSTS
 from exoma.config.settings import DEFAULT_JOB_POLL_INTERVAL_SECONDS, DEFAULT_JOB_POLL_TIMEOUT_SECONDS
-
-_HOSTS = ("claude", "agy", "codex", "opencode")
 
 # Option name -> (short alias, add_argument keywords), in the order help lists them.
 _OPTIONS: dict[str, tuple[str | None, dict]] = {
@@ -35,10 +34,10 @@ _OPTIONS: dict[str, tuple[str | None, dict]] = {
                             "help": "max seconds to wait in await mode; 0 means wait forever"}),
     "pretty": (None, {"action": "store_true", "help": "pretty print output"}),
     "delegation-request": (None, {"help": "bind an await to a selected delegation generation"}),
-    "main-host": (None, {"choices": _HOSTS, "default": None,
+    "main-host": (None, {"choices": HOSTS, "default": None,
                          "help": "presentation host for first-party guidance only; does not select a provider "
                                  "or grant permission"}),
-    "host": (None, {"choices": _HOSTS, "default": None,
+    "host": (None, {"choices": HOSTS, "default": None,
                     "help": "the main-agent host running init, which picks that host's provider "
                             "seed (second_agent.seed.<host>.json) for the new project"}),
 }
