@@ -3146,7 +3146,8 @@ directories, and runs `exoma --version`, `exoma install claude --no-input`, `exo
 and the generated `inspect.sh`. A second clean venv installs the sdist and checks import,
 bundle presence and version. Only Ubuntu with uv uploads `dist/` as the publish artifact.
 These smoke checks do not run the full source suite against installed artifacts or invoke
-real provider CLIs. `ci.yml` also accepts `workflow_call`.
+real provider CLIs. The native update gate pins the pipx version in its pipx cells.
+`ci.yml` also accepts `workflow_call`.
 
 The native self-update handoff gate rejects `cleanup_pending` immediately with diagnostic
 state and bounded operation-log tails; it does not treat uncertain cleanup as completion.

@@ -158,7 +158,7 @@ jobs:
 
       - name: Install pipx for its native update gate
         if: matrix.manager == 'pipx'
-        run: uv tool install pipx
+        run: uv tool install pipx==1.19.3
 
       - name: Let pipx trust the hosted interpreter
         # pipx 1.19.3 refuses an environment whose interpreter path has a directory owned
