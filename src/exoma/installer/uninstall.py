@@ -486,8 +486,8 @@ def run_uninstall(apply: bool) -> int:
     for warning in plan.warnings:
         print(f"    ! {warning}")
     print()
-    if apply:
-        print("  undo with: exoma install --rollback --apply")
-    else:
+    if not apply:
         print("  DRY RUN — nothing was written. Re-run with --apply to uninstall.")
+    elif _RECEIPT:
+        print(f"  undo with: exoma install --rollback {backup_root.name} --apply")
     return 1 if plan.codex_policy_problem else 0

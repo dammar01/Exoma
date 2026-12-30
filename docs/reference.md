@@ -767,7 +767,7 @@ left alone at uninstall.
 
 Not touched: the seeds `second_agent.seed.<host>.json` (and a 0.x `second_agent.seed.json`) and
 `.workflow/` in each project. All changes go through the same backup + receipt as install,
-so `exoma install --rollback --apply` undoes an uninstall.
+so `exoma install --rollback <ID> --apply` undoes the uninstall identified by its receipt.
 
 ### Intent mode
 
