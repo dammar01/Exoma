@@ -2291,6 +2291,10 @@ So `auto_verify_after_execute: false` does not turn off `/.verify`; it only prev
   still matches the snapshot), then output is collected for at most 5 s; a boolean
   timeout value is ignored (default 900). Second-agent verification always reads and traces;
   it never runs test runners, including when the allowlist is empty or E2E evidence is supplied.
+  For `test` and delegated verification, the runner drains both output streams even when
+  verbose. Above 512 KiB per stream it keeps the beginning and end, drops lines crossing
+  the cut, and flags the diagnostic as truncated. Redaction precedes the 256 KiB log
+  limit and the display-tail limit. A truncated log cannot prove a case marker.
   The runtime owns test execution. An empty allowlist produces a doctor warning
   (`checks.verify_test_commands: empty`); it does not alone prevent a review-based `pass`.
   An explicit request with `commands: []` and a one-line reason records "no test requested",

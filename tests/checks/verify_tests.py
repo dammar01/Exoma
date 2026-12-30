@@ -74,6 +74,7 @@ def _test_verify_runtime_tests() -> None:
     _check_selection_roundtrip()
     _check_first_run_diagnostics()
     _check_diagnostic_limits_and_errors()
+    _check_verbose_test_output()
     _check_diagnostic_session_isolation()
     _check_unbound_outcomes_name_their_reason()
     _check_green_run_passes_and_consumes_request()
@@ -256,6 +257,30 @@ def _check_first_run_diagnostics() -> None:
                     "diagnostics are recovered from the single original execution")
     finally:
         shutil.rmtree(root, ignore_errors=True)
+
+
+def _check_verbose_test_output() -> None:
+    """Drain both pipes; neither end of a split credential belongs in the log or tail."""
+    python = f'"{sys.executable}"'
+    with _scratch_workspace([python]) as root:
+        length = 8 * verify_tests.OUTPUT_LOG_BYTES
+        (root / "verbose.py").write_text(
+            "import sys\n"
+            "for stream, sep in ((sys.stdout, b'\\n'), (sys.stderr, b'\\r')):\n"
+            f"    stream.buffer.write(b'EARLY' + sep + b'sk-' + b'B' * {length} + sep + b'sk-' + b'C' * 30 + sep + b'LATE\\r\\n')\n"
+            "sys.exit(7)\n", encoding="utf-8",
+        )
+        out = verify_tests.run_tests(root, {"commands": [f"{python} verbose.py"]}, session_id="s1")[0]
+        assert_true(out.get("exit_code") == 7 and out["tail"].endswith("LATE"),
+                    "a verbose runner exits with its real code and final diagnostic")
+        saved = json.loads(Path(out["log_ref"]).read_text(encoding="utf-8"))
+        for name in ("stdout", "stderr"):
+            info = saved["output"][name]
+            assert_true(info["truncated"] and info["capture_omitted_bytes"] == length + 4
+                        and info["captured_bytes"] < 128 and saved[name].startswith("EARLY\n")
+                        and saved[name].endswith("LATE\n") and info["redactions"]
+                        and all(s not in saved[name] + out["tail"] for s in ("B" * 10, "C" * 10)),
+                        f"{name}: raw gap measured separately, cut line omitted and complete key redacted")
 
 
 def _check_diagnostic_limits_and_errors() -> None:

@@ -1026,8 +1026,8 @@ def _check_ambiguous_case_and_assertion_controls():
                        {"commands": [COMMAND], "selection": selection, "selection_input": p4_1["selection_input"]})
             cli.EXECUTOR.adapter.report = REVIEW.format(verdict="DONE", finding="none")
             orig_store = verify_tests._store_output
-            def fail_store(proj, sid, outcome, stdout, stderr):
-                orig_store(proj, sid, outcome, stdout, stderr)
+            def fail_store(proj, sid, outcome, stdout, stderr, drain_status):
+                orig_store(proj, sid, outcome, stdout, stderr, drain_status)
                 outcome.pop("log_ref", None)
                 outcome["log_error"] = "diagnostic artifact not stored (OSError)"
             with patch.object(verify_tests, "_store_output", side_effect=fail_store):

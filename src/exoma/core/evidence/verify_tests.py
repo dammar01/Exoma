@@ -470,10 +470,10 @@ def _beat(on_progress, started: float, **fields) -> None:
         pass
 
 
-def _store_output(project_root, session_id, outcome: dict, stdout, stderr) -> None:
+def _store_output(project_root, session_id, outcome: dict, stdout, stderr, drain_status: dict) -> None:
     """Keep first-run diagnostics with credential-shape redaction and unique filenames.
 
-    Capture is owned by run_bounded; this bounds retained UTF-8 payload, not process memory.
+    The pipe limit is on raw bytes; this separate limit is on retained redacted UTF-8.
     No retrieval command accepts paths: callers read the returned artifact directly.
     """
     streams, metadata = {}, {}
@@ -491,13 +491,16 @@ def _store_output(project_root, session_id, outcome: dict, stdout, stderr) -> No
             "omitted_bytes": len(encoded) - size, "truncated": size < len(encoded),
             "redactions": hits,
         }
+        dropped = drain_status.get(name + "_omitted_bytes", 0)
+        if dropped:
+            metadata[name].update(capture_omitted_bytes=dropped, truncated=True)
     outcome["log_output"] = metadata
 
     def unavailable(message):
         outcome["log_error"] = message
         for stream in metadata.values():
             stream.update(stored_bytes=0, omitted_bytes=stream["redacted_bytes"],
-                          truncated=bool(stream["redacted_bytes"]))
+                          truncated=stream["truncated"] or bool(stream["redacted_bytes"]))
 
     if not session_id:
         unavailable("session unavailable; diagnostic artifact not stored")
@@ -630,6 +633,7 @@ def run_tests(
                 on_tick=lambda _elapsed: _beat(on_progress, run_started, **progress),
                 tick_seconds=HEARTBEAT_SECONDS,
                 drain_status=drain_status,
+                capture_limit=2 * OUTPUT_LOG_BYTES,
             )
             if code is None:
                 outcome = {"command": command, "status": "timeout", "detail": f"over {timeout} s"}
@@ -641,7 +645,7 @@ def run_tests(
         if drain_status.get("pipe_incomplete"):
             outcome["pipe_incomplete"] = True
         outcome["seconds"] = round(time.monotonic() - started, 1)
-        _store_output(project_root, session_id, outcome, stdout, stderr)
+        _store_output(project_root, session_id, outcome, stdout, stderr, drain_status)
         if marker is not None:
             error = _settle_verify_check(project_root, session_id, marker, outcome)
             if error:

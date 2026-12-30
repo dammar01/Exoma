@@ -3,6 +3,7 @@
 Windows + macOS + Linux. Stdlib only (no psutil).
 """
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -857,10 +858,38 @@ def _kill_leftovers(proc: "subprocess.Popen", job: _WinJob, descendants=None) ->
         pass
 
 
-def _pipe_reader(stream, chunks: list[bytes]):
-    """Drain `stream` into `chunks` on a daemon thread, so a full pipe never blocks the
-    child and a pipe held open by an orphan never blocks the caller. Bytes, read as they
-    arrive (`read1`), so output already written is kept even when the reader is given up."""
+class _PipeCapture:
+    """Keep both ends of a verbose stream without ever blocking the writer."""
+
+    def __init__(self, limit: int | None):
+        self.limit = limit
+        self.data = bytearray()
+        self.dropped = 0
+
+    def append(self, chunk: bytes) -> None:
+        self.data.extend(chunk)
+        # Compact in blocks even when the child writes one byte at a time.
+        if self.limit is not None and len(self.data) > self.limit + 65536:
+            self.dropped += len(self.data) - self.limit
+            del self.data[self.limit // 2:len(self.data) - (self.limit + 1) // 2]
+
+    def text(self, name: str, status: dict | None) -> str:
+        data = self.data
+        if self.limit is not None and (self.dropped or len(data) > self.limit):
+            # Never present an orphaned token suffix to the redactor as a clean line.
+            half = self.limit // 2
+            end = max(data.rfind(b"\n", 0, half), data.rfind(b"\r", 0, half)) + 1
+            boundary = re.compile(rb"\r\n?|\n").search(data, len(data) - (self.limit - half))
+            start = boundary.end() if boundary else len(data)
+            if status is not None:
+                status[name + "_omitted_bytes"] = self.dropped + start - end
+            data = data[:end] + b"[... output omitted ...]\n" + data[start:]
+        decoded = data.decode("utf-8", errors="replace")
+        return decoded.replace("\r\n", "\n").replace("\r", "\n")
+
+
+def _pipe_reader(stream, chunks: _PipeCapture):
+    """Drain on a daemon thread so an orphan holding a pipe cannot block the caller."""
     import threading
 
     def read() -> None:
@@ -926,6 +955,7 @@ def run_bounded(
     inherit_output: bool = False,
     env: dict[str, str] | None = None,
     drain_status: dict | None = None,
+    capture_limit: int | None = None,
 ) -> tuple[int | None, str, str]:
     """Run `args` to completion or `timeout`; (returncode, stdout, stderr). None = timed out.
 
@@ -944,6 +974,9 @@ def run_bounded(
     `on_tick(elapsed_seconds)`, when given, is called about every `tick_seconds` while the
     child runs, so a caller can keep a heartbeat alive; an exception from it is ignored.
 
+    `capture_limit` bounds each stream before decoding; omitted raw byte counts are
+    reported in `drain_status` as stdout_omitted_bytes and stderr_omitted_bytes.
+
     With `inherit_output=True`, stdout/stderr go directly to the caller's handles. No
     pipes are captured or drained, and the returned output strings are empty. Deadline,
     heartbeat and process-tree cleanup still apply. Cleanup can outlast the deadline.
@@ -961,16 +994,12 @@ def run_bounded(
     )
     job = _WinJob(proc)
     descendants = _WindowsDescendants(proc) if IS_WINDOWS and not job.handle else None
-    out_chunks: list[bytes] = []
-    err_chunks: list[bytes] = []
-
-    def text(chunks: list[bytes]) -> str:  # what text=True gave: utf-8, universal newlines
-        decoded = b"".join(list(chunks)).decode("utf-8", errors="replace")
-        return decoded.replace("\r\n", "\n").replace("\r", "\n")
+    stdout = _PipeCapture(capture_limit)
+    stderr = _PipeCapture(capture_limit)
 
     try:
         readers = [] if inherit_output else [
-            _pipe_reader(proc.stdout, out_chunks), _pipe_reader(proc.stderr, err_chunks)
+            _pipe_reader(proc.stdout, stdout), _pipe_reader(proc.stderr, stderr)
         ]
         started = time.monotonic()
         deadline = started + timeout
@@ -1005,8 +1034,7 @@ def run_bounded(
                 descendants.terminate()
             if not _join_readers(readers, drain_seconds) and drain_status is not None:
                 drain_status["pipe_incomplete"] = True
-            return None, text(out_chunks), text(err_chunks)
-        if inherit_output:
+        elif inherit_output:
             # No pipes to drain, but an exited child may still have live descendants.
             _kill_leftovers(proc, job, descendants)
         elif not _join_readers(readers, drain_seconds):
@@ -1015,7 +1043,8 @@ def run_bounded(
             _kill_leftovers(proc, job, descendants)
             if not _join_readers(readers, drain_seconds) and drain_status is not None:
                 drain_status["pipe_incomplete"] = True
-        return proc.returncode, text(out_chunks), text(err_chunks)
+        return (None if timed_out else proc.returncode,
+                stdout.text("stdout", drain_status), stderr.text("stderr", drain_status))
     except BaseException:
         if descendants is not None:
             descendants.sample()

@@ -352,6 +352,12 @@ both ledger-writing paths retain it with exit/status and `log_output`. Reused pa
 their earlier reference, not a new log. Existing ledger rows without diagnostics remain
 valid for reuse under the existing identity rules.
 
+The runner drains both pipes. Above 512 KiB of raw input per stream it keeps up to
+256 KiB at either end, omitting lines split by the gap before decoding. A visible
+omission marker separates the windows. `capture_omitted_bytes` counts raw bytes dropped
+at this step when present, independently of `omitted_bytes` at the storage step.
+Either omission sets `truncated`; a clipped log is not complete evidence for a case.
+
 Each stream is redacted with the existing credential-shape rules **before** persistence
 or tail slicing, then retains its first 256 KiB of UTF-8 payload. `log_output.stdout` and
 `.stderr` report captured/redacted/stored/omitted byte counts, truncation and redaction
@@ -360,7 +366,7 @@ newline-normalized capture, not original wire bytes; redaction is heuristic, not
 guarantee that arbitrary sensitive text is recognized. Display tails remain short and
 can contain later output omitted by the artifact cap. Timeout artifacts retain whatever
 partial output the process runner returned; this is not a guarantee of complete pipe
-drainage. This retention cap does not bound the existing process runner's memory capture.
+drainage. The capture limit applies to runtime test commands, not other subprocess callers.
 
 Artifacts have unique exclusive filenames, are not overwritten by concurrent runs, and
 new files request owner-only permissions on POSIX; effective permissions depend on the
