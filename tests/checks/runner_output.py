@@ -426,35 +426,56 @@ def _check_main_names_the_run_log_on_failure() -> None:
     )
 
 
-def _check_keep_going_stops_on_interrupt() -> None:
-    """--keep-going continues past a failure and past a suite that calls sys.exit, but
-    Ctrl+C ends the run; the summary still lists what failed."""
+def _check_attempted_suites() -> None:
+    """The summary and the quality record cover exactly the calls made, including Ctrl+C."""
+    import tempfile
+
+    from exoma.core.evidence.contracts import QUALITY_STREAM_NAME
+    from exoma.core.workspace.workspace_paths import data_dir
+
     ran: list[str] = []
 
     def _fixture_interrupt() -> None:
+        ran.append("fx-interrupt")
         raise KeyboardInterrupt
 
     def _fixture_exit() -> None:
+        ran.append("fx-exit")
         raise SystemExit(3)
 
     def _fixture_after() -> None:
-        ran.append("after")
+        ran.append("fx-after")
 
     suites = {
         "fx-exit": (_fixture_exit, "fixture"),
         "fx-interrupt": (_fixture_interrupt, "fixture"),
         "fx-after": (_fixture_after, "fixture"),
     }
-    code, text = _run_main(
-        ["--only", "fx-exit", "--only", "fx-interrupt", "--only", "fx-after", "--keep-going", "--quiet"],
-        suites,
-    )
-    assert_true(
-        code == 1 and ran == []
-        and "FAIL  fx-exit" in text and "FAIL  fx-interrupt" in text and "fx-after" not in text
-        and "2 of 3 suite(s) failed:" in text,
-        f"Ctrl+C under --keep-going ends the run after a SystemExit suite was recorded: {ran} {text!r}",
-    )
+    for selected, keep_going, attempted, failed in (
+        (["fx-exit", "fx-after"], False, ["fx-exit"], ["fx-exit"]),
+        (["fx-exit", "fx-interrupt", "fx-after"], True, ["fx-exit", "fx-interrupt"], ["fx-exit", "fx-interrupt"]),
+        (["fx-exit", "fx-after"], True, ["fx-exit", "fx-after"], ["fx-exit"]),
+        (["fx-after", "fx-after"], False, ["fx-after", "fx-after"], []),
+    ):
+        ran.clear()
+        with tempfile.TemporaryDirectory(prefix="runner-record-") as root:
+            args = ["--record", root, "--quiet", "--show-output"]
+            if keep_going:
+                args.append("--keep-going")
+            for name in selected:
+                args.extend(("--only", name))
+            code, text = _run_main(args, suites)
+            row = json.loads((data_dir(Path(root)) / QUALITY_STREAM_NAME).read_text(encoding="utf-8"))
+        summary = (f"{len(failed)} of {len(attempted)} suite(s) failed:" if failed
+                   else f"tests: success ({len(attempted)} suite(s))")
+        assert_true(
+            code == int(bool(failed)) and ran == attempted and text.count(summary) == (2 if failed else 1)
+            and all(f"FAIL  {name}" in text for name in failed)
+            and all(name not in text for name in selected[len(attempted):])
+            and row["kind"] == "tests" and row["ok"] is (not failed)
+            and row["suites"] == attempted and row["failed"] == failed,
+            f"summary and record follow attempted suites: {args} {ran} {row} {text!r}",
+        )
 
 
 def _check_run_logs_are_pruned() -> None:
@@ -536,5 +557,5 @@ def _test_runner_failure_report() -> None:
     _check_capture_files_output_and_replays_failure()
     _check_rerun_carries_opt_in_env_and_flags()
     _check_main_names_the_run_log_on_failure()
-    _check_keep_going_stops_on_interrupt()
+    _check_attempted_suites()
     _check_run_logs_are_pruned()

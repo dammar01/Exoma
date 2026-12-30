@@ -3092,8 +3092,8 @@ decides whether the absence of a lockfile is still correct, and a reader scannin
 be able to see it applied. `--keep-going` continues between selected suites; the default
 selects one sequential `scenario`, so its first assertion still stops later checks.
 `--traceback` preserves the original exception chain behind an admission error;
-`--record .` writes the results to the workspace quality stream, so `--command report` can
-show the pass rate over time instead of only the last run. `e2e.py` without `--full`:
+`--record .` writes only attempted suites to the workspace quality stream. After a failure
+or interrupt, unstarted suites count neither as passes nor as attempts. `e2e.py` without `--full`:
 zero provider CLIs called, zero quota burned — which is why it may run on every push.
 
 The delegated path is manual and never automatic: it calls the real second_agent,

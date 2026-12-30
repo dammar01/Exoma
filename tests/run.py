@@ -553,7 +553,7 @@ def main() -> int:
         log_path = log_dir / f"{stamp}-{os.getpid()}.log"
         if not args.quiet:
             print(f"  ..  check output (if any) goes to {log_path}", flush=True)
-    for name in selected:
+    for attempted, name in enumerate(selected, 1):
         run, description = SUITES[name]
         started = time.monotonic()
         progress = Progress(quiet=args.quiet, log_path=log_path)
@@ -587,22 +587,23 @@ def main() -> int:
             print(f"  PASS  {name}  ({time.monotonic() - started:.1f}s)", flush=True)
 
     if args.record:
-        _record_outcome(args.record, selected, failures)
+        _record_outcome(args.record, selected[:attempted], failures)
 
     if failures:
         if log_path is not None and log_path.exists():
             # Named on failure even under --quiet, where the start line is not printed.
             print(f"\ncheck output log: {log_path}")
-        print(f"\n{len(failures)} of {len(selected)} suite(s) failed:")
+        summary = f"\n{len(failures)} of {attempted} suite(s) failed:"
         # Preserve stdout for callers, and keep failures at the end of runtime stderr
         # tails even when expected error-path tests emitted their own diagnostics.
-        print(f"\n{len(failures)} of {len(selected)} suite(s) failed:", file=sys.stderr)
+        print(summary)
+        print(summary, file=sys.stderr)
         for _, report in failures:
             for line in summary_lines(report):
                 print(line)
                 print(line, file=sys.stderr, flush=True)
         return 1
-    print(f"\ntests: success ({len(selected)} suite(s))")
+    print(f"\ntests: success ({attempted} suite(s))")
     return 0
 
 
@@ -643,7 +644,7 @@ def _rerun_flags(args: argparse.Namespace) -> tuple[str, ...]:
     return tuple(f"{flag} {quoted(str(value))}" for flag, value in pairs if value)
 
 
-def _record_outcome(project_root: str, selected: list, failures: list) -> None:
+def _record_outcome(project_root: str, attempted: list[str], failures: list) -> None:
     """Append this run to the quality stream. Never fails the run it is recording.
 
     Records which suites ran, not just pass/fail. A green `--only contracts` and a green
@@ -661,7 +662,7 @@ def _record_outcome(project_root: str, selected: list, failures: list) -> None:
                 "kind": "tests",
                 "at": datetime.now(timezone.utc).isoformat(),
                 "ok": not failures,
-                "suites": list(selected),
+                "suites": attempted,
                 "failed": [name for name, _ in failures],
             },
         )
