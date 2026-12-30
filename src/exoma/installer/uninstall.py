@@ -158,12 +158,11 @@ def _uninstall_files(
     to a native extension's own supporting hook family."""
     prefixes = managed_prefixes()
     known = previously_installed()
-    candidates = {str(dest): key for _src, dest, key in _targets() if key.startswith(prefixes)}
-    candidates.update({dest: entry["key"] for dest, entry in known.items()})
+    candidates = {dest: key for _src, dest, key in _targets() if key.startswith(prefixes)}
+    candidates.update((dest, entry["key"]) for dest, entry in known.items())
     kept_hooks = 0
     # A removal failure must leave a still-loadable native extension's hooks intact.
-    for dest, key in sorted(candidates.items(), key=lambda item: (item[1] != OMP_EXTENSION, item[0])):
-        path = Path(dest)
+    for path, key in sorted(candidates.items(), key=lambda item: (item[1] != OMP_EXTENSION, item[0])):
         if not path.is_file():
             continue
         if (keep_hooks and key.startswith((HOOKS_PREFIX, AGY_HOOKS_PREFIX, CODEX_HOOKS_PREFIX,
@@ -171,7 +170,7 @@ def _uninstall_files(
                 or keep_prefixes and key.startswith(keep_prefixes)):
             kept_hooks += 1
             continue
-        hashes = (known.get(dest) or {}).get("hashes") or set()
+        hashes = (known.get(path) or {}).get("hashes") or set()
         if _file_sha256(path) in hashes:
             _remove_receipted(path, key, plan, apply, backup_root, "installed by the workflow")
         else:
@@ -380,7 +379,7 @@ def _extension_removable(plugin: Path, plan: Plan) -> bool:
     """
     if not plugin.is_file():
         return True
-    hashes = (previously_installed().get(str(plugin)) or {}).get("hashes") or set()
+    hashes = (previously_installed().get(plugin) or {}).get("hashes") or set()
     if _file_sha256(plugin) in hashes:
         return True
     plan.warn(f"{plugin} was edited since Exoma installed it, so it and the hook scripts it calls were "

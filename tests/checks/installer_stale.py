@@ -127,7 +127,7 @@ def _check_ledger_is_evidence_too() -> None:
         skill = home / "skills" / "from-ledger.md"
         skill.write_text("recorded by the ledger\n", encoding="utf-8")
         stale.write_ledger([(skill, skill, "hosts/claude/skills/from-ledger.md")], Plan(), True, _backups)
-        assert_true(str(skill) in stale.previously_installed(), "the ledger alone identifies an installed file")
+        assert_true(skill in stale.previously_installed(), "the ledger alone identifies an installed file")
         removable, _ = stale.stale_files(set())
         assert_true([p for p, _ in removable] == [skill], "and makes it removable once no longer shipped")
 
@@ -135,7 +135,7 @@ def _check_ledger_is_evidence_too() -> None:
         for bad_receipt, bad_ledger in (([], None), (None, []), ({"entries": 42}, {"files": [1]})):
             history.write_text(json.dumps(bad_receipt), encoding="utf-8")
             with contextlib.redirect_stderr(io.StringIO()) as warnings:
-                assert_true(str(skill) in stale.previously_installed(), "a valid ledger still counts")
+                assert_true(skill in stale.previously_installed(), "a valid ledger still counts")
                 stale.LEDGER.write_text(json.dumps(bad_ledger), encoding="utf-8")
                 assert_true(stale.stale_files(set()) == ([], []), "damaged metadata cannot authorize removal")
             assert_true(str(history) in warnings.getvalue() and str(stale.LEDGER) in warnings.getvalue(),
@@ -167,7 +167,7 @@ def _check_legacy_opencode_agents_migrate() -> None:
 
         known = stale.previously_installed()
         assert_true(
-            known.get(str(old), {}).get("key") == "providers/opencode/agents/wf-map.md",
+            known.get(old, {}).get("key") == "providers/opencode/agents/wf-map.md",
             f"a legacy OpenCode agent key is read in the current layout: {known}",
         )
 

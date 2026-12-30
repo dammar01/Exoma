@@ -807,7 +807,7 @@ def _test_agy_host_selection() -> None:
                 "key": base.AGY_HOOKS_PREFIX + "agy-host.py", "sha256": base._file_sha256(script)}}}), encoding="utf-8")
             hooks.write_text("{not json", encoding="utf-8")
             known = stale.previously_installed()
-            assert_true(known and all(home in Path(dest).parents for dest in known),
+            assert_true(known and all(home in dest.parents for dest in known),
                         f"guard: the prune below may only see files under the temp home: {sorted(known)}")
             clean, _rules = uninstall.withdraw_host("agy", [], base.Plan(), True, home / "backup3")
             assert_true(not clean, "an unreadable hooks.json is reported as not withdrawn")
@@ -957,7 +957,7 @@ def _test_bundle_layout_and_agy_agent() -> None:
             installed.write_text(text, encoding="utf-8")
             stale.write_ledger(targets, base.Plan(), True, home / "backup-ledger")
             known = stale.previously_installed()
-            assert_true(str(installed) in known and all(home in Path(d).parents for d in known),
+            assert_true(installed in known and all(home in d.parents for d in known),
                         f"the ledger records the agent file, and only temp-home files: {sorted(known)}")
             installed.write_text(text + "\nmine\n", encoding="utf-8")
             plan = base.Plan()

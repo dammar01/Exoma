@@ -1070,7 +1070,9 @@ Paths above are relative to the active OMP agent directory. With a named `OMP_PR
 explicit agent directory wins, then `<config>/agent`. `<config>` is `PI_CONFIG_DIR` or
 `~/.omp` (under `AGENT_HOME` in a sandbox). An `OMP_PROFILE` outside `[A-Za-z0-9_-]+` is
 refused by `exoma install` (including `--check`, `--uninstall`, and `--rollback`) and
-reported by `doctor`. Host choice is global, but pruning and uninstall
+reported by `doctor`. Relative directory overrides are made absolute at installation,
+so the extension and rollback receipt still point to the same files from other directories.
+Host choice is global, but pruning and uninstall
 only remove managed OMP files from the active directory. An edited extension is reported and
 its hooks are kept. Restart OMP after changing the installation.
 

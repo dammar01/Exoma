@@ -334,7 +334,7 @@ def _check_settings_before_hooks(root: Path) -> None:
     uninstall_mod.agy_hooks_dest = lambda: agy_hooks
     uninstall_mod._targets = lambda: [(hook, hook, "hosts/claude/hooks/session-bind.ps1")]
     uninstall_mod.previously_installed = lambda: {
-        str(hook): {"key": "hosts/claude/hooks/session-bind.ps1", "hashes": {_file_sha256(hook)}}
+        hook: {"key": "hosts/claude/hooks/session-bind.ps1", "hashes": {_file_sha256(hook)}}
     }
     uninstall_mod.retired_hook_stems = lambda: set()
     try:

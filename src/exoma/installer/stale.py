@@ -107,29 +107,40 @@ def _ledger_files() -> dict:
     return ledger["files"]
 
 
-def _active_omp_file(dest: str, key: str) -> bool:
+def _active_omp_file(dest: Path, key: str) -> bool:
     """Non-OMP files are shared; native OMP files belong only to the active agent root."""
-    return not key.startswith(f"{OMP_HOST}/") or Path(dest).is_relative_to(omp_home())
+    if not key.startswith(f"{OMP_HOST}/"):
+        return True
+    # A different profile can itself be nested under an explicit agent directory.
+    root = omp_home()
+    try:
+        relative = dest.relative_to(root)
+    except ValueError:
+        return False
+    expected = "extensions/exoma.js" if key == OMP_EXTENSION else key.removeprefix(f"{OMP_HOST}/")
+    return ".." not in relative.parts and relative == Path(expected)
 
 
 def _other_omp_files() -> dict[str, dict]:
     """Ledger evidence another OMP profile still needs, even after this profile is removed."""
     return {dest: entry for dest, entry in _ledger_files().items()
             if isinstance(entry, dict)
-            and not _active_omp_file(dest, canonical_key(str(entry.get("key") or "")))}
+            and not _active_omp_file(Path(dest), canonical_key(str(entry.get("key") or "")))}
 
 
-def previously_installed() -> dict[str, dict]:
+def previously_installed() -> dict[Path, dict]:
     """Recorded managed files, with native OMP ownership limited to the active agent root."""
-    known: dict[str, dict] = {}
+    known: dict[Path, dict] = {}
     prefixes = managed_prefixes()
 
     def remember(dest: str, key: str, sha: object) -> None:
         # Read in the current layout: an older install recorded `claude/...` and the like.
         key = canonical_key(key)
-        if not isinstance(sha, str) or not key.startswith(prefixes) or not _active_omp_file(dest, key):
+        if not isinstance(sha, str) or not key.startswith(prefixes):
             return
-        known.setdefault(dest, {"key": key, "hashes": set()})["hashes"].add(sha)
+        path = Path(dest)
+        if _active_omp_file(path, key):
+            known.setdefault(path, {"key": key, "hashes": set()})["hashes"].add(sha)
 
     for dest, entry in _ledger_files().items():
         if isinstance(entry, dict):
@@ -169,12 +180,11 @@ def remove_empty_skill_dir(path: Path, key: str) -> None:
 
 def stale_files(current_dests: set[str]) -> tuple[list[tuple[Path, dict]], list[Path]]:
     """(removable, kept-because-edited) among recorded files this release does not ship."""
-    current = {str(Path(d)) for d in current_dests}
+    current = {Path(d) for d in current_dests}
     removable: list[tuple[Path, dict]] = []
     edited: list[Path] = []
-    for dest, entry in sorted(previously_installed().items()):
-        path = Path(dest)
-        if str(path) in current or not path.is_file():
+    for path, entry in sorted(previously_installed().items()):
+        if path in current or not path.is_file():
             continue
         if _file_sha256(path) in entry["hashes"]:
             removable.append((path, entry))

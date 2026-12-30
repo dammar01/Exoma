@@ -817,7 +817,7 @@ def _test_codex_host_install():
                 assert_true(uninstall._uninstall_codex_hooks(base.Plan(), False, home / "backup-foreign"),
                             "a foreign malformed hooks.json cannot block a Claude-only uninstall")
             with patch.object(uninstall, "previously_installed", return_value={
-                    str(codex / "hooks.json"): {"key": base.CODEX_HOST_HOOKS}}):
+                    codex / "hooks.json": {"key": base.CODEX_HOST_HOOKS}}):
                 assert_true(not uninstall._uninstall_codex_hooks(base.Plan(), False, home / "backup-owned"),
                             "a malformed owned Codex registration still protects its scripts")
             (codex / "AGENTS.md").write_text(agents, encoding="utf-8")

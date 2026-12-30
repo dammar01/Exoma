@@ -13,6 +13,51 @@ from tests.checks.support import assert_true, no_console
 REPO = Path(__file__).resolve().parents[2]
 
 
+def _check_omp_profile_paths(home, env, install):
+    saved = dict(env)
+    config = home.resolve() / "relative-config"
+    named = config / "profiles" / "named" / "agent"
+
+    def check_installed(agent):
+        extension = agent / "extensions" / "exoma.js"
+        hook = agent / "exoma" / "hooks" / "omp-host.py"
+        assert_true(hook.is_file() and json.dumps(hook.as_posix()) in extension.read_text(encoding="utf-8"),
+                    "the installed extension pins the absolute hook path even from a relative OMP root")
+        ledger = json.loads((home / ".claude" / ".workflow-installed.json").read_text(encoding="utf-8"))
+        latest = max((home / ".claude" / "backups").glob("install_*/install_receipt.json"))
+        receipt = json.loads(latest.read_text(encoding="utf-8"))
+        assert_true(str(extension) in ledger["files"]
+                    and any(entry["dest"] == str(extension) for entry in receipt["entries"]),
+                    "the ledger and rollback receipt record the absolute extension destination")
+
+    try:
+        env.update(PI_CONFIG_DIR=config.name, PI_CODING_AGENT_DIR=config.name, OMP_PROFILE="named")
+        install("omp", "--provider", "codex")
+        check_installed(named)
+        if os.name == "nt":
+            env["OMP_PROFILE"] = "NAMED"
+            install("omp", "--provider", "codex")
+            assert_true("READY" in install("--check"), "a case-only Windows reinstall keeps all active files")
+
+        env.pop("OMP_PROFILE")
+        install("omp", "--provider", "codex")
+        check_installed(config)
+        install("--uninstall", "--apply")
+        assert_true(not (config / "extensions" / "exoma.js").exists()
+                    and (named / "extensions" / "exoma.js").is_file(),
+                    "an explicit agent root does not own a nested named profile")
+
+        env["OMP_PROFILE"] = "named"
+        if os.name == "nt":
+            env["PI_CONFIG_DIR"] = config.name.upper()
+        report = install("--uninstall", "--apply")
+        assert_true(not any(p.is_file() for p in named.rglob("*")) and "was edited" not in report,
+                    "uninstall recognizes the extension and hooks despite Windows path casing changes")
+    finally:
+        env.clear()
+        env.update(saved)
+
+
 def _check_omp_lifecycle(home, env, install):
     """Native files and their removal evidence belong to one active OMP profile."""
     original_profile = env.get("OMP_PROFILE")
@@ -254,6 +299,7 @@ def _test_omp_host_contract():
         _check_omp_audit(home, env, install)
         _check_omp_invalid_profile(home, env, install)
         _check_omp_lifecycle(home, env, install)
+        _check_omp_profile_paths(home, env, install)
 
 
 def _check_omp_execution(root, main, prefix, gate, hook):

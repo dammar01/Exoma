@@ -965,8 +965,10 @@ def omp_home(home: Path | None = None) -> Path:
     if profile and profile != "default":
         if profile in (".", "..") or not re.fullmatch(r"[A-Za-z0-9_-]+", profile):
             raise ValueError("invalid OMP_PROFILE name")
-        return root / "profiles" / profile / "agent"
-    return Path(os.environ.get("PI_CODING_AGENT_DIR") or root / "agent")
+        agent = root / "profiles" / profile / "agent"
+    else:
+        agent = os.environ.get("PI_CODING_AGENT_DIR") or root / "agent"
+    return Path(os.path.abspath(agent))
 
 
 def opencode_home() -> Path:
