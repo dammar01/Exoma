@@ -578,7 +578,8 @@ effort (as `--no-input` does), and another model starts without one.
 A picked effort is written to the seed's `effort`; for agy it names a model variant and is written
 into the model id instead. Blank on the model with no previous one leaves `default_model` empty — for opencode that is
 rejected at call time (`model_unset`), because without `-m` opencode uses the last model
-used on that machine. Model ids outside the catalog are still accepted with a warning.
+used on that machine. Model ids outside the catalog are still accepted with a warning
+on apply. A preview shows the selection without live discovery or model-cache writes.
 
 OMP has no bundled model shortlist or implicit default. Its catalog comes from
 `omp models --json --no-extensions`; if discovery yields no models, enter a configured

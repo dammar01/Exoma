@@ -1044,6 +1044,16 @@ def _test_installer_seeds_second_agent_config() -> None:
 
 def _check_omp_seed_models() -> None:
     with _seed_repo() as (install_mod, dest):
+        plan = Plan()
+        with patch("exoma.core.provider.model_catalog.lookup") as lookup:
+            install_mod._seed_second_agent_config(plan, False, "omp", "fixture/preview", host="claude")
+            lookup.assert_not_called()
+        seed = dest.parent / install_mod.seed_name("claude")
+        assert_true(not seed.exists() and any(Path(target) == seed and "fixture/preview" in detail
+                                             for _, target, detail in plan.actions),
+                    "a dry run previews the explicit OMP model without writing its seed")
+
+    with _seed_repo() as (install_mod, dest):
         original = {
             "provider": "omp", "default_model": "fixture/original", "effort": "high",
             "routes": {"plan": {"model": "fixture/planner"}},

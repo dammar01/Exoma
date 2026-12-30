@@ -492,7 +492,8 @@ def _seed_second_agent_config(
         boundary_warning = provider_boundary_warning(provider)
         if boundary_warning:
             plan.warn(boundary_warning)
-        if model and not model_is_listed(provider, model):
+        # A live lookup can launch the provider CLI and write its catalog cache.
+        if apply and model and not model_is_listed(provider, model):
             from exoma.core.provider.model_catalog import lookup
 
             if lookup(provider, model) is None:
