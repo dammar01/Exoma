@@ -26,6 +26,9 @@ disagree about it.
 import importlib
 from pathlib import Path
 
+OMP_THINKING_LEVELS = ("off", "minimal", "low", "medium", "high", "xhigh", "max", "auto")
+OMP_OVERLAY = "second-agent.json"
+
 PROVIDER_BUNDLES: dict[str, dict] = {
     "opencode": {
         # Where the provider reads its own config, relative to the user's home.
@@ -309,6 +312,30 @@ PROVIDER_BUNDLES: dict[str, dict] = {
         # opens anything the process can.
         "boundary": {"reads": "unbounded", "writes": "denied"},
     },
+    "omp": {
+        "home_dir": ".omp/agent",
+        "instructions": ("second-agent.md", "exoma/second-agent.md"),
+        "instructions_whole": True,
+        "agents_dir": None,
+        # Deliberately absent: policy is asserted on argv, not merged into host settings.
+        "global_config": ("omp.template.json", "config.yml"),
+        "project_config": ("omp.project.json", "omp.project.json"),
+        "config_aliases": (),
+        "config_candidates": ("config.yml", "config.yaml"),
+        "default_command": "omp",
+        "command_env": "OMP_COMMAND",
+        # CLI and JSON contract inspected against the local help and matching upstream tag.
+        "stable_version": "19.4.9",
+        "default_agent": None,
+        "agent_env": None,
+        "effort_arg": ("--thinking", "{value}"),
+        # `omp models --json --no-extensions` supplies the live catalog. Do not invent
+        # a static list of this user's configured providers or their accepted efforts.
+        "models": (),
+        "install_module": "exoma.adapters.providers.omp_adapter",
+        # Tool allowlist, not an OS sandbox: reads include accessible secrets and URLs.
+        "boundary": {"reads": "unbounded", "writes": "denied"},
+    },
 }
 
 
@@ -461,6 +488,7 @@ PROVIDER_TRANSPORT: dict[str, dict] = {
     "codex": {"kind": "stdin", "limit": None, "headroom": 0, "newline_cost": 0, "reserved": 0},
     # `claude -p` with no prompt argument reads it from stdin, as codex does.
     "claude": {"kind": "stdin", "limit": None, "headroom": 0, "newline_cost": 0, "reserved": 0},
+    "omp": {"kind": "stdin", "limit": None, "headroom": 0, "newline_cost": 0, "reserved": 0},
 }
 
 

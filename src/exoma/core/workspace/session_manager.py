@@ -14,6 +14,9 @@ _OPENCODE_ID_PREFIX = "ses_"
 
 
 def _legacy_id_fits(provider: str, provider_session_id: str) -> bool:
+    if provider == "omp":
+        # OMP postdates provider_sessions. Legacy UUIDs can belong to Codex or Claude.
+        return False
     if provider == "opencode":
         return provider_session_id.startswith(_OPENCODE_ID_PREFIX)
     return not provider_session_id.startswith(_OPENCODE_ID_PREFIX)

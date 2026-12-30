@@ -1,0 +1,8 @@
+{
+  "advisor": {"enabled": false},
+  "retry": {
+    "enabled": false,
+    "modelFallback": false,
+    "usageAwareFallback": false
+  }
+}

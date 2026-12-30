@@ -255,6 +255,18 @@ def _test_doctor_agrees_with_install_check() -> None:
         shipped_entries = {item["path"]: item for item in json.loads(
             (REPO_ROOT / "src" / "exoma" / "_bundle" / "manifest.json").read_text(encoding="utf-8")
         )["files"]}
+        overlay = "providers/omp/second-agent.json"
+        manifest.write_text(json.dumps({"targets": {}, "files": [shipped_entries[overlay]]}), encoding="utf-8")
+        with patch("exoma.core.audit.bundle_integrity._installed_hosts", return_value=set()):
+            result = _bundle_integrity(dist, manifest, project)
+            assert_true(result["manifest_fresh"] and not result["missing"],
+                        "the package-only OMP overlay needs no installed copy")
+            changed = root / "changed"
+            (changed / overlay).parent.mkdir(parents=True)
+            (changed / overlay).write_text("{}", encoding="utf-8")
+            assert_true(not _bundle_integrity(changed, manifest, project)["manifest_fresh"],
+                        "a changed OMP overlay invalidates the manifest")
+
         instruction_cases = [
             (f"providers/{name}/{bundle['instructions'][0]}", bundle.get("instructions_whole", False))
             for name, bundle in PROVIDER_BUNDLES.items()

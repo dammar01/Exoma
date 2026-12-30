@@ -80,12 +80,23 @@ class StreamTracker:
             update = value.get("step_update")
             work = isinstance(update, dict) and update.get("step_type") in {"agent_response", "tool_call", "tool_result"}
             self.capable |= kind == "result" or work
+        elif self.provider == "omp":
+            self.capable |= kind in {"session", "agent_start", "message_start", "message_update", "message_end", "agent_end"}
+            message = value.get("message") or {}
+            update = value.get("assistantMessageEvent") or {}
+            error |= (kind == "message_end" and isinstance(message, dict) and message.get("role") == "assistant"
+                      and message.get("stopReason") in {"error", "aborted"})
+            work = (kind in {"tool_execution_start", "tool_execution_end"}
+                    or (kind == "message_update" and isinstance(update, dict)
+                        and update.get("type") in {"text_delta", "thinking_delta", "toolcall_delta"})
+                    or (kind == "message_end" and isinstance(message, dict) and bool(message.get("content"))))
         # Unknown provider/event schemas retain output-idle fallback, never invent progress.
         now = self.clock()
         if work and not error:
             self.work_at = now
             self.work_events += 1
-        blob = text.lower() if stream == "stderr" or kind in {"error", "turn.failed", "response.failed", "unstructured"} else ""
+        omp_diagnostic = self.provider == "omp" and (error or kind in {"auto_retry_start", "auto_retry_end"})
+        blob = text.lower() if omp_diagnostic or stream == "stderr" or kind in {"error", "turn.failed", "response.failed", "unstructured"} else ""
         diagnostic = "provider_error" if error else None
         if any(term in blob for term in ("retry", "reconnect", "rate limit", "websocket", "stream disconnected")):
             diagnostic = "retry_or_transport_error"

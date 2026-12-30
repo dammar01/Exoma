@@ -20,7 +20,9 @@ it again. Every installer flag, target file and hook is listed in the
 >   when the variable names another folder: Claude Code does not load Exoma there.
 > - **The secondary agent's own configuration** gains a marked block in its `AGENTS.md`
 >   (opencode, codex) or its own Exoma file (agy, claude) and, for opencode, a merged permission
->   policy in `opencode.json`.
+>   policy in `opencode.json`. OMP receives a separate second-agent contract under
+>   `~/.omp/agent/exoma/`; its tool restrictions and configuration overlay apply per delegated
+>   call, not as host hooks.
 > - **Agy, when you choose it as a host:** `~/.gemini/GEMINI.md`
 >   gains the `EXOMA-HOST` block and `~/.gemini/config/hooks.json` the `exoma` hook, so Agy
 >   can be the primary agent too. Agy loads both on every run, its own sessions included
@@ -38,14 +40,17 @@ it again. Every installer flag, target file and hook is listed in the
 | --- | --- | --- |
 | **Python 3.11+**, 3.14 recommended | Yes | CI tests Exoma on Python 3.14 only; other versions from 3.11 on are accepted but not tested. On Windows, `pip install exoma` of 1.4.4 or older fails under Python 3.15 ([troubleshooting](#when-something-is-wrong)). The runtime needs no third-party packages. An older Python is refused with a message naming the version found and how to reinstall under a supported one. Optional browser verification uses Playwright (the `e2e` extra) |
 | **uv**, **pipx**, or **pip** | Yes | To install the `exoma` package. `uv tool install` and `pipx install` keep it in its own environment; on Linux and macOS prefer one of them, since a distribution-managed Python refuses `pip install` (PEP 668) |
-| **A secondary-agent CLI** | Yes | `codex` (reference setup), `opencode` (default with a stricter read boundary), `agy`, or `claude` (Claude Code), on `PATH`. Each workflow release is tested on one release of each CLI; `/.doctor` names it when yours differs ([provider releases](reference.md#provider-releases)) |
+| **A secondary-agent CLI** | Yes | `codex` (reference setup), `opencode` (default with a stricter read boundary), `agy`, `claude` (Claude Code), or `omp`, on `PATH`. Each workflow release names a baseline CLI release; `/.doctor` names it when yours differs ([provider releases](reference.md#provider-releases)) |
 | **git** | Recommended | Used by `sweep`, `syntax` verify mode, and the workspace guard |
 | **bash** | Yes | Hooks and the `.workflow/` runner are bash scripts on every OS. On Windows that is Git Bash, from Git for Windows; the installer finds it next to `git.exe` and refuses to install without it |
 | **Claude Code**, **Agy**, **Codex**, **OpenCode**, or **OMP** | Recommended | The primary agent's host; name it with `exoma install <host>` ([hosts](reference.md#hosts)) |
 
 The reference setup uses Claude Code as host and Codex as second agent. Choose OpenCode
 when the second agent must be prevented from reading project secret files. Host and
-second-agent choices are independent; Claude Code, Agy, Codex, or OpenCode can serve in either role.
+second-agent choices are independent; Claude Code, Agy, Codex, OpenCode, or OMP can serve in either role.
+When OMP is the second agent, its read-only tool allowlist
+is **not an OS or network sandbox**: accessible secrets, files outside the project, URLs,
+archives and databases remain readable, and the CLI receives the full environment.
 
 ## Install on a machine (once)
 
@@ -106,6 +111,23 @@ opencode, the only provider that also denies secret-file reads ([Security](secur
 host's second agent are remembered for later upgrades; run the other flag to switch. The browser
 extra for `/.verify-browser` is installed only with `--with-e2e`.
 
+**Using OMP for both roles?** Run `exoma install omp`, choose OMP as the secondary agent,
+then select a model. If the catalog is empty, type a configured `provider/model` selector.
+For a non-interactive install, copy a `selector` from the first command into the second:
+
+```bash
+omp models --json --no-extensions
+exoma install omp --provider omp --model '<provider/model>' --no-input
+```
+
+Restart OMP in the same profile. In the project, run `/skill:exoma-init`, then
+`/skill:exoma-doctor`. To change an existing project's model without reinstalling, use
+`/skill:exoma-provider omp <provider/model>` or `bash .workflow/run.sh provider --task 'omp|<provider/model>'`.
+To keep Claude Code as host, replace `install omp` with `install claude` and use `/.provider` instead.
+The [reference](reference.md#provider-model-catalog) covers discovery, effort and route
+selection; the [security boundary](security.md#what-each-provider-enforces) remains the
+same when the model changes.
+
 Choosing Codex as a host (`exoma install codex`, the terminal menu, or `all`) also installs
 the Exoma authorization context in `auto_review.policy`, alongside the contract,
 skills, instructions and hooks. No extra flag or context prompt is needed; noninteractive
@@ -138,7 +160,6 @@ In Codex, invoke `$exoma-init` instead; in OpenCode, `/exoma-init`. The readines
 `$exoma-doctor` in Codex and `/exoma-doctor` in OpenCode.
 For [OMP](reference.md#omp-host), restart the profile where you installed Exoma, then use
 `/skill:exoma-init` and `/skill:exoma-doctor`. The extension must be loaded for host gates to run.
-Use `/skill:exoma-provider` to change the project's second agent without reinstalling.
 
 It creates `.workflow/` in the project: config overrides, the provider selection, the entry
 scripts (`run`, `inspect`, `check`), live progress in `current/` and internal data in
