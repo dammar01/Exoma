@@ -2303,7 +2303,10 @@ So `auto_verify_after_execute: false` does not turn off `/.verify`; it only prev
   untracked and not ignored) the execution's `scope` covers — the latest recorded plan's `files`,
   since a revised plan opens a new execution — matched by the execution gate's own rule (the
   file, a directory above it, or a glob such as `tests/*.py`; case-folded on Windows), with a
-  scope entry that matches nothing recorded as missing (`tree_fingerprint.scope_fingerprint`). An edit elsewhere in the shared tree, typically
+  scope entry that matches nothing recorded as missing (`tree_fingerprint.scope_fingerprint`).
+  A deleted tracked file is a known absence. An unreadable scoped file, configuration file or
+  matched extra input leaves the identity unknown: no earlier pass is reused and there is no
+  fallback to a whole-tree identity. An edit elsewhere in the shared tree, typically
   another session's, then leaves this session's selection, reuse and follow-up pin valid instead
   of failing with "verification input changed after dispatch". The cost: a file a test reads
   that the plan does not list (an indirect dependency) is outside the identity, so list it in
@@ -2331,7 +2334,7 @@ So `auto_verify_after_execute: false` does not turn off `/.verify`; it only prev
   takes none). When a verify then requests the
   **exact same command string** and that command's **latest** recorded run `passed` under the
   identity the project has now, it is not run: its outcome is `passed` with `reused: true`, `ran_at`
-  and `ran_seconds`, its `checks_run` line ends `— reused, not rerun`, and `meta.runtime_tests.reused`
+  and `ran_seconds`, its `checks_run` line reports matching inputs (`— reused, not rerun`), and `meta.runtime_tests.reused`
   counts them. Reuse holds only until a command of that verify actually runs (it may write the
   tree): every command after it runs too. It still has to be allowlisted now. The key is the command text, so a filtered run
   (`--only`, `-k`, a test path) never stands in for a full one or the reverse. A failed latest run, any

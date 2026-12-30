@@ -900,6 +900,8 @@ def _check_scope_fingerprint() -> None:
         assert_true(scope_fingerprint(root, scope) != second, "creating a scoped file that was missing changes it")
         assert_true(scope_fingerprint(root, []) is None, "no scope, no scoped digest: the whole tree counts")
 
+        _check_unreadable_inputs(root)
+
         # The mode Git records counts like the bytes: the working tree's executable bit where
         # core.filemode holds, the index mode on a Windows checkout (filemode off).
         git = ["git", "-C", str(root)]
@@ -928,6 +930,39 @@ def _check_scope_fingerprint() -> None:
                     "an uninitialized submodule directory hashes its staged gitlink, not the parent's HEAD")
     finally:
         shutil.rmtree(root, ignore_errors=True)
+
+
+def _check_unreadable_inputs(root: Path) -> None:
+    import subprocess
+    from unittest.mock import patch
+
+    from exoma.core.evidence.tree_fingerprint import scope_fingerprint
+
+    source = root / "src" / "a.py"
+    scope = ["src/a.py"]
+    subprocess.run(["git", "-C", str(root), "add", *scope], check=True, **no_console())
+    original = source.read_bytes()
+    source.unlink()
+    missing = scope_fingerprint(root, scope)
+    source.write_bytes(original)
+    assert_true(missing and missing != scope_fingerprint(root, scope), "a tracked deletion is a known state")
+
+    config = workflow_paths(root)["config"]
+    config.parent.mkdir(parents=True, exist_ok=True)
+    config.write_text("{}", encoding="utf-8")
+    extra = root / ".env"
+    extra.write_text("A=1", encoding="utf-8")
+    read = Path.read_bytes
+    for blocked in (source, config, extra):
+        def denied(path):
+            if path == blocked:
+                raise PermissionError("input unavailable")
+            return read(path)
+
+        with patch.object(Path, "read_bytes", denied):
+            assert_true(verify_tests.reuse_identity(root, scope=scope) is None,
+                        f"cannot bind a pass to unreadable {blocked.name}")
+    assert_true(verify_tests.reuse_identity(root, scope=scope), "readable inputs restore the identity")
 
 
 def _check_assertion_resolves_at_prepare() -> None:
@@ -2290,6 +2325,26 @@ def _check_verify_reuse_identity() -> None:
         fresh_record(full)
         assert_true(not verify(filtered), "nor the full run for a filtered one")
         assert_true(verify(full), "the same command on unchanged inputs is reused")
+
+        from unittest.mock import patch
+        with patch.object(verify_tests.execution, "current_execution", return_value={"scope": ["app.py"]}):
+            fresh_record()
+            (root / "other.py").write_text("# unrelated\n", encoding="utf-8")
+            _request(root, {"commands": [full], "reason": "scope"})
+            result, _ = _verify(root)
+            assert_true(result["meta"]["runtime_tests"]["reused"] == 1 and "matching inputs" in result["content"],
+                        "a scoped pass does not claim that the whole tree was untouched")
+            read = Path.read_bytes
+            def denied(path):
+                if path == root / "app.py":
+                    raise PermissionError("input unavailable")
+                return read(path)
+            with patch.object(Path, "read_bytes", denied):
+                before = runs()
+                fresh_record()
+                assert_true(not verify(full) and runs() == before + 2,
+                            "two failed reads never authorize reuse of an unbound pass")
+        fresh_record()
 
         (root / ".env").write_text("A=1\n", encoding="utf-8")
         assert_true(not verify(full), "a new ignored .env (verify_reuse_files) ends the reuse")

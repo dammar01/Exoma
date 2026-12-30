@@ -687,8 +687,7 @@ def _findings(request: dict | None, outcomes: list[dict]) -> dict[str, list[str]
         if status == "passed" and outcome.get("reused"):
             add["checks_run"].append(
                 f"runtime: `{command}` passed in {outcome.get('ran_seconds')} s at "
-                f"{_one_line(outcome.get('ran_at') or 'an earlier run')} on this same tree "
-                "(nothing edited since) — reused, not rerun"
+                f"{_one_line(outcome.get('ran_at') or 'an earlier run')} with matching inputs — reused, not rerun"
             )
         elif status == "passed":
             add["checks_run"].append(f"runtime: `{command}` passed in {outcome['seconds']} s")
@@ -1046,18 +1045,25 @@ def reuse_identity(project_root, environ=None, scope=None) -> str | None:
 
     from exoma.core.evidence.tree_fingerprint import scope_fingerprint, tree_fingerprint
 
-    scoped = scope_fingerprint(project_root, scope) if scope else None
-    tree = ("scope:" + scoped) if scoped else tree_fingerprint(project_root, persist=False)
-    if tree is None:
-        return None
+    if scope:
+        scoped = scope_fingerprint(project_root, scope)
+        if scoped is None:
+            return None
+        tree = "scope:" + scoped
+    else:
+        tree = tree_fingerprint(project_root, persist=False)
+        if tree is None:
+            return None
     root = Path(project_root)
     env_patterns, file_globs = _reuse_policy(root)
     digest = hashlib.sha256()
     digest.update(b"tree\0" + tree.encode())
     try:
         config = workflow_paths(root)["config"].read_bytes()
-    except OSError:
+    except FileNotFoundError:
         config = b"\0missing"
+    except OSError:
+        return None
     digest.update(b"\0config\0" + hashlib.sha256(config).digest())
     source = _test_environment(os.environ if environ is None else environ)
     for name in sorted(source):
@@ -1069,12 +1075,12 @@ def reuse_identity(project_root, environ=None, scope=None) -> str | None:
         try:
             files.update(p for p in root.glob(pattern) if p.is_file())
         except (OSError, ValueError):
-            continue
+            return None
     for path in sorted(files):
         try:
             content = hashlib.sha256(path.read_bytes()).digest()
         except OSError:
-            content = b"\0unreadable"
+            return None
         # A POSIX name that is not UTF-8 decodes to lone surrogates; `surrogatepass` hashes
         # it as it is instead of raising after the run's marker is already written.
         name = path.relative_to(root).as_posix().encode("utf-8", "surrogatepass")
