@@ -53,12 +53,7 @@ jobs:
 
       - uses: actions/setup-python@v5
         with:
-          # The runtime is pure stdlib with no dependency file to pin against, so the
-          # Python version is the only thing to hold steady. That claim is not left as
-          # folklore: the `deps` suite fails the build if shipped code ever imports
-          # something outside the stdlib, which is the point at which a lockfile WOULD
-          # be needed. A constraints file listing nothing would document the claim
-          # without testing it.
+          # The deps suite checks both mandatory package dependencies and shipped imports.
           python-version: ${{ matrix.python }}
 
       - name: Bash for the hook launchers

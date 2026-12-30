@@ -15,6 +15,7 @@ tooling out of reach for no gain.
 import ast
 import re
 import sys
+import tomllib
 from pathlib import Path
 
 from tests.checks.support import assert_true
@@ -121,10 +122,15 @@ def _guarded_imports(tree: ast.AST) -> set[int]:
     return guarded
 
 
-def _python_floor() -> tuple[int, int]:
-    """The oldest Python the package admits, read from pyproject's `requires-python`."""
-    text = (REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8")
-    match = re.search(r'^requires-python\s*=\s*">=\s*(\d+)\.(\d+)', text, re.M)
+def _check_project_metadata() -> tuple[int, int]:
+    """Reject mandatory installs independently of imports and return the Python floor."""
+    with (REPO_ROOT / "pyproject.toml").open("rb") as source:
+        project = tomllib.load(source)["project"]
+    assert_true(
+        project.get("dependencies", []) == [] and "dependencies" not in project.get("dynamic", []),
+        "pyproject.toml: project.dependencies must stay empty and static; use project.optional-dependencies for extras",
+    )
+    match = re.match(r">=\s*(\d+)\.(\d+)", project.get("requires-python", ""))
     assert_true(match is not None, 'pyproject.toml has no `requires-python = ">=X.Y"`; the stdlib floor is unknown')
     return int(match[1]), int(match[2])
 
@@ -186,7 +192,7 @@ def _test_runtime_is_stdlib_only() -> None:
         "broken, and a broken scan passes for the wrong reason",
     )
 
-    late = _late_stdlib(_python_floor())
+    late = _late_stdlib(_check_project_metadata())
     _scanner_judges_late_stdlib_by_guard(late)
     # A late module is judged by its guard alone, so it is never stdlib here, even on an
     # interpreter that has it.

@@ -3092,9 +3092,9 @@ python tests/run.py --keep-going --traceback --record .
 python tools/e2e/e2e.py
 ```
 
-`--only deps` stands as its own step, not only inside the suite: it is the gate that
-decides whether the absence of a lockfile is still correct, and a reader scanning the step list must
-be able to see it applied. `--keep-going` continues between selected suites; the default
+`--only deps` checks the shipped runtime's imports and rejects mandatory or dynamically
+defined runtime dependencies in `pyproject.toml`. Optional extras and build requirements
+are separate. `--keep-going` continues between selected suites; the default
 selects one sequential `scenario`, so its first assertion still stops later checks.
 `--traceback` preserves the original exception chain behind an admission error;
 `--record .` writes only attempted suites to the workspace quality stream. After a failure
