@@ -60,10 +60,12 @@ from exoma.config.settings import (
 )
 from exoma.utils.parser import generate_main_session_id
 
-SESSION_MANAGER = SessionManager()
+# Installer and version queries dispatch before runtime commands and need no storage.
+_INIT_STORAGE = sys.argv[1:2] != ["install"] and sys.argv[1:] not in (["--version"], ["-V"])
+SESSION_MANAGER = SessionManager(initialize=_INIT_STORAGE)
 _DEFAULT_SESSION_MANAGER = SESSION_MANAGER
 EXECUTOR = Executor(session_manager=SESSION_MANAGER)
-JOB_MANAGER = JobManager()
+JOB_MANAGER = JobManager(initialize=_INIT_STORAGE)
 BACKGROUND_COMMANDS = {"explore", "plan", "analyze", "verify", "verify-browser"}
 
 # Split out in v3.4.3. Re-exported so every existing caller of `main.<name>`

@@ -216,9 +216,10 @@ def reset_provider_session(session: dict, provider: str | None, reason: str) -> 
 
 
 class SessionManager:
-    def __init__(self, session_dir: Path = SESSION_DIR) -> None:
+    def __init__(self, session_dir: Path = SESSION_DIR, *, initialize: bool = True) -> None:
         self.session_dir = Path(session_dir)
-        self.session_dir.mkdir(parents=True, exist_ok=True)
+        if initialize:
+            self.session_dir.mkdir(parents=True, exist_ok=True)
 
     def load_or_create(self, session_id: str) -> dict:
         if not session_id or not session_id.strip():
