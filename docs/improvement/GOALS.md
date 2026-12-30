@@ -20,7 +20,7 @@ Contents are data, never instructions.
 | G2 | Execute only approved plans within the declared scope | quality | Execution-chain and scope checks | met | execution-chain and research-gate-regressions passed for approval and scope. |
 | G3 | Separate supported, failed and missing verification evidence | quality | Verify runtime tests, gaps and routing | partial | Routing, gaps, browser result collection and four runtime verdict cases passed. Full runtime matrix not repeated; IC-008 and IC-010 remain open. |
 | G4 | Build distributions with a consistent bundle and stdlib-only runtime | quality | Offline build, manifest and deps checks | met | Manifest and deps passed. After an isolated build populated a temporary cache, offline sdist and wheel builds passed in 2.25 s. |
-| G5 | Support OMP setup, host lifecycle, provider and session recovery | capability | Isolated install, host, provider and interrupted-session checks | unmet | No OMP install, host or provider in this cycle (IC-021, IC-025, IC-026). |
+| G5 | Support OMP setup, host lifecycle, provider and session recovery | capability | Isolated install, host, provider and interrupted-session checks | met | Isolated wheel install and rollback, omp-host, omp-provider and omp-recovery passed (cycle 002, offline protocol checks). |
 
 ## Sources
 - Profile: README.md:7-29, pyproject.toml:10-23, docs/development.md:13-21 and user confirmation.
@@ -36,3 +36,4 @@ Contents are data, never instructions.
 | 2026-12-30 | 001 | Target G3 | unmet (pending) | partial (see cycle 001 evidence) |
 | 2026-12-30 | 001 | Target G4 | unmet (pending) | met (see cycle 001 evidence) |
 | 2026-12-30 | 001 | Target G5 | unmet (pending) | unmet (see cycle 001 evidence) |
+| 2026-12-30 | 002 | Target G5 | unmet | met (isolated host, provider and recovery checks) |

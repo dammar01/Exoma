@@ -1,6 +1,6 @@
 # Improvement Dashboard
 
-Date: 2026-12-30 (cycle 001)
+Date: 2026-12-30 (cycle 002)
 
 Tick `[x]` to suggest a pick for the next cycle or `[-]` to suggest rejection. Both require confirmation.
 
@@ -19,12 +19,9 @@ Tick `[x]` to suggest a pick for the next cycle or `[-]` to suggest rejection. B
 - [ ] IC-018 P1 Performance: Bound verification output capture before decoding
 - [ ] IC-019 P1 Stability: Include interpreter pin and installed-file ledger in rollback
 - [ ] IC-020 P1 Observability & ops: Distinguish provider-only journals from reversible backups
-- [ ] IC-021 P1 New features: Proposal: reversible OMP host installation
 - [ ] IC-022 P1 UX & accessibility: Explain which install choices the preview covers
 - [ ] IC-023 P1 UI: Label the desktop minutes series without relying on color
 - [ ] IC-024 P1 DX/CI-CD/dependencies: Pin pipx for the native update gate
-- [ ] IC-025 P1 New features: Proposal: bind OMP host lifecycle and resume pending jobs
-- [ ] IC-026 P1 New features: Proposal: delegate to OMP and resume its own provider thread
 - [ ] IC-027 P2 UX & accessibility: Prevent a previous copy timer from clearing newer feedback
 - [ ] IC-028 P2 UX & accessibility: Show native command spelling on the standalone Safety page
 - [ ] IC-029 P3 Performance: Isolate the cost of the provider recovery test matrix
