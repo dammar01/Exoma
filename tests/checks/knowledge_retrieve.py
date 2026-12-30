@@ -25,6 +25,12 @@ def _git(root, *args):
 def _test_knowledge_retrieval() -> None:
     with tempfile.TemporaryDirectory(prefix="knowledge-retrieve-") as directory:
         root = Path(directory)
+        empty_trace: list[dict] = []
+        with patch.object(git, "_git_bytes", return_value=None) as query:
+            empty = retrieve.load_relevant(root, "authentication payments", production_ref="main", trace=empty_trace)
+            query.assert_not_called()
+        assert_true(empty == [] and not empty_trace, "an empty store returns no knowledge or trace entries")
+
         _git(root, "init", "-b", "main")
         _git(root, "config", "user.email", "test@example.invalid")
         _git(root, "config", "user.name", "Exoma test")
