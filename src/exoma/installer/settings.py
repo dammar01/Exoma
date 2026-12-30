@@ -397,15 +397,16 @@ def _install_settings(
     # Refresh shipped hook entries while preserving hooks owned by the user.
     hook_changes: list[str] = []
     merged_hooks: dict | None = None
+    if "hooks" in differing and not isinstance(current["hooks"], dict):
+        differing.remove("hooks")
+        plan.warn(f"{dest} hooks is not a JSON object; kept yours, workflow hooks not registered")
     if "hooks" in differing:
         differing.remove("hooks")
         tmpl_hooks = (
             template.get("hooks") if isinstance(template.get("hooks"), dict) else {}
         )
-        cur_hooks = (
-            current.get("hooks") if isinstance(current.get("hooks"), dict) else {}
-        )
-        merged_hooks = dict(cur_hooks or {})
+        cur_hooks = current["hooks"]
+        merged_hooks = dict(cur_hooks)
         for event, tmpl_entries in (tmpl_hooks or {}).items():
             if event not in merged_hooks:
                 merged_hooks[event] = tmpl_entries

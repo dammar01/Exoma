@@ -73,7 +73,7 @@ def _settings_would_change(src: Path, dest: Path, only_command: bool) -> bool:
     _install_settings(src, dest, plan, False, Path("."), only_command)
     writes = {"create", "merge", "replace", "mode"}
     return any(action in writes for action, _target, _detail in plan.actions) or any(
-        "not valid JSON" in warning or "root is not a JSON object" in warning
+        "not valid JSON" in warning or "is not a JSON object" in warning
         for warning in plan.warnings
     )
 

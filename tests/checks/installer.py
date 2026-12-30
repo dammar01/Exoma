@@ -731,6 +731,17 @@ def _test_installer_drift_check() -> None:
             "a settings.json already carrying the shipped keys and hooks is not drift",
         )
 
+        for hooks in (["user-hook"], None, "legacy"):
+            current_dest.write_text(json.dumps({"hooks": hooks}), encoding="utf-8")
+            plan = Plan()
+            _install_settings(src, current_dest, plan, True, root / "backup")
+            merged = json.loads(current_dest.read_text(encoding="utf-8"))
+            assert_true(merged == {"hooks": hooks, "model": "workflow-default"},
+                        f"keep unfamiliar hooks while merging unrelated settings: {merged}")
+            assert_true(any("hooks" in warning for warning in plan.warnings)
+                        and _settings_would_change(src, current_dest, False),
+                        "hooks that cannot be registered must warn and count as drift")
+
         broken_dest = root / "broken.json"
         broken_dest.write_text("{not json", encoding="utf-8")
         assert_true(
