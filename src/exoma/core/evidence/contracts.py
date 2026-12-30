@@ -684,7 +684,7 @@ def _runtime_tests_fields(runtime_tests) -> dict:
         return {}
     ran = [o for o in runtime_tests.get("outcomes") or [] if isinstance(o, dict) and o.get("status") != "refused"]
     return {
-        "tests_requested": bool(runtime_tests.get("requested")),
+        "tests_requested": runtime_tests.get("requested"),
         "tests_run": len(ran),
         "tests_reused": sum(1 for o in ran if o.get("reused")),
         "tests_failed": sum(1 for o in ran if o.get("status") != "passed"),

@@ -146,6 +146,8 @@ from tests.checks.provider import (
     _test_provider_seam,
     _test_provider_selection,
 )
+from tests.checks.omp_provider import _test_omp_provider
+from tests.checks.omp_recovery import _test_omp_recovery
 from tests.checks.registry import _test_every_check_is_registered
 from tests.checks.runner_output import _test_runner_failure_report
 from tests.checks.bundle_sync import (
@@ -232,6 +234,7 @@ from tests.checks.verify_followup import _test_verify_followup
 from tests.checks.verify_tests import _test_verify_runtime_tests, _test_verify_reuses_unchanged_runs, _test_verify_reuse_needs_git, _test_run_sh_test_command
 from tests.checks.metrics import _test_metrics_contract
 from tests.checks.replay import _test_fact_replay
+from tests.checks.omp_host import _test_omp_host_contract
 from tests.checks.opencode_launch import _test_opencode_prompt_never_reaches_cmd
 from tests.checks.provider_sessions import _test_provider_threads_are_kept_per_provider
 from tests.checks.statusline import _test_statusline_failed_calls_are_not_estimates
@@ -1375,6 +1378,7 @@ def run_tests() -> None:
     _test_self_update()
     _test_native_update_gate()
     _test_w3_opencode_control()
+    _test_omp_host_contract()
     _test_opencode_host_contract()
     _test_opencode_host_install()
     _test_contract_renders_per_host()
@@ -1406,6 +1410,8 @@ def run_tests() -> None:
     _test_opencode_prompt_never_reaches_cmd()
     _test_statusline_failed_calls_are_not_estimates()
     _test_provider_seam()
+    _test_omp_provider()
+    _test_omp_recovery()
     _test_provider_threads_are_kept_per_provider()
     _test_atomic_write_outlasts_a_held_file()
     _test_atomic_helpers_keep_their_contract()

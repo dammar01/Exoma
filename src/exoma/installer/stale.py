@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import json
 import re
+import sys
 from pathlib import Path
 
 from exoma.config.providers import PROVIDER_BUNDLES
@@ -29,6 +30,9 @@ from exoma.installer.base import (
     AGY_SKILLS_PREFIX,
     CODEX_SKILLS_PREFIX,
     OPENCODE_SKILLS_PREFIX,
+    OMP_HOST,
+    OMP_EXTENSION,
+    OMP_SKILLS_PREFIX,
     CLAUDE_HOOKS_PREFIX,
     CLAUDE_HOST,
     DIST_CONFIG,
@@ -38,6 +42,8 @@ from exoma.installer.base import (
     Plan,
     _backup,
     _file_sha256,
+    _write_generated,
+    omp_home,
 )
 
 LEDGER = HOME / ".claude" / ".workflow-installed.json"
@@ -52,11 +58,13 @@ def managed_prefixes() -> tuple[str, ...]:
     from exoma.installer.base import (
         CODEX_CONTRACT, CODEX_HOOKS_PREFIX, OPENCODE_COMMANDS_PREFIX, OPENCODE_CONTRACT,
         OPENCODE_HOOKS_PREFIX, OPENCODE_PLUGIN,
+        OMP_CONTRACT, OMP_HOOKS_PREFIX,
     )
     prefixes = [f"{CLAUDE_HOST}/skills/", f"{CLAUDE_HOST}/commands/", CLAUDE_HOOKS_PREFIX,
                 AGY_SKILLS_PREFIX, AGY_HOOKS_PREFIX, CODEX_CONTRACT, CODEX_HOOKS_PREFIX,
                 CODEX_SKILLS_PREFIX, OPENCODE_CONTRACT, OPENCODE_HOOKS_PREFIX, OPENCODE_SKILLS_PREFIX,
-                OPENCODE_COMMANDS_PREFIX, OPENCODE_PLUGIN]
+                OPENCODE_COMMANDS_PREFIX, OPENCODE_PLUGIN,
+                OMP_CONTRACT, OMP_EXTENSION, OMP_HOOKS_PREFIX, OMP_SKILLS_PREFIX]
     for name, bundle in PROVIDER_BUNDLES.items():
         if bundle.get("agents_dir"):
             prefixes.append(f"{provider_dir(name)}/{bundle['agents_dir']}/")
@@ -72,19 +80,57 @@ def _receipts() -> list[dict]:
 
     entries: list[dict] = []
     for directory in _backup_dirs():
+        path = directory / "install_receipt.json"
         try:
-            receipt = json.loads((directory / "install_receipt.json").read_text(encoding="utf-8"))
-        except (OSError, ValueError):
+            receipt = json.loads(path.read_text(encoding="utf-8"))
+            if not isinstance(receipt, dict) or not isinstance(receipt.get("entries"), list):
+                raise ValueError("expected a receipt with an entries list")
+        except FileNotFoundError:
             continue
-        for item in receipt.get("entries") or []:
-            if isinstance(item, dict):
-                entries.append(item)
+        except (OSError, ValueError) as exc:
+            print(f"[INSTALL] ignoring {path}: {exc}", file=sys.stderr)
+            continue
+        entries.extend(item for item in receipt["entries"] if isinstance(item, dict))
     return entries
 
 
-def previously_installed() -> dict[str, dict]:
-    """`{dest: {"key", "hashes"}}` for every managed file an earlier install recorded writing."""
-    known: dict[str, dict] = {}
+def _ledger_files() -> dict:
+    try:
+        ledger = json.loads(LEDGER.read_text(encoding="utf-8"))
+        if not isinstance(ledger, dict) or not isinstance(ledger.get("files"), dict):
+            raise ValueError("expected a ledger with a files object")
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError) as exc:
+        print(f"[INSTALL] ignoring {LEDGER}: {exc}", file=sys.stderr)
+        return {}
+    return ledger["files"]
+
+
+def _active_omp_file(dest: Path, key: str) -> bool:
+    """Non-OMP files are shared; native OMP files belong only to the active agent root."""
+    if not key.startswith(f"{OMP_HOST}/"):
+        return True
+    # A different profile can itself be nested under an explicit agent directory.
+    root = omp_home()
+    try:
+        relative = dest.relative_to(root)
+    except ValueError:
+        return False
+    expected = "extensions/exoma.js" if key == OMP_EXTENSION else key.removeprefix(f"{OMP_HOST}/")
+    return ".." not in relative.parts and relative == Path(expected)
+
+
+def _other_omp_files() -> dict[str, dict]:
+    """Ledger evidence another OMP profile still needs, even after this profile is removed."""
+    return {dest: entry for dest, entry in _ledger_files().items()
+            if isinstance(entry, dict)
+            and not _active_omp_file(Path(dest), canonical_key(str(entry.get("key") or "")))}
+
+
+def previously_installed() -> dict[Path, dict]:
+    """Recorded managed files, with native OMP ownership limited to the active agent root."""
+    known: dict[Path, dict] = {}
     prefixes = managed_prefixes()
 
     def remember(dest: str, key: str, sha: object) -> None:
@@ -92,18 +138,16 @@ def previously_installed() -> dict[str, dict]:
         key = canonical_key(key)
         if not isinstance(sha, str) or not key.startswith(prefixes):
             return
-        known.setdefault(dest, {"key": key, "hashes": set()})["hashes"].add(sha)
+        path = Path(dest)
+        if _active_omp_file(path, key):
+            known.setdefault(path, {"key": key, "hashes": set()})["hashes"].add(sha)
 
-    try:
-        ledger = json.loads(LEDGER.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        ledger = {}
-    for dest, entry in (ledger.get("files") or {}).items():
+    for dest, entry in _ledger_files().items():
         if isinstance(entry, dict):
             remember(dest, str(entry.get("key") or ""), entry.get("sha256"))
     for item in _receipts():
-        if item.get("action") in ("create", "replace") and item.get("dest"):
-            remember(str(item["dest"]), str(item.get("key") or ""), item.get("post_sha256"))
+        if item.get("action") in ("create", "replace") and isinstance(item.get("dest"), str) and item["dest"]:
+            remember(item["dest"], str(item.get("key") or ""), item.get("post_sha256"))
     return known
 
 
@@ -119,7 +163,8 @@ def remove_empty_skill_dir(path: Path, key: str) -> None:
             except OSError:
                 pass
         return
-    if managed_key.startswith((AGY_SKILLS_PREFIX, CODEX_SKILLS_PREFIX, OPENCODE_SKILLS_PREFIX)):
+    if managed_key.startswith((AGY_SKILLS_PREFIX, CODEX_SKILLS_PREFIX, OPENCODE_SKILLS_PREFIX,
+                               OMP_SKILLS_PREFIX)):
         if path.name == "SKILL.md":
             try:
                 path.parent.rmdir()
@@ -135,12 +180,11 @@ def remove_empty_skill_dir(path: Path, key: str) -> None:
 
 def stale_files(current_dests: set[str]) -> tuple[list[tuple[Path, dict]], list[Path]]:
     """(removable, kept-because-edited) among recorded files this release does not ship."""
-    current = {str(Path(d)) for d in current_dests}
+    current = {Path(d) for d in current_dests}
     removable: list[tuple[Path, dict]] = []
     edited: list[Path] = []
-    for dest, entry in sorted(previously_installed().items()):
-        path = Path(dest)
-        if str(path) in current or not path.is_file():
+    for path, entry in sorted(previously_installed().items()):
+        if path in current or not path.is_file():
             continue
         if _file_sha256(path) in entry["hashes"]:
             removable.append((path, entry))
@@ -159,6 +203,9 @@ def prune(
     removable, edited = stale_files(current_dests)
     removed_stems: list[str] = []
     kept = 0
+    # Remove the native entry point before its hooks: a failed unlink must not leave a
+    # still-loadable extension pointing at scripts this transaction already removed.
+    removable.sort(key=lambda item: item[1]["key"] != OMP_EXTENSION)
     for path, entry in removable:
         if keep_prefixes and entry["key"].startswith(keep_prefixes):
             kept += 1
@@ -188,7 +235,7 @@ def prune(
     if kept:
         plan.warn(
             f"kept {kept} hook script(s) of a host no longer chosen: its hook registration could "
-            "not be read, so it still runs them; fix that file, then install again"
+            "not be removed and may still run them; fix or remove it, then install again"
         )
     for path in edited:
         plan.warn(
@@ -198,21 +245,18 @@ def prune(
     return removed_stems
 
 
-def write_ledger(targets: list[tuple[Path, Path, str]], apply: bool) -> None:
+def write_ledger(targets: list[tuple[Path, Path, str]], plan: Plan, apply: bool, backup_root: Path) -> None:
     """Record what this install left in place, so the next one can tell ours from yours."""
     if not apply:
         return
     prefixes = managed_prefixes()
-    files = {}
+    files = _other_omp_files()
     for _source, dest, key in targets:
         sha = _file_sha256(dest)
         if sha and key.startswith(prefixes):
             files[str(dest)] = {"key": key, "sha256": sha}
-    from exoma.core.workspace.workspace_paths import atomic_write_text
-
-    atomic_write_text(
-        LEDGER, json.dumps({"schema": _LEDGER_SCHEMA, "files": files}, indent=2) + "\n"
-    )
+    content = json.dumps({"schema": _LEDGER_SCHEMA, "files": files}, indent=2) + "\n"
+    _write_generated(LEDGER, f"{CLAUDE_HOST}/{LEDGER.name}", content, plan, apply, backup_root)
 
 
 def shipped_hook_stems() -> set[str]:

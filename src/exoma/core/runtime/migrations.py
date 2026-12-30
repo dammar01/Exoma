@@ -59,6 +59,7 @@ BACKUPS_KEPT = 3
 _INTERNAL = (
     "sessions",
     "provider-sessions",
+    "omp-sessions",
     "reports",
     "audit.jsonl",
     "usage.jsonl",

@@ -7,8 +7,10 @@ stayed green while every real CLI invocation printed its JSON and then died on a
 """
 
 import json
+import os
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 from exoma import cli as main
@@ -78,9 +80,46 @@ def _check_usage_errors() -> None:
     assert_true(option.returncode == 2 and "Traceback" not in option.stderr, "an option without a command stays a usage error")
 
 
+def _check_read_only_startup() -> None:
+    for args in (["--version"], ["-V"], ["install", "claude", "--no-input", "--dry-run"]):
+        with tempfile.TemporaryDirectory() as home:
+            env = dict(os.environ, HOME=home, USERPROFILE=home, AGENT_HOME=home, EXOMA_HOME=home,
+                       PYTHONPATH=str(REPO_ROOT / "src"))
+            env.pop("CLAUDE_CONFIG_DIR", None)
+            proc = subprocess.run([sys.executable, "-m", "exoma", *args], env=env, cwd=home,
+                                  capture_output=True, timeout=60, **no_console())
+            expected = b"DRY RUN" if args[0] == "install" else b"exoma "
+            assert_true(proc.returncode == 0 and expected in proc.stdout, f"{args}: {proc.stderr!r}")
+            assert_true(not any(Path(home).iterdir()), f"{args} must leave an empty home untouched")
+
+
+def _check_browser_attach() -> None:
+    import contextlib
+    import io
+    from unittest.mock import patch
+    from exoma import check
+
+    with tempfile.TemporaryDirectory() as tmp:
+        jobs = check.JobManager(Path(tmp) / "jobs")
+        for verdict, expected in (("pass", 0), ("fail", 2), ("incomplete", 2), (None, 0)):
+            job = jobs.create_job("verify-browser", "check", "browser", tmp, None)
+            meta = {"command": "verify", "verdict": verdict} if verdict else {"command": "verify-browser", "phase": "draft"}
+            content = verdict or "draft"
+            jobs.complete_job(job["job_id"], {"ok": True, "content": content, "meta": meta})
+            for flags in ([], ["--wait"]):
+                argv = ["exoma check", job["job_id"], "--result", *flags]
+                with patch.object(check, "JOB_MANAGER", jobs), patch.object(sys, "argv", argv), \
+                        contextlib.redirect_stdout(io.StringIO()) as out:
+                    code = check.main()
+                assert_true(code == expected and out.getvalue() == content,
+                            f"{argv} for {content}: exit {code}, output {out.getvalue()!r}")
+
+
 def _test_cli_script_reaches_its_exit_code() -> None:
     _check_command_help()
     _check_usage_errors()
+    _check_read_only_startup()
+    _check_browser_attach()
     # `status` for a job that does not exist: no provider, no workspace write, and it still
     # travels the full print-then-exit path at the bottom of the `__main__` block.
     proc = _run_cli("--command", "status", "--job-id", "job_cli_probe_does_not_exist")
@@ -118,7 +157,6 @@ def _test_cli_script_reaches_its_exit_code() -> None:
         got = main._browser_exit_commands(*arguments)
         assert_true(got == expected, f"{label}: expected {expected}, got {got}")
 
-    import tempfile
     from exoma.core.evidence.result_shaping import archive_and_pointer_result
 
     with tempfile.TemporaryDirectory(prefix="exoma-cli-ptr-") as tmp:

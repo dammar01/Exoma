@@ -308,7 +308,7 @@ def _pin_beside_settings(r: _Repro) -> None:
     real_pin = osutil.pinned_python_path()
     existed = real_pin.exists()
     dest = r.base / "claude-dir" / "settings.json"
-    installer_settings._pin_python(dest, Plan(), True)
+    installer_settings._pin_python(dest, Plan(), True, r.base / "backup")
     pin = dest.parent / "hooks" / osutil.PINNED_PYTHON_FILE
     assert_true(pin.read_text(encoding="utf-8").strip() == Path(sys.executable).as_posix(),
                 f"K: the pin is written beside the target settings.json: {pin}")

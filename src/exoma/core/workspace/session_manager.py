@@ -14,6 +14,9 @@ _OPENCODE_ID_PREFIX = "ses_"
 
 
 def _legacy_id_fits(provider: str, provider_session_id: str) -> bool:
+    if provider == "omp":
+        # OMP postdates provider_sessions. Legacy UUIDs can belong to Codex or Claude.
+        return False
     if provider == "opencode":
         return provider_session_id.startswith(_OPENCODE_ID_PREFIX)
     return not provider_session_id.startswith(_OPENCODE_ID_PREFIX)
@@ -216,9 +219,10 @@ def reset_provider_session(session: dict, provider: str | None, reason: str) -> 
 
 
 class SessionManager:
-    def __init__(self, session_dir: Path = SESSION_DIR) -> None:
+    def __init__(self, session_dir: Path = SESSION_DIR, *, initialize: bool = True) -> None:
         self.session_dir = Path(session_dir)
-        self.session_dir.mkdir(parents=True, exist_ok=True)
+        if initialize:
+            self.session_dir.mkdir(parents=True, exist_ok=True)
 
     def load_or_create(self, session_id: str) -> dict:
         if not session_id or not session_id.strip():

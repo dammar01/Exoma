@@ -42,7 +42,7 @@ import re
 import time
 from pathlib import Path
 
-from exoma.config.providers import provider_command_default, provider_models
+from exoma.config.providers import OMP_THINKING_LEVELS, provider_command_default, provider_models
 from exoma.config.settings import getenv
 from exoma.core.workspace.workspace_paths import atomic_write_text
 from exoma.utils import osutil
@@ -343,7 +343,37 @@ def _read_agy() -> list[dict]:
     return entries
 
 
-_READERS = {"opencode": _read_opencode, "codex": _read_codex, "agy": _read_agy}
+def _read_omp() -> list[dict]:
+    """OMP 19.4.9 models-cli.ts: {models:[{selector,thinking:[effort]|null}]}.
+
+    Exclude extension-provided models: delegated calls intentionally load no extensions.
+    The CLI itself accepts off/auto in addition to the model's concrete effort ladder.
+    """
+    listed = _run_list("omp", ["models", "--json", "--no-extensions"])
+    if not listed:
+        return []
+    try:
+        data = json.loads(listed)
+    except ValueError:
+        return []
+    entries = []
+    if not isinstance(data, dict) or not isinstance(data.get("models"), list):
+        return []
+    for row in data["models"]:
+        if not isinstance(row, dict) or row.get("kind", "chat") != "chat":
+            continue
+        selector = row.get("selector")
+        if not isinstance(selector, str) or "/" not in selector:
+            continue
+        thinking = row.get("thinking")
+        efforts = ()
+        if isinstance(thinking, list) and thinking:
+            efforts = tuple(level for level in OMP_THINKING_LEVELS if level in {"off", "auto"} or level in thinking)
+        entries.append({"id": selector, "efforts": efforts})
+    return entries
+
+
+_READERS = {"opencode": _read_opencode, "codex": _read_codex, "agy": _read_agy, "omp": _read_omp}
 
 
 # ------------------------------------------------------------------ cache
@@ -365,7 +395,12 @@ def _cache_path() -> Path | None:
 
 
 def _cache_key(provider: str) -> str:
-    return f"{provider}|{provider_command_default(provider, os.getenv)}"
+    key = f"{provider}|{provider_command_default(provider, os.getenv)}"
+    if provider == "omp":
+        from exoma.installer.base import omp_home
+
+        key += "|" + os.path.normcase(omp_home(osutil.agent_home()))
+    return key
 
 
 def _cache_lookup(provider: str) -> list[dict] | None:
@@ -374,7 +409,11 @@ def _cache_lookup(provider: str) -> list[dict] | None:
     path = _cache_path()
     if path is None:
         return None
-    entry = (_read_json(path) or {}).get(_cache_key(provider))
+    try:
+        key = _cache_key(provider)
+    except ValueError:  # An invalid OMP_PROFILE has no cache identity.
+        return None
+    entry = (_read_json(path) or {}).get(key)
     if not isinstance(entry, dict):
         return None
     read_at = entry.get("read_at")

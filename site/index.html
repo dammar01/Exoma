@@ -279,7 +279,7 @@
 
 <section id="install">
   <div class="wrap">
-    <h2>Preview every change, then install</h2>
+    <h2>Preview your settings, then install</h2>
     <p class="intro"><a href="https://github.com/dammar01/Exoma/blob/main/docs/installation.md">Full installation guide</a> <a href="https://github.com/dammar01/Exoma/blob/main/docs/team-guide/troubleshooting.md">If something fails</a></p>
     <div class="install">
       <ol>
@@ -289,17 +289,19 @@
           <p class="or">Without uv: <code>pipx install exoma</code></p>
         </li>
         <li>
-          <p>See every change it would make. Nothing is written.</p>
+          <p>Preview changes for the flags you give and any saved settings. Nothing is written.</p>
           <div class="command"><code>exoma install claude <span class="nb">--only-command</span> <span class="nb">--dry-run</span></code><button type="button" hidden aria-label="Copy the preview command" data-copied="Copied" data-failed="Selected">Copy</button></div>
+          <p class="or">To choose OpenCode without prompts, add <code><span class="nb">--provider</span> opencode <span class="nb">--model</span> MODEL_ID <span class="nb">--no-input</span></code> to both commands. Replace <code>MODEL_ID</code> with an ID from <code>opencode models</code>.</p>
         </li>
         <li>
-          <p>Apply it. With this option, Exoma routes a request only when you type a command.</p>
+          <p>Install without <code class="nb">--dry-run</code>. With <code class="nb">--only-command</code>, Exoma routes a request only when you type a command.</p>
           <div class="command"><code>exoma install claude <span class="nb">--only-command</span></code><button type="button" hidden aria-label="Copy the apply command" data-copied="Copied" data-failed="Selected">Copy</button></div>
-          <p class="or">It asks which second agent to use. If unsure, choose OpenCode, the only one that is stopped from reading secret files. <a class="ref" data-cite="docs/installation.md:100" data-quote="the only provider that also denies secret-file reads" href="https://github.com/dammar01/Exoma/blob/v1.4.4/docs/installation.md?plain=1#L100"><span class="nb">installation.md:100</span></a></p>
+          <p class="or">Without <code class="nb">--no-input</code>, terminal prompts let you change the plan by choosing a second agent, adding browser tools or updating provider CLIs. If unsure, choose OpenCode, the only one that is stopped from reading secret files. <a class="ref" data-cite="docs/installation.md:100" data-quote="the only provider that also denies secret-file reads" href="https://github.com/dammar01/Exoma/blob/v1.4.4/docs/installation.md?plain=1#L100"><span class="nb">installation.md:100</span></a></p>
         </li>
         <li>
           <p>Open your project in Claude Code and set it up there.</p>
           <div class="command"><code>/.init</code><button type="button" hidden aria-label="Copy the setup command" data-copied="Copied" data-failed="Selected">Copy</button></div>
+          <p class="or">If you chose OpenCode but left the model unset, run <code>/.provider</code> now to choose one before your first <code>/.explore</code>.</p>
         </li>
         <li>
           <p>Check the setup. It must report <code>READY</code>; if not, it lists what to fix. <a class="ref" data-cite="docs/installation.md:149" data-quote="must report **`READY`**" href="https://github.com/dammar01/Exoma/blob/v1.4.4/docs/installation.md?plain=1#L149"><span class="nb">installation.md:149</span></a></p>

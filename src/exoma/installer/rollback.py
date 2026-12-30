@@ -24,10 +24,9 @@ from exoma.installer.base import (
     codex_hooks_state,
     Plan,
     _RECEIPT_SCHEMA_VERSION,
-    _backup,
     _file_sha256,
-    _record,
     _save_displaced_conflict,
+    _write_generated,
 )
 
 _MODE_FILE = HOME / ".claude" / ".workflow-install-mode.json"
@@ -74,11 +73,13 @@ def _migrated_hosts() -> tuple[str, ...] | None:
     # still Exoma's, and this install repairs it rather than withdrawing the host.
     if codex_current and codex_hook_events_present(codex_current.get("hooks"), launchable=False):
         hosts += ("codex",)
-    from exoma.installer.base import opencode_home
+    from exoma.installer.base import opencode_home, omp_home
 
-    # OpenCode's only registration is the plugin file itself.
+    # OpenCode's only registration is the plugin file; omp's is its native extension.
     if (opencode_home() / "plugins" / "exoma.js").is_file():
         hosts += ("opencode",)
+    if (omp_home() / "extensions" / "exoma.js").is_file():
+        hosts += ("omp",)
     return hosts
 
 
@@ -147,27 +148,8 @@ def _store_install_mode(
         f"hosts: {', '.join(hosts)}"
         + (f"; agy permissions: {'on' if agy_permissions else 'off'}" if "agy" in hosts else "")
     )
-    if _MODE_FILE.is_file() and _MODE_FILE.read_bytes() == content.encode("utf-8"):
-        plan.add("unchanged", _MODE_FILE, detail)
-        return
-
-    pre_sha256 = _file_sha256(_MODE_FILE)
-    saved = (
-        _backup(
-            _MODE_FILE,
-            backup_root,
-            plan,
-            apply,
-            f"{CLAUDE_HOST}/workflow-install-mode.json",
-        )
-        if _MODE_FILE.exists()
-        else None
-    )
-    plan.add("mode", _MODE_FILE, detail)
-    if apply:
-        _MODE_FILE.parent.mkdir(parents=True, exist_ok=True)
-        _MODE_FILE.write_text(content, encoding="utf-8")
-        _record("mode", _MODE_FILE, f"{CLAUDE_HOST}/workflow-install-mode.json", saved, pre_sha256)
+    _write_generated(_MODE_FILE, f"{CLAUDE_HOST}/workflow-install-mode.json", content, plan, apply,
+                     backup_root, action="mode", detail=detail)
 
 
 def _backup_dirs() -> list[Path]:
@@ -180,6 +162,29 @@ def _backup_dirs() -> list[Path]:
         key=lambda p: p.name,
         reverse=True,
     )
+
+
+def _rollback_entries(entries: list[dict]) -> list[dict]:
+    """A shared instruction file has one original, but one receipt entry per managed block."""
+    by_dest = {}
+    for item in entries:
+        dest = Path(item["dest"])
+        first = by_dest.get(dest)
+        if first is None:
+            by_dest[dest] = item
+            continue
+        intermediate = first.get("post_sha256")
+        if (first.get("pending") or item.get("pending") or not isinstance(intermediate, str)
+                or item.get("pre_sha256") != intermediate or not item.get("backup")
+                or _file_sha256(Path(item["backup"])) != intermediate):
+            raise ValueError(f"{dest}: inconsistent intermediate backup or receipt")
+        action = first["action"]
+        if item.get("action") == "remove":
+            if not first.get("backup"):
+                raise ValueError(f"{dest}: removal has no original backup")
+            action = "remove"
+        by_dest[dest] = {**first, "action": action, "post_sha256": item["post_sha256"]}
+    return list(by_dest.values())
 
 
 def _rollback_paths(item, transaction, index):
@@ -206,26 +211,37 @@ def _run_rollback(which: str | None, apply: bool) -> int:
     if not dirs:
         print("[ROLLBACK] no install backups found under ~/.claude/backups/")
         return 1
-    if which:
-        chosen = next(
-            (d for d in dirs if d.name == which or d.name == f"install_{which}"), None
-        )
-        if chosen is None:
-            print(f"[ROLLBACK] no backup named {which}. Available:")
-            for d in dirs[:10]:
-                print(f"  {d.name}")
-            return 1
-    else:
-        chosen = dirs[0]
-
-    receipt_path = chosen / "install_receipt.json"
-    if not receipt_path.is_file():
+    for chosen in dirs:
+        if which and chosen.name not in (which, f"install_{which}"):
+            continue
+        receipt_path = chosen / "install_receipt.json"
+        if receipt_path.is_file():
+            break
+        # --update-providers can recreate an empty install's directory just for its journal.
+        journal = chosen / "provider_update.json"
+        try:
+            journal_only = journal.is_file() and all(p.name == journal.name for p in chosen.iterdir())
+        except OSError as exc:
+            print(f"[ROLLBACK] unable to inspect {chosen}: {exc}")
+            return 2
+        if journal_only:
+            print(f"[ROLLBACK] {chosen.name} contains only a provider update journal; no files to undo.")
+            print(f"  For provider pin-back commands, see {journal}")
+            if which:
+                return 1
+            continue
         # Pre-receipt installs left only the backup files. Restoring those blindly would
         # not undo the files the install CREATED, leaving a half-rolled-back config that
         # looks complete — refuse instead, and say what can be done by hand.
         print(f"[ROLLBACK] {chosen.name} has no install_receipt.json (installed by an")
         print("  older build). Its backups are still there and can be copied back by hand:")
         print(f"  {chosen}")
+        return 1
+    else:
+        if which:
+            print(f"[ROLLBACK] no backup named {which}. Available:")
+            for d in dirs[:10]:
+                print(f"  {d.name}")
         return 1
 
     try:
@@ -242,13 +258,13 @@ def _run_rollback(which: str | None, apply: bool) -> int:
 def _replay_receipt(chosen: Path, receipt_path: Path, apply: bool) -> int:
     try:
         receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
+    except (OSError, ValueError) as exc:
         print(f"[ROLLBACK] invalid receipt: {exc}")
         return 1
-    entries = receipt.get("entries", [])
     if (
-        receipt.get("schema_version") != _RECEIPT_SCHEMA_VERSION
-        or not isinstance(entries, list)
+        not isinstance(receipt, dict)
+        or receipt.get("schema_version") != _RECEIPT_SCHEMA_VERSION
+        or not isinstance(receipt.get("entries"), list)
     ):
         print(f"[ROLLBACK] {chosen.name} uses an unsupported receipt schema.")
         print("  Refusing an unverified rollback; restore its backups manually if needed.")
@@ -266,6 +282,7 @@ def _replay_receipt(chosen: Path, receipt_path: Path, apply: bool) -> int:
     journal = receipt.get("rollback")
     try:
         transaction = uuid.UUID(journal["transaction"]).hex if journal is not None else uuid.uuid4().hex
+        entries = _rollback_entries(receipt["entries"])
         operations = [_rollback_paths(item, transaction, idx) for idx, item in enumerate(entries)]
         if journal is not None and journal["operations"] != operations:
             raise ValueError("operation list differs from the install receipt")
@@ -278,7 +295,7 @@ def _replay_receipt(chosen: Path, receipt_path: Path, apply: bool) -> int:
         return 2
     completed_files = []
     for idx, item in enumerate(entries):
-        if not isinstance(item, dict) or not item.get("dest"):
+        if not item.get("dest") or (item.get("backup") is not None and not isinstance(item["backup"], str)):
             conflicts.append("receipt contains an invalid entry")
             continue
         dest = Path(item["dest"])

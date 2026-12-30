@@ -39,6 +39,7 @@ import os
 from pathlib import Path
 
 from exoma.config.providers import (
+    OMP_THINKING_LEVELS,
     bundled_providers,
     provider_agent_default,
     provider_boundary_warning,
@@ -264,6 +265,17 @@ def _apply(project_root: Path, payload: str) -> dict:
     # so a selection that skipped the picker's question still says what it accepted.
     boundary_warning = provider_boundary_warning(provider)
     warnings: list[str] = [boundary_warning] if boundary_warning else []
+    if provider == "omp":
+        if not model:
+            return _refuse(
+                "omp requires an explicit model",
+                next_action="Enter a model ID with 'omp|provider/model' or pass --model provider/model at install time.",
+            )
+        if effort and effort not in OMP_THINKING_LEVELS:
+            return _refuse(
+                f"{effort!r} is not an omp thinking level",
+                next_action="omp accepts: " + ", ".join(OMP_THINKING_LEVELS),
+            )
     # Checked against what the CLI lists now, falling back to the shortlist: a model the
     # picker offered from the live catalog must not be refused for being newer than it.
     entry = model_catalog.lookup(provider, model)
@@ -343,9 +355,14 @@ def _apply(project_root: Path, payload: str) -> dict:
                 )
             route_models[name] = model_catalog.compose_model_id(route_model, variant_effort)
             continue
-        # Same standard the default model is held to: the shortlist is a menu, so an
-        # off-menu pin is reported and kept. Effort is global (`Router._effort_for`), so
-        # there is nothing per-route to check it against.
+        # OMP's live-only models are unknown to Router._effort_for, so each route
+        # receives the selected --thinking level unchanged.
+        if provider == "omp" and effort and route_entry and effort not in route_entry["efforts"]:
+            return _refuse(
+                f"routes.{name}: {effort!r} is not accepted by {route_model}",
+                next_action=f"Choose a route model that accepts {effort!r}, or omit the effort.",
+            )
+        # As for the default model, keep off-menu pins.
         if route_entry is None and has_menu:
             warnings.append(
                 f"routes.{name}: {route_model!r} is not in the catalog for {provider}"

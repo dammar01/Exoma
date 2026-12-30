@@ -445,7 +445,7 @@ GATE_BLOCKS_MAX_FILES = 64
 GATE_BLOCKS_MAX_BYTES_PER_FILE = 256 * 1024
 GATE_BLOCKS_MAX_LINES = 5000
 _GATE_BLOCK_HOOKS = frozenset({
-    "intent-gate-check", "execution-gate", "agy-host", "codex-host", "opencode-host",
+    "intent-gate-check", "execution-gate", "agy-host", "codex-host", "opencode-host", "omp-host",
 })
 _GATE_BLOCK_RULES = frozenset({
     "preflight", "preflight_quota", "runner_malformed", "session_binding",
@@ -1063,9 +1063,7 @@ def run_doctor(
             "(unknown key or wrong type — silently ignored)"
         )
 
-    # /.verify runs only the test commands the project allowlists. With none listed it runs
-    # no test at all and every verify carries that gap, so the user is told here — as a
-    # warning, since a project may choose review-only verification.
+    # An empty allowlist is advisory: a project may rely on review checks alone.
     from exoma.core.evidence import verify_tests
 
     test_allowlist = verify_tests.configured(project_root)
@@ -1073,8 +1071,10 @@ def run_doctor(
     if not test_allowlist:
         recommended_fixes.append(
             "WARNING: commands.verify_test_commands in .workflow/config.json is empty, so "
-            f"{invoke('verify')} runs no test and every verify reports that gap — list the test command "
-            'prefixes the runtime may run, e.g. ["python -m pytest", "npm test"]'
+            f"{invoke('verify')} runs no tests. List allowed prefixes, e.g. [\"python -m pytest\", \"npm test\"]. "
+            "If no test applies, a review-only pass requires actual review checks and a tests.json "
+            "request with commands: [] and a one-line reason. A missing or invalid request leaves "
+            "verification incomplete."
         )
 
     # A pre-marker install wrote the main-agent config as plain text at the top of
@@ -1559,7 +1559,14 @@ def run_doctor(
     if self_update_notice:
         recommended_fixes.append(f"WARNING: this Exoma was {self_update_notice}")
 
-    integrity: object = _bundle_integrity(BUNDLE_CONFIG_DIR, BUNDLE_MANIFEST, project_root)
+    profile_error: str | None = None
+    try:
+        integrity: object = _bundle_integrity(BUNDLE_CONFIG_DIR, BUNDLE_MANIFEST, project_root)
+    except ValueError as exc:
+        if str(exc) != "invalid OMP_PROFILE name":
+            raise
+        integrity = {"profile_invalid": str(exc)}
+        profile_error = str(exc)
     checks["bundle_integrity"] = integrity
     if isinstance(integrity, dict):
         if integrity.get("error"):
@@ -1604,12 +1611,23 @@ def run_doctor(
 
     # Each chosen host's own files (`both` reports both). Loading them is the host's to
     # prove: the Agy /.doctor skill asks the model in that session to look.
-    hosts = _host_status()
+    try:
+        hosts = _host_status()
+    except ValueError as exc:
+        if str(exc) != "invalid OMP_PROFILE name":
+            raise
+        hosts = {"chosen": [], "hosts": {}}
+        profile_error = profile_error or str(exc)
     checks["hosts"] = hosts
     config_dir_notice = claude_config_dir_notice() if "claude" in hosts["chosen"] else None
     if config_dir_notice:
         checks["claude_config_dir"] = config_dir_notice
         recommended_fixes.append(f"WARNING: {config_dir_notice}")
+    if profile_error:
+        issues.append(f"host omp: {profile_error}")
+        recommended_fixes.append(
+            "Set OMP_PROFILE to a name matching [A-Za-z0-9_-]+, or unset it, then rerun doctor"
+        )
     for host, state in hosts["hosts"].items():
         if state.get("refused"):
             # A chosen host that cannot be installed on this machine: one issue naming

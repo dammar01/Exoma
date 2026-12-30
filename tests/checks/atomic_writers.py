@@ -230,9 +230,12 @@ def _writers(root: Path) -> list[tuple[str, callable, callable, bool]]:
         original = stale.LEDGER
         stale.LEDGER = ledger
         try:
-            stale.write_ledger([], apply=True)
+            # Each retry scenario needs a real change, not an unchanged ledger.
+            ledger.write_text('{"files": {"obsolete": {}}}', encoding="utf-8")
+            stale.write_ledger([], base.Plan(), True, root / "backup")
         finally:
             stale.LEDGER = original
+            base._reset_receipt()
 
     def ledger_landed():
         return json.loads(ledger.read_text(encoding="utf-8"))["files"] == {}

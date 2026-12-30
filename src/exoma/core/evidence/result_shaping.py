@@ -267,6 +267,19 @@ def archive_and_pointer_result(
     return full, pointer
 
 
+def _browser_exit_commands(command: str, result: dict, job_command: str | None) -> tuple[str, str | None]:
+    """Executed browser scenarios exit like verify; drafts keep ordinary completion semantics."""
+    via_job = command in {"await", "result"}
+    if (job_command if via_job else command) != "verify-browser":
+        return command, job_command
+    payload = result
+    if command == "result" and isinstance(result, dict) and isinstance(result.get("output"), dict):
+        payload = result["output"]
+    meta = (payload.get("meta") or {}) if isinstance(payload, dict) else {}
+    mapped = "verify" if meta.get("command") == "verify" else "verify-browser"
+    return (command, mapped) if via_job else (mapped, job_command)
+
+
 def _verify_exit_code(
     command: str, result: dict, job_command: str | None = None
 ) -> int:

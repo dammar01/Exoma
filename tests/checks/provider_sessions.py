@@ -9,18 +9,21 @@ selected again.
 """
 
 from __future__ import annotations
-from exoma.core.workspace.workspace_paths import data_dir
 
 import json
 import os
 import shutil
 import tempfile
+from functools import cache
 from pathlib import Path
+from unittest.mock import patch
 
 from exoma.core.prompt.router import Router
 from exoma.core.provider.executor import Executor
 from exoma.core.runtime.state import ensure_workflow_workspace
 from exoma.core.workspace.session_manager import SessionManager, bind_provider
+from exoma.core.workspace.workspace_paths import data_dir
+from exoma.utils import git
 from tests.checks.continuation import _EVIDENCE
 from tests.checks.support import assert_true
 
@@ -233,7 +236,12 @@ def _test_provider_threads_are_kept_per_provider() -> None:
                 (after.resumed[0] == "codex-cut") is kept,
                 f"a continuation that ended in {error_type}: kept={kept}, resumed={after.resumed}",
             )
-        _check_a_thread_that_keeps_failing_is_replaced(root, store)
+        # The recovery matrix never changes Git refs. Reuse the real probes, not session state.
+        with (
+            patch.object(git, "current_branch", cache(git.current_branch)),
+            patch.object(git, "head_commit", cache(git.head_commit)),
+        ):
+            _check_a_thread_that_keeps_failing_is_replaced(root, store)
     finally:
         shutil.rmtree(root, ignore_errors=True)
 

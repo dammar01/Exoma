@@ -45,6 +45,8 @@ def _legacy_workspace() -> Path:
     (wf / "state.json").write_text("{}", encoding="utf-8")
     (wf / "runtime").mkdir()
     (wf / "provider-sessions").mkdir()
+    (wf / "omp-sessions").mkdir()
+    (wf / "omp-sessions" / "thread.jsonl").write_bytes(b"session\n")
     (wf / "notes.txt").write_text("the user's", encoding="utf-8")
     (wf / "e2e").mkdir()
     (wf / "e2e" / "secrets.json").write_text(
@@ -64,6 +66,8 @@ def _check_migration_moves_everything_once() -> None:
         report = result["migrations"][0]
         data = wf / "data"
         assert_true(not is_legacy_layout(root) and data.is_dir(), "the workspace is on the data layout")
+        assert_true((data / "omp-sessions" / "thread.jsonl").read_bytes() == b"session\n"
+                    and not (wf / "omp-sessions").exists(), "the OMP session moves with its provider id")
         for name in ("sessions", "provider-sessions", "usage.jsonl", "audit.jsonl", "facts.jsonl", "evidence.jsonl"):
             assert_true((data / name).exists() and not (wf / name).exists(), f"{name} moved into data/")
         assert_true(
@@ -242,6 +246,7 @@ def _check_failed_migration_is_rolled_back() -> None:
         assert_true(raised, "a failed migration is reported as rolled back")
         assert_true(
             is_legacy_layout(root) and (wf / "usage.jsonl").exists() and (wf / "sessions" / "s1").is_dir()
+            and (wf / "omp-sessions" / "thread.jsonl").read_bytes() == b"session\n"
             and not (wf / "data").exists() and not (wf / "data.migrating").exists(),
             "and everything is back where it was",
         )
@@ -381,7 +386,7 @@ def _check_stranded_staging_is_recovered() -> None:
     staging = wf / "data.migrating"
     (staging / "backups").mkdir(parents=True)
     for entry in list(wf.iterdir()):
-        if entry.name in ("sessions", "provider-sessions", "usage.jsonl", "audit.jsonl", "facts.jsonl", "evidence.jsonl"):
+        if entry.name in ("sessions", "provider-sessions", "omp-sessions", "usage.jsonl", "audit.jsonl", "facts.jsonl", "evidence.jsonl"):
             shutil.move(str(entry), str(staging / entry.name))
     (staging / ".migration-pending.json").write_text('{"stamp": "20260101_000000_1", "pending": []}', encoding="utf-8")
     try:
@@ -407,7 +412,7 @@ def _check_staging_beside_live_data() -> None:
         root = _legacy_workspace()
         wf = root / ".workflow"
         (wf / "data.migrating").mkdir()
-        for name in ("sessions", "provider-sessions", "usage.jsonl", "audit.jsonl", "facts.jsonl", "evidence.jsonl"):
+        for name in ("sessions", "provider-sessions", "omp-sessions", "usage.jsonl", "audit.jsonl", "facts.jsonl", "evidence.jsonl"):
             shutil.move(str(wf / name), str(wf / "data.migrating" / name))
         return root
 

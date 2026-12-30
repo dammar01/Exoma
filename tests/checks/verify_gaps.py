@@ -186,6 +186,17 @@ def _test_quick_verify_gaps() -> None:
         )
 
         quick_verify.shutil.which = lambda _tool: "pyflakes"
+        quick_verify._run = lambda _argv, _root: (3, "")
+        result = quick_verify.run(root, "verify-name-tool-silent")
+        report = result["meta"]["quick_verify"]
+        assert_true(result["meta"]["verdict"] == "incomplete" and main._verify_exit_code("verify", result) == 2
+                    and not report["passed"] and report["not_checked"][0]["file"] == "names.py"
+                    and "pyflakes exited 3 without diagnostics" in result["content"],
+                    f"a silent name checker failure must leave a visible verification gap: {result}")
+        quick_verify._run = lambda _argv, _root: (0, "")
+        result = quick_verify.run(root, "verify-names-clean")
+        assert_true(result["meta"]["verdict"] == "pass" and result["meta"]["quick_verify"]["passed"] == ["names.py"],
+                    "a clean checker can still pass without diagnostics")
         quick_verify._run = lambda _argv, _root: (1, "undefined name 'missing_name'")
         result = quick_verify.run(root, "verify-names")
         assert_true(

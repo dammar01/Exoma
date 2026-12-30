@@ -11,8 +11,8 @@ the package, `src/exoma/` in the repository.
 
 Two roles, strictly separated:
 
-- **main_agent** — the agent you use (Claude Code, Agy, Codex CLI, or OpenCode). Orchestrator, user interface, and the **only** one allowed to write files.
-- **second_agent** — the selected provider (OpenCode, Codex, Agy, or Claude Code), a **read-only** evidence gatherer by role. Not the final answer. How far that is enforced depends on the provider: OpenCode, Codex and Claude Code calls cannot write, Agy writes are only detected afterwards, and only OpenCode also denies secret-file reads. See [Security](security.md).
+- **main_agent** — the agent you use (Claude Code, Agy, Codex CLI, OpenCode, or OMP). Orchestrator, user interface, and the **only** one allowed to write files.
+- **second_agent** — the selected provider (OpenCode, Codex, Agy, Claude Code, or OMP), a **read-only** evidence gatherer by role. Not the final answer. OpenCode, Codex and Claude Code calls cannot write, OMP exposes only read tools, and Agy writes are detected afterwards. Only OpenCode also denies secret-file reads. See [Security](security.md).
 
 Terms: `main_agent` and `second_agent` are the identifiers the runtime, hooks, skills and
 JSON fields use. Prose elsewhere may say *primary agent* and *second agent* (or *secondary
@@ -41,7 +41,7 @@ Prompt user
 → python -m exoma --command await → JobManager → detached worker
 → Executor → Router
 → Graphify leads + fact store → PromptBuilder
-→ selected provider adapter (OpenCode/Codex/Agy/Claude) → second_agent
+→ selected provider adapter (OpenCode/Codex/Agy/Claude/OMP) → second_agent
 → sub-agent fan-out when enabled
 → contract validation + digest + evidence storage
 → await returns {ok, output_path, artifact_path, receipt, meta} → read result.json → delegate-ack
@@ -128,7 +128,7 @@ and re-dispatch with those paths removed and only the needed facts stated in the
 | Requirement | Notes |
 |---|---|
 | Python 3.11+ | stdlib `tomllib`: the installer parses Codex's `config.toml` before it writes it. `exoma`, `exoma install` and `exoma check` reject older Python with a single message (the version and interpreter in use) before any import. The `.sh` hooks run the interpreter `exoma install` pinned in `~/.claude/hooks/python.path` (the one it ran under and installed the extras into, also named by generated `.workflow/*.sh`); without that file they pick one by running it, in order `python3`, `python`, `py -3`; one that does not run (WindowsApps alias) or is older than 3.11 is skipped, and with none of them the hook fails open. The pin is taken without asking its version: after moving to a newer Python, run `exoma install` from it and `/.upgrade` each workspace. `/.doctor` reports a pin older than 3.11; `exoma install --check` does not check the pin |
-| `opencode` on `PATH` | only for delegated commands |
+| Selected provider CLI on `PATH` | `opencode`, `codex`, `agy`, `claude`, or `omp`; only for delegated commands. OMP requires a native executable on Windows, not a `.cmd`/`.bat` shim |
 | `git` on `PATH` | optional; used by `sweep` and the `syntax` verify mode |
 | Runtime dependencies | **zero**; the whole runtime uses the standard library |
 | Graphify | optional |
@@ -189,9 +189,11 @@ exoma install --dry-run                   # show every change, write nothing
 exoma install claude                      # Claude Code main agent
 exoma install opencode --provider claude  # OpenCode main agent, Claude Code second agent
 exoma install codex --provider codex      # Codex main agent and Codex second agent
-exoma install all                         # Claude Code, Agy, Codex, and OpenCode
+exoma install omp --provider codex        # OMP main agent, Codex second agent
+exoma install all                         # every supported host
 exoma install --only-command              # workflow active only through /.<command>
 exoma install claude --provider codex --model gpt-5.6-sol   # choose the second agent without a prompt
+exoma install claude --provider omp --model '<provider/model>' --no-input  # OMP second agent; explicit model required
 exoma install --with-e2e                  # also the browser extra for /.verify-browser (never without this flag)
 exoma install --check                     # check bundle + install (including the project when cwd has .workflow/)
 exoma install --rollback                  # dry run of the latest rollback
@@ -329,14 +331,14 @@ All `exoma install` flags:
 
 | Argument / flag | Effect | Writes? |
 |---|---|---|
-| `[claude\|agy\|codex\|opencode\|all]` | which main-agent host to install for (`all` installs all four); persisted | yes |
+| `[claude\|agy\|codex\|opencode\|omp\|all]` | which main-agent host to install for (`all` installs every host); persisted | yes |
 | (no argument) | a terminal asks for the hosts (any combination, the stored choice as default); otherwise the stored choice, else `claude` | yes |
 | `--no-input` | ask nothing, from a terminal too: stored choices stand, flags supply the rest; `exoma update` passes it (see "Choices asked from a terminal") | yes |
 | `--dry-run` | print the plan, write nothing (combines with every install flag below) | no |
 | `--only-command` | command-only mode (see "Intent mode"); persisted, applies to subsequent installs | yes |
 | `--auto-intent` | restore auto-intent mode | yes |
 | `--no-agy-permissions` / `--agy-permissions` | the Agy allow rules are added whenever the `agy` host is chosen; `--no-agy-permissions` removes them and is persisted, `--agy-permissions` undoes that (see "Hosts") | yes |
-| `--provider NAME` / `--model ID` | second agent choice for every chosen host's seed (`--model` requires `--provider`) | yes |
+| `--provider NAME` / `--model ID` | second agent choice for every chosen host's seed (`opencode`, `codex`, `agy`, `claude`, or `omp`; `--model` requires `--provider`, and `--provider omp` requires an explicit `--model`) | yes |
 | `--with-e2e` | also install the Playwright + Chromium extra for `/.verify-browser`; never installed without it. The package goes in through the manager of the environment Exoma runs in (see "Browser extra"); a failed step exits 1 | yes |
 | `--update-providers` | bring each provider CLI to its `stable_version`, global npm installs only (see "Provider releases") | yes |
 | `--check` | drift report for the bundle, the global install, and the project when cwd has `.workflow/` | no |
@@ -369,15 +371,16 @@ name `all` to keep several hosts.
 
 <a id="detail-host-choice"></a>
 **Host choice.** The main agent runs in `claude` (Claude Code, `~/.claude`), `agy`
-(Antigravity CLI, `~/.gemini`), `codex` (Codex CLI, `~/.codex`), or `opencode` (OpenCode,
-`~/.config/opencode`); `all` installs all four.
+(Antigravity CLI, `~/.gemini`), `codex` (Codex CLI, `~/.codex`), `opencode` (OpenCode,
+`~/.config/opencode`), or `omp` (OMP, active agent directory). In the terminal host menu,
+**5** now selects `omp`, not `all`; **6** or `all` selects every host.
 An earlier Claude+Agy selection remains valid when read from stored install state. The host is a different choice from the second agent
 (`--provider`): the provider bundles install whichever host is picked. The hosts come from, in
 order: the positional host (or the deprecated `--host`); the choice the last install recorded; for an install from before the choice
 existed, what it wrote (Claude, plus Agy when `~/.gemini/config/hooks.json` holds the `exoma`
 hook, plus Codex when `~/.codex/hooks.json` registers Exoma's lifecycle hooks, plus OpenCode when
-`~/.config/opencode/plugins/exoma.js` exists — the last two only arise when the mode file was
-lost); else `claude`, with a warning. From a terminal (see "Choices asked from a terminal") the
+`~/.config/opencode/plugins/exoma.js` exists, plus OMP when the active profile has
+`extensions/exoma.js`); else `claude`, with a warning. From a terminal (see "Choices asked from a terminal") the
 hosts are asked on every install with the stored choice as the default, and the answer replaces it. The choice is stored
 with the intent mode in `~/.claude/.workflow-install-mode.json` (`hosts`, `agy_permissions`,
 `agy_permissions_opt_out`,
@@ -390,8 +393,8 @@ mode file, `hooks/python.path`) when only `agy` is chosen; no Agy file reads it.
 
 <a id="detail-bundle-layout"></a>
 **Bundle layout.** `exoma/_bundle/config/` holds one folder per role: `hosts/<name>/` for a
-main-agent host (`hosts/claude/`, `hosts/agy/`, `hosts/codex/`, `hosts/opencode/`) and `providers/<name>/` for a second-agent
-provider (`providers/{opencode,codex,agy,claude}/`), so a host and a provider may share a name. A
+main-agent host (`hosts/claude/`, `hosts/agy/`, `hosts/codex/`, `hosts/opencode/`, `hosts/omp/`) and `providers/<name>/` for a second-agent
+provider (`providers/{opencode,codex,agy,claude,omp}/`), so a host and a provider may share a name. A
 bundle key — in the manifest, the install ledger and every receipt — is a path relative to that
 folder. Keys an install before v0.3.0 recorded (`claude/...`, `agy-host/...`, `<provider>/...`)
 are read as their current form (`config/bundle_keys.canonical_key`), so stale cleanup,
@@ -481,8 +484,9 @@ What an install does:
 | `~/.claude/CLAUDE.md` | replace content **between the** `WORKFLOW-MAIN-AGENT` **markers** — handwritten text outside the markers is preserved. File does not exist yet → **only the marker block** is written |
 | `~/.claude/skills/*.md`, `~/.claude/commands/*.md` | replace (template) |
 | `~/.claude/hooks/*` | replace; one set for all OSes: `<hook>.sh` launcher, `<hook>.py` logic, `workflow_hooks.py`, `intent-map.json`. `.ps1` files from old releases are deleted as stale files (edited ones are left alone and reported) |
-| `~/.claude/settings.json` | add the workflow's hooks and `statusLine`; user hooks and keys are preserved (see "Registered hooks") |
+| `~/.claude/settings.json` | add the workflow's hooks and `statusLine`; user hooks and keys are preserved (see "Registered hooks"). If `hooks` is not a JSON object, install keeps it and warns; `--check` reports drift until you correct it and reinstall. |
 | `~/.claude/exoma/second-agent.md` | replace (whole file): the claude second agent's contract, passed per call with `--append-system-prompt-file`. Never a block in `~/.claude/CLAUDE.md`, which the user's own sessions read |
+| `~/.omp/agent/exoma/second-agent.md` | replace (whole file): the OMP second agent's contract. Delegated calls append the bundled contract and apply a bundled per-call configuration overlay; they do not install an OMP main-agent host |
 | `~/.config/opencode/AGENTS.md`, `~/.codex/AGENTS.md` | replace content between the `WORKFLOW-SECOND-AGENT` markers; file does not exist yet → only the marker block. That block applies only to runtime calls (instructions opened with `[WORKFLOW_AGENT]`); provider sessions the user runs directly ignore it |
 | `~/.gemini/config/agents/exoma-second-agent/agent.md` | replace (whole file: Agy reads the custom agent's frontmatter only at the top). The agy second agent's contract, selected per call with `--agent` (see "Choosing a provider"), so an Agy host session never reads it. A `WORKFLOW-SECOND-AGENT` block an earlier release left in `~/.agy/AGENTS.md`, which Agy does not read, is cut (backed up, receipted; the user's text stays) |
 | `~/.claude/.workflow-install-mode.json`, `~/.claude/.workflow-installed.json` | the selected intent mode and the ledger of files written by install (for cleaning up stale files) |
@@ -490,11 +494,23 @@ What an install does:
 | `~/.config/opencode/agents/*.md` | replace — one global subagent roster (`exm-*`), used by every project managed by the workflow. The `wf-*` files of 0.x go through the stale prune; the `wf-*` entries 0.x merged into `permission.task` of the user's `opencode.json` stay (they allow agents that no longer exist) |
 | `<project_root>/opencode.json` | **not** the installer's job — installed and refreshed by `init`/`upgrade` (the secret-file deny rule is enforced every time) |
 
+A writing install that cannot merge required settings, hooks, permissions or managed
+instruction blocks finishes other steps, reports `INCOMPLETE`, and exits 1. Correct the
+reported configuration and rerun. Ordinary warnings, including a custom `statusLine`, do
+not fail installation. `--dry-run` previews refusals without writing.
+
 Everything that will be overwritten is backed up first to `~/.claude/backups/install_<timestamp>/`.
 Receipt schema v2 records the before and after hash of every file created or
-changed, including `settings.json` and the intent mode file. Rollback validates every
+changed, including `settings.json`, the intent mode, the installed-file ledger and the
+interpreter pin (`hooks/python.path`). Rollback restores their previous bytes or removes
+files created by that install. Uninstall keeps the pin for existing project runners.
+Unchanged generated files do not create rollback entries. Windows line endings are
+preserved, but a byte-order mark that prevents reading the mode is repaired on reinstall
+with the intended flags. Rollback validates every
 destination and backup before writing anything; a single change after installation makes
 rollback stop with a conflict, rather than overwriting user edits or doing a partial rollback.
+When host and provider blocks share an instruction file, rollback checks each intermediate
+backup and the final file, then restores the original file once (or removes a newly created file).
 The receipt (`~/.claude/backups/install_<timestamp>/install_receipt.json`) is written **incrementally**:
 once before any destination changes, then again after each recorded step,
 with `complete: false` until the final write. Each entry contains `action`, `key`, `dest`,
@@ -504,6 +520,13 @@ An install that dies midway (locked file, full disk, Ctrl+C) still leaves a rece
 recorded.`, and undoes only the recorded steps. A step that died while writing has no
 entry — its backup stays in the backup directory and is copied back manually. An apply that
 changes nothing leaves no receipt.
+An applied uninstall prints `exoma install --rollback <ID> --apply` only for a recorded
+change. Without an ID, rollback skips directories containing only `provider_update.json`
+and reports the journal's location for manual provider pin-back. Naming such a directory
+refuses rollback rather than selecting an older install. Other directories without a
+receipt still stop rollback and require manual recovery.
+Rollback refuses a malformed receipt. When looking for obsolete files, the installer skips
+malformed history rather than treating it as proof that a file belongs to Exoma.
 The receipt covers the global install targets and the bundle. Stateful init/upgrade of `.workflow/`
 and adding `.workflow/` to `.gitignore` are not part of the installer rollback because they can
 hold session and project state that is unsafe to delete automatically.
@@ -529,7 +552,7 @@ Order in which the choice is determined:
 
 | Condition | What happens |
 |---|---|
-| `--provider NAME` (optional `--model ID`) | used as is, zero questions |
+| `--provider NAME` (optional `--model ID`, required for `omp`) | used as is, zero questions; `--provider omp` without an explicit `--model` is refused, including with `--no-input` or no terminal |
 | an install from a terminal | the installer **asks once**, for every chosen host, for the provider, the model, then the effort, the first chosen host's previous choice (its seed, else the shared seed) as each step's default; the answer is written into each host's seed, and a note says so when an answer was given and those seeds held a different provider or model |
 | non-interactive, a previous seed for this host exists | its old choice (provider, model, effort, per-route models) is reused on top of the new example |
 | non-interactive, no host seed, a shared 0.x seed exists | the shared seed's choice is carried into the host seed |
@@ -543,7 +566,7 @@ The non-interactive path is not an oversight: `tools/e2e/e2e_installer.py` and C
 `exoma install` without stdin, and a prompt there would **hang** the run, not fail it.
 
 The prompt shows each provider along with whether its CLI is on `PATH` and whether it keeps a
-read boundary (codex, agy and claude are marked as trusted providers), then the selected
+read boundary (codex, agy, claude and omp are marked as trusted providers), then the selected
 provider's models from the live catalog (`core/provider/model_catalog.py`: what the installed
 CLI lists now, newest first, at most 20; the bundled shortlist when the CLI cannot be asked —
 always for claude, whose CLI has no model listing) with the reasoning efforts each accepts, then
@@ -555,7 +578,16 @@ effort (as `--no-input` does), and another model starts without one.
 A picked effort is written to the seed's `effort`; for agy it names a model variant and is written
 into the model id instead. Blank on the model with no previous one leaves `default_model` empty — for opencode that is
 rejected at call time (`model_unset`), because without `-m` opencode uses the last model
-used on that machine. Model ids outside the catalog are still accepted with a warning.
+used on that machine. Model ids outside the catalog are still accepted with a warning
+on apply. A preview shows the selection without live discovery or model-cache writes.
+
+OMP has no bundled model shortlist or implicit default. Its catalog comes from
+`omp models --json --no-extensions`; if discovery yields no models, enter a configured
+`provider/model` selector manually. An explicit OMP selection must include the model:
+`exoma install claude --provider omp --model '<provider/model>' --no-input`. A stored valid
+OMP selection is retained by a non-interactive install without a new `--provider` flag.
+A delegated OMP call without an effective model fails with `model_unset` rather than
+using an ambient default or another provider.
 
 <a id="detail-install-choices"></a>
 **Choices asked from a terminal.** An install that writes, with stdin a terminal and without
@@ -748,7 +780,7 @@ left alone at uninstall.
 
 Not touched: the seeds `second_agent.seed.<host>.json` (and a 0.x `second_agent.seed.json`) and
 `.workflow/` in each project. All changes go through the same backup + receipt as install,
-so `exoma install --rollback --apply` undoes an uninstall.
+so `exoma install --rollback <ID> --apply` undoes the uninstall identified by its receipt.
 
 ### Intent mode
 
@@ -917,7 +949,7 @@ The installer is tested against a **temporary HOME**, not the machine that produ
 
 The host is the CLI the developer talks to: it runs the main agent, and its hooks enforce the
 runtime's rules at the tool boundary. Claude Code is the reference host; Agy (Antigravity CLI),
-Codex CLI and OpenCode are additional hosts. `exoma install <host>` picks which are installed ("Host choice"). The decisions the hosts
+Codex CLI, OpenCode and [OMP](#omp-host) are additional hosts. `exoma install <host>` picks which are installed ("Host choice"). The decisions the hosts
 enforce live once, in `workflow_policy.py` (one source, installed beside each host's hooks): the
 pre-flight decision (`preflight_refusal`), write root and scope, commit approval, the user's
 approvals, intent classification, the pre-flight marker, the `[EXECUTION RESULT]` claim. Each
@@ -972,13 +1004,13 @@ is data in `src/exoma/config/hosts.py` (`PROFILES`), not a rewrite of Claude's t
 
 Rendering (`render_contract`): a `<!-- HOST:<a>,<b>:START -->` … `<!-- HOST:<a>,<b>:END -->`
 section keeps its text only for the hosts it names, and the markers never ship; the placeholders
-above take the profile's values. Codex, OpenCode and Agy get the managed block alone, as before.
+above take the profile's values. Non-Claude hosts get the managed block alone.
 The skills are still Claude's text: their `bash '<…>/.workflow/run.sh'` gets the host's runner
 prefix and their skill path the host's, and the host's instruction block maps their tool names.
 
 **One runner call per host.** The installer writes `host-profile.json` beside each host's hook
 scripts (with `workflow_policy.py` and `intent-map.json`, the list `HOOK_DATA_FILES`):
-`{host, runner_prefix, background, read_range_keys}`. The Agy, Codex and OpenCode hooks read it
+`{host, runner_prefix, background, read_range_keys}`. The Agy, Codex, OpenCode and OMP hooks read it
 for the `[INTENT HINT]`, for the runner call they name in a refusal, and for the bash a runner
 call may start with, so the contract, the hint and the gate spell one call. Without the file (an
 install from before it) a hook falls back to finding Git Bash itself, as before. Claude Code's
@@ -1014,6 +1046,45 @@ in that host's hook files, or when a non-Claude contract carries Claude-only tex
 (`run_in_background`, `AskUserQuestion`, `~/.claude/skills`, an unrendered placeholder or HOST
 marker). Shell and script writes are `detected` on every host: no hook sees them, and
 `execute-end` lists every changed file outside the plan's `files` in `meta.outside_scope`.
+
+<a id="omp-host"></a>
+**OMP host.** Install with `exoma install omp` and restart OMP. Use `/skill:exoma-init` in the
+project, then `/skill:exoma-<command>`. The extension `extensions/exoma.js` binds the OMP
+session on `session_start` or `input`, adds the binding and `exoma/CONTRACT.md` to the system
+prompt on `before_agent_start`, and checks native `tool_call` events through the standalone
+`exoma/hooks/omp-host.py`. The registry lives under `exoma/sessions/`. `doctor` checks the
+installation, not whether the running process loaded the extension. Skills alone do not gate
+calls. A missing binding or failed hook is fail-open. No end-of-turn hook is installed.
+
+When you resume the same OMP session with a pending delegation, the system context names
+its next collection step. If the original runner is no longer attached, use `delegate-result`
+with the bound session and original generation, not a new dispatch. Read the returned
+`output_path` before acknowledging its receipt. Collected jobs no longer appear as pending.
+
+In print mode (`omp -p`, including `--mode json`), OMP can skip `input`. The extension
+also recognizes a delegated `/skill:exoma-<command>` at the start of stdin or in OMP's
+expanded skill header for a command-line argument. A new print prompt without an input
+event clears old approvals, intent hints, verification-turn state and tentative delegation.
+It preserves an active selection and never treats generated skill text as permission to
+execute or commit. A resume event is not a new prompt.
+
+Paths above are relative to the active OMP agent directory. With a named `OMP_PROFILE`, it is
+`<config>/profiles/<profile>/agent`, even when `PI_CODING_AGENT_DIR` is set. Otherwise the
+explicit agent directory wins, then `<config>/agent`. `<config>` is `PI_CONFIG_DIR` or
+`~/.omp` (under `AGENT_HOME` in a sandbox). An `OMP_PROFILE` outside `[A-Za-z0-9_-]+` is
+refused by `exoma install` (including `--check`, `--uninstall`, and `--rollback`) and
+reported by `doctor`. Relative directory overrides are made absolute at installation,
+so the extension and rollback receipt still point to the same files from other directories.
+Host choice is global, but pruning and uninstall
+only remove managed OMP files from the active directory. An edited extension is reported and
+its hooks are kept. Restart OMP after changing the installation.
+
+Run the bound runner through native `bash`, including on Windows. If OMP backgrounds it, use
+`wait` without a job argument while the bound request is running. Read the returned
+`output_path` (`result.json`) and use `delegate-ack` with the terminal receipt. If the pointer
+was lost, use `delegate-result` for the same generation instead of starting a second runner.
+`WORKFLOW_LOCAL_MODE=1` or `.workflow/local_mode.flag` skips delegation preflight, not session,
+write, or approval checks. OMP's `ask` tool is used for questions when available.
 
 **OpenCode host.** Install with `exoma install opencode`, then restart OpenCode: it loads plugins
 at startup. `~/.config/opencode/plugins/exoma.js` is a shim (OpenCode plugin API v1, 1.19) that
@@ -1229,7 +1300,7 @@ interpreter on a plain path, or drop the host". The command, the same in all thr
 helper, from the stored choice): `exoma install <host>` when one other host is
 kept; the interactive host prompt naming the hosts to choose when several are (a
 non-interactive run keeps the stored choice, agy included); and, when agy
-was the only host, switching host (`exoma install <claude|codex|opencode>`) or
+was the only host, switching host (`exoma install <claude|codex|opencode|omp>`) or
 `exoma install --uninstall --apply` — never a host added on the user's behalf. The `GEMINI.md`
 and `hooks.json` the refusal leaves out are not also reported missing or as bundle drift; an
 `EXOMA-HOST` block an earlier install left in `GEMINI.md`, or markers there that do not pair up,
@@ -1364,7 +1435,7 @@ Bash tool, on all OSes:
 bash '/path/to/target-app/.workflow/run.sh' explore --session '<MAIN_SESSION_ID>' --task 'find the auth entry point'
 ```
 
-That is Claude Code's spelling. Agy, Codex and OpenCode run commands through PowerShell on
+That is Claude Code's and OMP's spelling. Agy, Codex and OpenCode run commands through PowerShell on
 Windows, so there the call starts with this machine's Git Bash by full path behind the call
 operator (`& 'C:/Program Files/Git/bin/bash.exe' '/path/to/target-app/.workflow/run.sh' …`);
 each host's rendered contract and `host-profile.json` carry the exact prefix
@@ -1541,7 +1612,7 @@ use `await` as in the example above. `sweep` and other local commands finish dir
 | `--poll-interval` | | seconds between polls during `await` |
 | `--poll-timeout` | | `await` wait limit; `0` = unlimited |
 | `--delegation-request` | | bind `await` to a selected delegation generation |
-| `--main-host` | | presentation host for first-party guidance only (`claude`/`agy`/`codex`/`opencode`) |
+| `--main-host` | | presentation host for first-party guidance only (`claude`/`agy`/`codex`/`opencode`/`omp`) |
 | `--host` | | `init` only: primary host picking its `second_agent.seed.<host>.json` |
 | `--pretty` | | indented JSON |
 
@@ -1658,17 +1729,17 @@ At `init`, its source is, first that exists, the seed of the host that ran it (`
 
 #### Choosing a provider — and its security consequences
 
-`provider` accepts `opencode`, `codex`, `agy`, or `claude`. The four are not equivalent choices:
+`provider` accepts `opencode`, `codex`, `agy`, `claude`, or `omp`. These choices have different security boundaries, independent of the main-agent host.
 
-| | `opencode` | `codex` | `agy` | `claude` |
-| --- | --- | --- | --- | --- |
-| Secret-file read boundary | **enforced** via `<project_root>/opencode.json` | **none** | **none** | **none** |
-| Write sandbox | yes | yes (`--sandbox read-only` + `approval_policy="never"`) | **no** — writes in the working tree, and changes to files matching the secret patterns (ignored ones included), are only *detected* (`core/policy/agy_guard.py`), not prevented | yes — the session has only `Read`, `Grep` and `Glob` (`--tools`); no write, edit or shell tool exists |
-| Selection | no question | confirmed in the `/.provider` picker | confirmed in the `/.provider` picker | confirmed in the `/.provider` picker |
-| Project-root boundary config | file, refreshed on every `init`/`upgrade` | no such layer | no such layer | no such layer |
-| `boundary` (`config/providers.py`) | `reads: secrets_denied`, `writes: denied` | `reads: unbounded`, `writes: sandboxed` | `reads: unbounded`, `writes: unbounded` | `reads: unbounded`, `writes: denied` |
-| Second-agent instructions | `~/.config/opencode/AGENTS.md` block | `~/.codex/AGENTS.md` block | custom agent `~/.gemini/config/agents/exoma-second-agent/agent.md`, passed as `--agent` only while that file is installed (`provider_agent`, default `exoma-second-agent`, env `EXOMA_AGY_AGENT`) | `~/.claude/exoma/second-agent.md`, passed with `--append-system-prompt-file` while that file is installed |
-| Prompt transport | attached file (`-f`) | stdin | argv | stdin |
+| | `opencode` | `codex` | `agy` | `claude` | `omp` |
+| --- | --- | --- | --- | --- | --- |
+| Secret-file read boundary | **enforced** via `<project_root>/opencode.json` | **none** | **none** | **none** | **none** |
+| Write sandbox | yes | yes (`--sandbox read-only` + `approval_policy="never"`) | **no** — writes in the working tree, and changes to files matching the secret patterns (ignored ones included), are only *detected* (`core/policy/agy_guard.py`), not prevented | yes — the session has only `Read`, `Grep` and `Glob` (`--tools`); no write, edit or shell tool exists | tool allowlist only (`read,grep,glob`); not an OS sandbox |
+| Selection | no question | confirmed in the `/.provider` picker | confirmed in the `/.provider` picker | confirmed in the `/.provider` picker | confirmed in the `/.provider` picker |
+| Project-root boundary config | file, refreshed on every `init`/`upgrade` | no such layer | no such layer | no such layer | no such layer |
+| `boundary` (`config/providers.py`) | `reads: secrets_denied`, `writes: denied` | `reads: unbounded`, `writes: sandboxed` | `reads: unbounded`, `writes: unbounded` | `reads: unbounded`, `writes: denied` | `reads: unbounded`, `writes: denied` |
+| Second-agent instructions | `~/.config/opencode/AGENTS.md` block | `~/.codex/AGENTS.md` block | custom agent `~/.gemini/config/agents/exoma-second-agent/agent.md`, passed as `--agent` only while that file is installed (`provider_agent`, default `exoma-second-agent`, env `EXOMA_AGY_AGENT`) | `~/.claude/exoma/second-agent.md`, passed with `--append-system-prompt-file` while that file is installed | installed copy at `~/.omp/agent/exoma/second-agent.md`; bundled contract appended on every call |
+| Prompt transport | attached file (`-f`) | stdin | argv | stdin | stdin |
 
 **Claude as second agent.** `ClaudeAdapter` (`adapters/providers/claude_adapter.py`) runs
 `claude -p --output-format stream-json --verbose --tools Read,Grep,Glob --setting-sources ''
@@ -1684,7 +1755,45 @@ write tool, and nothing of the user's CLAUDE.md or SessionStart hooks was in con
 no model listing, so the picker offers the bundled list (aliases `opus`, `sonnet`, `haiku`, then
 pinned ids) and accepts any other id typed in.
 
-`codex`, `agy` and `claude` are reported by `doctor` as `not_enforceable` with `trusted: true`: each can read every project file and receive the full process environment — their boundary is the agent's obligation, not runtime enforcement. Choosing `codex`, `agy` or `claude` needs no variable or config key. The `/.provider` catalog gives each provider a `boundary_warning` (null for opencode) — `providers.provider_boundary_warning`, worded from the provider's `boundary`: codex "can read every file", agy "can read AND write every file" — and the picker quotes it in one confirmation question before applying. Every apply of such a provider, including direct mode (`/.provider <provider> ...`) and `exoma install --provider`, which ask nothing, returns the same text first in `meta.warnings` (the installer prints it as a plan warning). Nothing is refused: the acknowledgement is prompt-level, not runtime-enforced.
+**OMP as second agent.** `OmpAdapter` (`adapters/providers/omp_adapter.py`) runs
+`omp -p --mode json --no-tools --tools read,grep,glob`, with the prompt on stdin and an
+explicit `--model <provider/model>`. `--thinking` carries the selected effort; supported
+levels are `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`, and `auto`, further
+restricted by the model's live catalog entry when available. `OMP_COMMAND` or
+`provider_command` can name an OMP executable; on Windows it must be native `omp.exe`,
+not a `.cmd` or `.bat` shim.
+When both are available, the installer, doctor, discovery and delegation prefer the native
+executable. OMP model lists are cached separately per active agent directory. A listed
+route override must also support the selected thinking level.
+
+Every OMP call disables extensions, skills, rules, ambient context files, LSP, PTY,
+title generation and prewalk (`--no-extensions --no-skills --no-rules --no-context-files
+--no-lsp --no-pty --no-title --no-prewalk`). `--no-tools` plus the allowlist excludes
+shell, edit, write, eval, task/subagents, MCP and custom tools. Fan-out therefore reads
+slices sequentially and reports no subagents. The per-call configuration overlay disables
+the advisor, automatic retries and model fallback; a failure is returned rather than
+silently changing providers. Install and `install --check` verify this packaged overlay
+against the manifest; there is no separate installed copy to check for drift.
+`--offline` is not a network sandbox: the model still needs
+its provider connection, and read tools can fetch URLs.
+
+OMP's tool allowlist is **not an OS or network sandbox**. Read tools can access any file
+allowed by process permissions, including secrets and files outside the project, URLs,
+archives and databases. The CLI receives the full environment and can write its own
+session/cache state. `--allow-home` permits a project rooted in the home directory; it
+is not a read boundary. Fresh calls use an explicit session UUID and project-local
+`.workflow/data/omp-sessions/` at the project root, even for calls from subdirectories.
+Before a legacy workspace is upgraded, OMP sessions stay under `.workflow/omp-sessions/`
+and move with the other internal data on upgrade. Continuation resumes the captured OMP
+session with the same restrictions, not an ambient host session.
+
+OMP counts usage once per assistant `message_end` across the full stdout stream, even
+when only the last 4,000,000 characters of output are retained. `provider_usage_complete`
+describes stream capture, not whether the provider supplied every token counter. If an
+event cannot be parsed or exceeds the capture limit, or output is not fully drained,
+usage is unavailable rather than a partial total.
+
+`codex`, `agy`, `claude` and `omp` are reported by `doctor` as `not_enforceable` with `trusted: true`: each can read every project file and receive the full process environment — avoiding secrets is the agent's obligation, not runtime enforcement. Selecting one needs no authorization variable or config key. The `/.provider` catalog gives each provider a `boundary_warning` (null for opencode) — `providers.provider_boundary_warning`, worded from the provider's `boundary`: codex "can read every file", agy "can read AND write every file" — and the picker quotes it in one confirmation question before applying. Every apply of such a provider, including direct mode (`/.provider <provider> ...`) and `exoma install --provider`, which ask nothing, returns the same text first in `meta.warnings` (the installer prints it as a plan warning). The read-risk acknowledgement is prompt-level, not runtime-enforced.
 
 The write side is reported separately. `doctor` writes `checks.second_agent_write_boundary` (`{provider, writes}`) and, only for `writes: unbounded` (`agy`), one additional `WARNING: second_agent provider '<p>' can WRITE ...` in `recommended_fixes` — still not an issue. Every delegated result that reaches the provider stage (success or failure) carries `meta.provider_boundary` (`{reads, writes}`), and for `agy` also `meta.provider_write_warning`.
 
@@ -1717,7 +1826,7 @@ This means a codex second_agent can read every file in the project you point it 
 
 Use `codex` when the project holds no secrets, or when you accept the risk. For a project whose secrets must stay unreadable to second_agent, use `opencode`.
 
-Since agent-workflow 3.7.1 this position is explicit: `codex` and `agy` (and `claude` since Claude Code was added as a secondary provider) are treated as **trusted providers**. Besides having no read boundary, their adapters pass the full process environment to the provider CLI (credentials in env become visible). That is accepted as a risk, not fixed with an allowlist — an allowlist could break the provider CLI's auth, and a provider that can already read `.env` is protected by nothing through a trimmed env. Instead, the risk is always visible: `/.doctor` writes a `second_agent_read_boundary` check and one `WARNING` in `recommended_fixes` whenever the active provider is `codex`, `agy`, or `claude` (not an issue — readiness stays READY), and `/.provider` mentions it when selecting. The check carries `secret_files: {count, sample, truncated}` from `core/policy/secret_patterns.find_secret_files`: project files whose path matches the canonical secret patterns, ignored files included, skipping dependency and build directories (`node_modules`, `vendor`, `.venv`, `dist`, `build`, …) and `.git`/`.workflow`, at most 50,000 entries per scan (`truncated: true` past that). The warning names up to five of them. Files are matched by name only; contents are never opened. The threat model behind these choices: [security.md](security.md).
+`codex`, `agy`, `claude` and `omp` are treated as **trusted providers**. Besides having no read boundary, their adapters pass the full process environment to the provider CLI (credentials in env become visible). That is accepted as a risk, not fixed with an allowlist — an allowlist could break the provider CLI's auth, and a provider that can already read `.env` is protected by nothing through a trimmed env. Instead, the risk is always visible: `/.doctor` writes a `second_agent_read_boundary` check and one `WARNING` in `recommended_fixes` whenever the active provider is `codex`, `agy`, `claude`, or `omp` (not an issue — readiness stays READY), and `/.provider` mentions it when selecting. The check carries `secret_files: {count, sample, truncated}` from `core/policy/secret_patterns.find_secret_files`: project files whose path matches the canonical secret patterns, ignored files included, skipping dependency and build directories (`node_modules`, `vendor`, `.venv`, `dist`, `build`, …) and `.git`/`.workflow`, at most 50,000 entries per scan (`truncated: true` past that). The warning names up to five of them. Files are matched by name only; contents are never opened. The threat model behind these choices: [security.md](security.md).
 
 #### `/.provider` model catalog
 
@@ -1732,6 +1841,7 @@ the model is still confirmed by the user, not written automatically.
 | `opencode` | `opencode models` + the models.dev cache `~/.cache/opencode/models.json` (`family`, `release_date`, `reasoning_options`) | latest `release_date` within the active model's `family`; no active model → newest of all |
 | `codex` | `~/.codex/models_cache.json` (`$CODEX_HOME`), only `visibility: list` | smallest `priority` |
 | `agy` | `agy models` | highest version within the active model family; no active model → CLI order |
+| `omp` | `omp models --json --no-extensions`; chat-model `selector` values and their `thinking` levels | CLI order |
 
 Agy variants (`<model>-low|medium|high`) are folded into one model with `efforts` = the suffixes
 present (`effort_in_id: true`). Apply builds the variant id (`claude-opus-5-5` + `high` →
@@ -1744,7 +1854,9 @@ still use the shortlist: both run on every delegated call, where spawning the CL
 expensive; a model outside the shortlist is treated there as "unknown" (effort kept).
 
 CLI missing, timeout (30 s), or unrecognized format → `models_source: static`, the shortlist
-is used. Live results are cached for 10 minutes in `<cache user>/exoma/model-catalog.json`
+is used. OMP's shortlist is deliberately empty: if discovery and any valid cache yield
+nothing, enter a configured `provider/model` selector manually, rather than choosing a
+fabricated recommendation. Live results are cached for 10 minutes in `<cache user>/exoma/model-catalog.json`
 so that the catalog and apply within one picker session see the same list.
 `EXOMA_MODEL_CATALOG=static` turns off live reading.
 
@@ -1752,6 +1864,12 @@ Direct mode: `/.provider <provider> <model> [effort] [routes]` (e.g. `/.provider
 gpt-6-luna low`) skips the picker. A payload without `|` is split on spaces — safe because no
 provider, model id, or effort contains a space — and is then validated exactly like the
 `provider|model|effort|routes` payload.
+
+For OMP, use `/.provider omp <provider/model> [effort]`, or pass the quoted runner task
+`'omp|<provider/model>'` (optionally `'omp|<provider/model>|high|same'`) to
+`bash .workflow/run.sh provider --task ...`. The first field chooses Exoma's adapter
+(`omp`); the model selector's provider prefix chooses a model configured in OMP. Quote
+pipe-separated payloads so the shell does not interpret them as pipelines.
 
 Reliability keys (v1.4.5):
 
@@ -1838,7 +1956,7 @@ writes one main session as a zip, by default to `<data dir>/exports/<id>_<UTC st
 | --- | --- |
 | `session/...` | the session directory (prompts, responses, per-call logs and their archived evidence, runtime sidecars); `lock` files and files over 8 MB are listed under `skipped` instead |
 | `streams/{usage,audit,quality}.jsonl` | the rows of each shared stream whose `session_id` (or `main_session_id`) is this session |
-| `transcript/<file>` | the host's transcript of the main session: Claude Code (from `~/.claude/session_registry.json`) or Codex (the rollout file of the bound thread); otherwise `transcript.status: unavailable` with the reason. OpenCode and Agy transcripts are not collected |
+| `transcript/<file>` | the host's transcript of the main session: Claude Code (from `~/.claude/session_registry.json`) or Codex (the rollout file of the bound thread); otherwise `transcript.status: unavailable` with the reason. OpenCode, OMP and Agy transcripts are not collected |
 | `review.md` | the participant's review |
 | `manifest.json` | `schema`, `exoma_version`, `session_id`, `host`, `transcript`, `redactions`, `files` (path, bytes, sha256), `skipped`, `review` (`status: template\|filled\|unreadable`, `source`) |
 
@@ -2187,11 +2305,17 @@ So `auto_verify_after_execute: false` does not turn off `/.verify`; it only prev
   still matches the snapshot), then output is collected for at most 5 s; a boolean
   timeout value is ignored (default 900). Second-agent verification always reads and traces;
   it never runs test runners, including when the allowlist is empty or E2E evidence is supplied.
+  For `test` and delegated verification, the runner drains both output streams even when
+  verbose. Above 512 KiB per stream it keeps the beginning and end, drops lines crossing
+  the cut, and flags the diagnostic as truncated. Redaction precedes the 256 KiB log
+  limit and the display-tail limit. A truncated log cannot prove a case marker.
   The runtime owns test execution. An empty allowlist produces a doctor warning
   (`checks.verify_test_commands: empty`); it does not alone prevent a review-based `pass`.
   An explicit request with `commands: []` and a one-line reason records "no test requested",
   which is not an executed check. A pass then requires actual review checks; a missing or
   invalid request remains a verification gap.
+  `meta.runtime_tests.requested` reports presence, not validity: true even for a malformed
+  request, false for absence and null when the runtime could not determine it.
   Under a verify intent, main_agent calls local `verify-prepare` for policy/request diagnostics,
   reads `git diff --name-only`/`--stat`, and writes `verify/tests.json` before delegated dispatch.
   Legacy native config/request read exemptions remain compatible but are no longer needed.
@@ -2209,7 +2333,12 @@ So `auto_verify_after_execute: false` does not turn off `/.verify`; it only prev
   untracked and not ignored) the execution's `scope` covers — the latest recorded plan's `files`,
   since a revised plan opens a new execution — matched by the execution gate's own rule (the
   file, a directory above it, or a glob such as `tests/*.py`; case-folded on Windows), with a
-  scope entry that matches nothing recorded as missing (`tree_fingerprint.scope_fingerprint`). An edit elsewhere in the shared tree, typically
+  scope entry that matches nothing recorded as missing (`tree_fingerprint.scope_fingerprint`).
+  A deleted tracked file is a known absence. When a file and directory replace one another,
+  the identity follows the replacement's Git-visible files even before staging the change.
+  An unreadable scoped file, configuration file or
+  matched extra input leaves the identity unknown: no earlier pass is reused and there is no
+  fallback to a whole-tree identity. An edit elsewhere in the shared tree, typically
   another session's, then leaves this session's selection, reuse and follow-up pin valid instead
   of failing with "verification input changed after dispatch". The cost: a file a test reads
   that the plan does not list (an indirect dependency) is outside the identity, so list it in
@@ -2237,7 +2366,7 @@ So `auto_verify_after_execute: false` does not turn off `/.verify`; it only prev
   takes none). When a verify then requests the
   **exact same command string** and that command's **latest** recorded run `passed` under the
   identity the project has now, it is not run: its outcome is `passed` with `reused: true`, `ran_at`
-  and `ran_seconds`, its `checks_run` line ends `— reused, not rerun`, and `meta.runtime_tests.reused`
+  and `ran_seconds`, its `checks_run` line reports matching inputs (`— reused, not rerun`), and `meta.runtime_tests.reused`
   counts them. Reuse holds only until a command of that verify actually runs (it may write the
   tree): every command after it runs too. It still has to be allowlisted now. The key is the command text, so a filtered run
   (`--only`, `-k`, a test path) never stands in for a full one or the reverse. A failed latest run, any
@@ -2291,7 +2420,7 @@ Everything that cannot be checked is reported as it is, never counted as passing
 
 | Output | Meaning |
 |---|---|
-| `not_checked` | no checker for that extension, or file > 2 MB |
+| `not_checked` | no checker for that extension, file > 2 MB, or a name checker that exited nonzero without diagnostics (exit code shown; verdict `incomplete` unless another check failed) |
 | `skipped` | the language toolchain is not on `PATH` |
 | `name_check: unavailable` | `pyflakes` is not installed; Python files go to `skipped` and the verdict is `incomplete` |
 
@@ -2326,7 +2455,7 @@ turn — reach no marker code and leave the flag in place.
 ## Provider releases
 
 Each provider in `config/providers.py` names the CLI release this workflow version was tested on
-(`stable_version`): opencode `1.19.6`, codex `0.173.0`, agy `1.5.23`, claude `2.1.336`. The runtime reads
+(`stable_version`): opencode `1.19.6`, codex `0.173.0`, agy `1.5.23`, claude `2.1.336`, omp `19.4.9`. The runtime reads
 `<cli> --version` (`core/provider/versions.py`; the first line containing a semver, from stdout
 then stderr) at most once per process and stores it per user (`%LOCALAPPDATA%` or
 `$XDG_CACHE_HOME`/`~/.cache`, file `exoma/provider-versions.json`), keyed by the executable's path,
@@ -2344,8 +2473,8 @@ after all files are installed. A provider is changed only when its bundle names 
 (`update` in `config/providers.py`: codex `@openai/codex`, opencode `opencode-ai`, claude `@anthropic-ai/claude-code`, all npm),
 its CLI is on PATH, is not already on the stable release, is a global npm install (a shim in npm's global bin
 or resolving to the global `node_modules`, and its package directory exists), and the npm registry has that stable
-release. Otherwise the provider is reported and left alone: agy (`unsupported`, its installer is not
-documented), a CLI that is not installed (not freshly installed), a CLI from Homebrew/another installer
+release. Otherwise the provider is reported and left alone: agy and omp (`unsupported`, no update method is configured), a CLI that is not
+installed (not freshly installed), a CLI from Homebrew/another installer
 (belongs to whoever installed it), npm missing, or the registry unreachable. No `sudo`. Each update
 is verified by reading `--version` again after that provider's version cache and model catalog cache
 are discarded. Updates are not atomic and not part of the receipt (`--rollback` does not revert them):
@@ -2361,6 +2490,7 @@ Going back to the stable release if calls fail after a provider is updated:
 | opencode | `npm i -g opencode-ai@<stable>` (or the opencode installer with that version) |
 | claude | `npm i -g @anthropic-ai/claude-code@<stable>` |
 | agy | the agy installer with that version |
+| omp | the OMP installer with that version; Exoma does not update it automatically |
 
 Codex releases 0.155.0 through 0.160.0 failed to resume threads on Windows with
 `sandbox_unavailable` while the resume sandbox was sent via `-c sandbox_mode`;
@@ -2573,7 +2703,7 @@ Hooks, governed by `policies.enforcement`:
    produce a false block. Containment is decided on the path after resolving symlinks and
    junctions; scope accepts either spelling. Shell commands are not parsed for file writes.
   While an execution is active it also refuses a project test command run by shell (rule
-  `execute_direct_test`, the same on all four hosts): one that starts with a
+  `execute_direct_test`, the same on every host): one that starts with a
   `commands.verify_test_commands` prefix, or a known runner (`pytest`, `npm test`, `cargo test`,
   `npx vitest`, `yarn jest`, ...). It looks through wrappers and launchers with their options (`nohup`,
   `timeout -s KILL 60`, `uv run --locked`, `npm --prefix web`), shell keywords and blocks
@@ -2864,8 +2994,10 @@ bash .workflow/check.sh <job_id> --wait --result
 ```
 
 `check` status exit codes: `0` finished · `1` failed · `2` still running/queued · `3` not
-found. With `--result` for a verify job, `0` only means verdict `pass`; a verdict of
-`fail` or `incomplete` returns `2`.
+found. With `--result`, a completed `verify` or executed `verify-browser` job uses the same
+exit status as `await` and `result`: `0` for a pass or only agent-declared gaps under `DONE`,
+`2` for a failure or other incomplete verification. A completed browser draft returns `0`;
+it is not a verification verdict.
 
 If a worker has left a checkpoint and the runtime cannot confirm recovery ownership,
 both `--wait` and `--wait --result` stop with exit `2`. The JSON diagnostic includes
@@ -2987,13 +3119,13 @@ python tests/run.py --keep-going --traceback --record .
 python tools/e2e/e2e.py
 ```
 
-`--only deps` stands as its own step, not only inside the suite: it is the gate that
-decides whether the absence of a lockfile is still correct, and a reader scanning the step list must
-be able to see it applied. `--keep-going` continues between selected suites; the default
+`--only deps` checks the shipped runtime's imports and rejects mandatory or dynamically
+defined runtime dependencies in `pyproject.toml`. Optional extras and build requirements
+are separate. `--keep-going` continues between selected suites; the default
 selects one sequential `scenario`, so its first assertion still stops later checks.
 `--traceback` preserves the original exception chain behind an admission error;
-`--record .` writes the results to the workspace quality stream, so `--command report` can
-show the pass rate over time instead of only the last run. `e2e.py` without `--full`:
+`--record .` writes only attempted suites to the workspace quality stream. After a failure
+or interrupt, unstarted suites count neither as passes nor as attempts. `e2e.py` without `--full`:
 zero provider CLIs called, zero quota burned — which is why it may run on every push.
 
 The delegated path is manual and never automatic: it calls the real second_agent,
@@ -3007,8 +3139,9 @@ The full checks matrix uses Python `3.14` via `actions/setup-python` on
 `ubuntu-latest`, `windows-latest`, and `macos-latest`, with `fail-fast: false`. Hooks and
 generated runners use Bash on every OS (Git Bash on Windows, checked in the job's first
 step). Each platform runs the default source suite and local E2E checks; process identity,
-locks and path handling are exercised on the native OS. The package floor, 3.11, is
-accepted but not run: the `lint` job only checks that the syntax is valid there.
+locks and path handling are exercised on the native OS. A separate Ubuntu source smoke
+runs the CLI on Python 3.11 (version, install, init and inspect) in a temporary project
+and home. It does not extend the full test or native update matrix to 3.11.
 
 A pull request runs two macOS jobs instead of four: the full checks and the uv `dist` cell.
 GitHub often assigns no hosted macOS runner, and one lost job turns the whole run red. The other
@@ -3029,7 +3162,8 @@ directories, and runs `exoma --version`, `exoma install claude --no-input`, `exo
 and the generated `inspect.sh`. A second clean venv installs the sdist and checks import,
 bundle presence and version. Only Ubuntu with uv uploads `dist/` as the publish artifact.
 These smoke checks do not run the full source suite against installed artifacts or invoke
-real provider CLIs. `ci.yml` also accepts `workflow_call`.
+real provider CLIs. The native update gate pins the pipx version in its pipx cells.
+`ci.yml` also accepts `workflow_call`.
 
 The native self-update handoff gate rejects `cleanup_pending` immediately with diagnostic
 state and bounded operation-log tails; it does not treat uncertain cleanup as completion.

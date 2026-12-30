@@ -924,6 +924,10 @@ class CodexAdapter:
         args.extend(effort_args("codex", self.effort))
         return args
 
+    def _new_usage_capture(self):
+        """Optional incremental usage reader, independent of the bounded output tail."""
+        return None
+
     def _popen_capture(
         self,
         args: list[str],
@@ -981,6 +985,7 @@ class CodexAdapter:
         self._stream_tracker = tracker = StreamTracker(
             getattr(self, "stream_provider", "codex"), getattr(self, "diagnostic_dir", None))
         seen_session = {"done": False}
+        usage_capture = self._new_usage_capture()
 
         def _drain(stream, key: str) -> None:
             buf = chunks[key]
@@ -990,12 +995,14 @@ class CodexAdapter:
                     sizes[key] += len(line)
                     last_output["at"] = time.monotonic()
                     tracker.feed(key, line)
+                    if key == "stdout" and usage_capture is not None:
+                        usage_capture.feed(line)
                     # Both streams. `--json` puts the id on stdout and leaves stderr empty,
                     # but scanning only stdout meant a build that banners to stderr lost the
                     # session with nothing to show for it — and the cost of looking is one
                     # regex per line on a stream that is normally empty.
                     if on_session and not seen_session["done"]:
-                        thread_id = CodexAdapter.extract_session_id(line)
+                        thread_id = self.extract_session_id(line)
                         if thread_id:
                             seen_session["done"] = True
                             on_session(thread_id)
@@ -1115,10 +1122,9 @@ class CodexAdapter:
                 # silently reached nothing.
                 "prompt_chars": prompt_chars,
                 "stdin_write_failed": stdin_error,
-                # Parsed from the stdout captured just above, while it is still the raw
-                # event stream. After this point the only survivor is the cleaned final
-                # message, and the usage events are not in it.
-                "provider_usage": self.extract_usage(outcome["stdout"]),
+                # OMP counts before tail eviction; other providers retain their parser.
+                **(usage_capture.finish(drained) if usage_capture is not None else
+                   {"provider_usage": self.extract_usage(outcome["stdout"])}),
                 **({"windowsapps_path_filtered": True} if pwsh_filtered else {}),
             }
         )

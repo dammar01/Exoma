@@ -24,6 +24,7 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import stat
 import subprocess
 import tempfile
 from pathlib import Path
@@ -206,8 +207,10 @@ def scope_fingerprint(project_root, scope) -> str | None:
         if not matched[entry]:
             digest.update(b"\0missing\0" + entry.encode("utf-8", "surrogateescape"))
     for name in files:
-        digest.update(b"\0file\0" + name.encode("utf-8", "surrogateescape")
-                      + _scoped_entry(root, name, staged.get(name), filemode))
+        entry = _scoped_entry(root, name, staged.get(name), filemode)
+        if entry is None:
+            return None
+        digest.update(b"\0file\0" + name.encode("utf-8", "surrogateescape") + entry)
     return digest.hexdigest()
 
 
@@ -247,8 +250,8 @@ def _staged_modes(root: Path) -> dict[str, tuple[str, str]] | None:
     return staged
 
 
-def _scoped_entry(root: Path, name: str, staged, filemode: bool) -> bytes:
-    """Mode and content of one scoped path, as Git would record it in a tree."""
+def _scoped_entry(root: Path, name: str, staged, filemode: bool) -> bytes | None:
+    """Mode and content of one scoped path, or None when its state is unknown."""
     import hashlib
 
     path = root / name
@@ -258,16 +261,21 @@ def _scoped_entry(root: Path, name: str, staged, filemode: bool) -> bytes:
         # directory holding its own .git (a file for an absorbed submodule, or a directory) is
         # that checkout; in an uninitialized one Git climbs to the enclosing repository and
         # answers with its HEAD, so the staged gitlink id stands instead.
-        head = _git(path, ["rev-parse", "HEAD"]) if (path / ".git").exists() else None
-        return b"160000\0" + (head or staged[1]).encode()
+        head = _git(path, ["rev-parse", "HEAD"]) if (path / ".git").exists() else staged[1]
+        return b"160000\0" + head.encode() if head else None
     try:
-        if path.is_symlink():
+        bits = path.lstat().st_mode
+        if stat.S_ISLNK(bits):
             return b"120000\0" + hashlib.sha256(os.fsencode(os.readlink(path))).digest()
+        if stat.S_ISDIR(bits):
+            return b"directory"  # Git still lists the replaced file; children are hashed separately.
         data = path.read_bytes()
         if filemode:
-            mode = "100755" if os.stat(path).st_mode & 0o111 else "100644"
+            mode = "100755" if bits & 0o111 else "100644"
+    except (FileNotFoundError, NotADirectoryError):
+        return b"absent"  # deleted, or an ancestor directory was replaced by a file
     except OSError:
-        return b"absent"  # a tracked file deleted from the working tree
+        return None
     return mode.encode() + b"\0" + hashlib.sha256(data).digest()
 
 

@@ -470,10 +470,10 @@ def _beat(on_progress, started: float, **fields) -> None:
         pass
 
 
-def _store_output(project_root, session_id, outcome: dict, stdout, stderr) -> None:
+def _store_output(project_root, session_id, outcome: dict, stdout, stderr, drain_status: dict) -> None:
     """Keep first-run diagnostics with credential-shape redaction and unique filenames.
 
-    Capture is owned by run_bounded; this bounds retained UTF-8 payload, not process memory.
+    The pipe limit is on raw bytes; this separate limit is on retained redacted UTF-8.
     No retrieval command accepts paths: callers read the returned artifact directly.
     """
     streams, metadata = {}, {}
@@ -491,13 +491,16 @@ def _store_output(project_root, session_id, outcome: dict, stdout, stderr) -> No
             "omitted_bytes": len(encoded) - size, "truncated": size < len(encoded),
             "redactions": hits,
         }
+        dropped = drain_status.get(name + "_omitted_bytes", 0)
+        if dropped:
+            metadata[name].update(capture_omitted_bytes=dropped, truncated=True)
     outcome["log_output"] = metadata
 
     def unavailable(message):
         outcome["log_error"] = message
         for stream in metadata.values():
             stream.update(stored_bytes=0, omitted_bytes=stream["redacted_bytes"],
-                          truncated=bool(stream["redacted_bytes"]))
+                          truncated=stream["truncated"] or bool(stream["redacted_bytes"]))
 
     if not session_id:
         unavailable("session unavailable; diagnostic artifact not stored")
@@ -630,6 +633,7 @@ def run_tests(
                 on_tick=lambda _elapsed: _beat(on_progress, run_started, **progress),
                 tick_seconds=HEARTBEAT_SECONDS,
                 drain_status=drain_status,
+                capture_limit=2 * OUTPUT_LOG_BYTES,
             )
             if code is None:
                 outcome = {"command": command, "status": "timeout", "detail": f"over {timeout} s"}
@@ -641,7 +645,7 @@ def run_tests(
         if drain_status.get("pipe_incomplete"):
             outcome["pipe_incomplete"] = True
         outcome["seconds"] = round(time.monotonic() - started, 1)
-        _store_output(project_root, session_id, outcome, stdout, stderr)
+        _store_output(project_root, session_id, outcome, stdout, stderr, drain_status)
         if marker is not None:
             error = _settle_verify_check(project_root, session_id, marker, outcome)
             if error:
@@ -687,8 +691,7 @@ def _findings(request: dict | None, outcomes: list[dict]) -> dict[str, list[str]
         if status == "passed" and outcome.get("reused"):
             add["checks_run"].append(
                 f"runtime: `{command}` passed in {outcome.get('ran_seconds')} s at "
-                f"{_one_line(outcome.get('ran_at') or 'an earlier run')} on this same tree "
-                "(nothing edited since) — reused, not rerun"
+                f"{_one_line(outcome.get('ran_at') or 'an earlier run')} with matching inputs — reused, not rerun"
             )
         elif status == "passed":
             add["checks_run"].append(f"runtime: `{command}` passed in {outcome['seconds']} s")
@@ -839,6 +842,7 @@ def apply(project_root, session_id: str, result: dict, on_progress=None) -> dict
     ):
         return result
     request = read_request(project_root, session_id)
+    requested = request is not None  # Selection validation can itself synthesize an error.
     selected = bool(request and "selection" in request)
     # Reuse and selection inspect the same inputs. Sample inside the ledger's
     # consistency checks, then sample again after each fresh test that could edit them.
@@ -897,7 +901,7 @@ def apply(project_root, session_id: str, result: dict, on_progress=None) -> dict
             result["content"] = _merge_lines(result["content"], {"checks_run": [], "blocking_findings": [],
                                                                   "not_verified": gaps})
     runtime_tests = {
-        "requested": request is not None and not request.get("invalid"),
+        "requested": requested,
         "reason": (request or {}).get("reason"),
         "outcomes": [{k: v for k, v in o.items() if k != "tail"} for o in outcomes],
         "reused": sum(1 for o in outcomes if o.get("reused")),
@@ -1046,18 +1050,25 @@ def reuse_identity(project_root, environ=None, scope=None) -> str | None:
 
     from exoma.core.evidence.tree_fingerprint import scope_fingerprint, tree_fingerprint
 
-    scoped = scope_fingerprint(project_root, scope) if scope else None
-    tree = ("scope:" + scoped) if scoped else tree_fingerprint(project_root, persist=False)
-    if tree is None:
-        return None
+    if scope:
+        scoped = scope_fingerprint(project_root, scope)
+        if scoped is None:
+            return None
+        tree = "scope:" + scoped
+    else:
+        tree = tree_fingerprint(project_root, persist=False)
+        if tree is None:
+            return None
     root = Path(project_root)
     env_patterns, file_globs = _reuse_policy(root)
     digest = hashlib.sha256()
     digest.update(b"tree\0" + tree.encode())
     try:
         config = workflow_paths(root)["config"].read_bytes()
-    except OSError:
+    except FileNotFoundError:
         config = b"\0missing"
+    except OSError:
+        return None
     digest.update(b"\0config\0" + hashlib.sha256(config).digest())
     source = _test_environment(os.environ if environ is None else environ)
     for name in sorted(source):
@@ -1069,12 +1080,12 @@ def reuse_identity(project_root, environ=None, scope=None) -> str | None:
         try:
             files.update(p for p in root.glob(pattern) if p.is_file())
         except (OSError, ValueError):
-            continue
+            return None
     for path in sorted(files):
         try:
             content = hashlib.sha256(path.read_bytes()).digest()
         except OSError:
-            content = b"\0unreadable"
+            return None
         # A POSIX name that is not UTF-8 decodes to lone surrogates; `surrogatepass` hashes
         # it as it is instead of raising after the run's marker is already written.
         name = path.relative_to(root).as_posix().encode("utf-8", "surrogatepass")

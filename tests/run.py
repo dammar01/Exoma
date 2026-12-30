@@ -235,6 +235,7 @@ from tests.checks.session_persistence import (  # noqa: E402
 from tests.checks.workflow_layout import _test_workflow_layout  # noqa: E402
 from tests.checks.workspace_migration import _test_workspace_migration  # noqa: E402
 from tests.checks.installer_stale import _test_installer_leaves_no_stale_files  # noqa: E402
+from tests.checks.omp_host import _test_omp_host_contract  # noqa: E402
 from tests.checks.opencode_launch import _test_opencode_prompt_never_reaches_cmd  # noqa: E402
 from tests.checks.statusline import _test_statusline_failed_calls_are_not_estimates  # noqa: E402
 from tests.checks.verify_gaps import (  # noqa: E402
@@ -253,6 +254,8 @@ from tests.checks.workspace import (  # noqa: E402
     _test_workspace_release_guards,
 )
 from tests.checks.claude_hook_timeouts import check_timeout_observation
+from tests.checks.omp_provider import _test_omp_provider  # noqa: E402
+from tests.checks.omp_recovery import _test_omp_recovery  # noqa: E402
 from tests.checks.session_retention import check_retention_preview
 from tests.progress import Progress  # noqa: E402
 from tests.scenario import run_tests  # noqa: E402
@@ -281,6 +284,8 @@ SUITES: dict[str, tuple] = {
     "opencode-launch": (_test_opencode_prompt_never_reaches_cmd, "opencode's prompt travels as an attached file; cmd.exe-parsed arguments are refused"),
     "statusline": (_test_statusline_failed_calls_are_not_estimates, "a failed call is counted beside the calls, never as an estimate"),
     "provider-seam": (_test_provider_seam, "adapter registry and provider resolution"),
+    "omp-provider": (_test_omp_provider, "omp JSON lifecycle, usage, failures and enforced read-only tool argv"),
+    "omp-recovery": (_test_omp_recovery, "omp interrupted streams, timeouts and session resume"),
     "provider-threads": (_test_provider_threads_are_kept_per_provider, "a provider thread is resumed only by the provider that issued it"),
     "atomic-write-held": (_test_atomic_write_outlasts_a_held_file, "a reader briefly holding a file does not lose an atomic write"),
     "atomic-helpers": (_test_atomic_helpers_keep_their_contract, "atomic text/bytes helpers: newline, fsync, mode, no temp left on failure"),
@@ -394,6 +399,7 @@ SUITES: dict[str, tuple] = {
     "codex-host": (_test_codex_host_contract, "Codex hooks bind sessions, route delegation, gate tools, and skip second-agent processes"),
     "codex-host-install": (_test_codex_host_install, "Codex host and provider blocks coexist; install and uninstall preserve user text and hooks"),
     "codex-auto-review-context": (check_codex_auto_review, "owned additive reviewer context: preserved user policy, choice, one config transaction, rollback and uninstall"),
+    "omp-host": (_test_omp_host_contract, "omp extension gates, runner collection, profile isolation and uninstall"),
     "opencode-host": (_test_opencode_host_contract, "OpenCode hooks bind on the first prompt, gate tools through the shared policy, and skip second-agent processes"),
     "opencode-host-install": (_test_opencode_host_install, "OpenCode host installs beside its provider block, passes --check, and is withdrawn cleanly"),
     "host-contract-render": (_test_contract_renders_per_host, "one contract source rendered per host: no Claude-only text, placeholder or HOST marker outside Claude's"),
@@ -547,7 +553,7 @@ def main() -> int:
         log_path = log_dir / f"{stamp}-{os.getpid()}.log"
         if not args.quiet:
             print(f"  ..  check output (if any) goes to {log_path}", flush=True)
-    for name in selected:
+    for attempted, name in enumerate(selected, 1):
         run, description = SUITES[name]
         started = time.monotonic()
         progress = Progress(quiet=args.quiet, log_path=log_path)
@@ -581,22 +587,23 @@ def main() -> int:
             print(f"  PASS  {name}  ({time.monotonic() - started:.1f}s)", flush=True)
 
     if args.record:
-        _record_outcome(args.record, selected, failures)
+        _record_outcome(args.record, selected[:attempted], failures)
 
     if failures:
         if log_path is not None and log_path.exists():
             # Named on failure even under --quiet, where the start line is not printed.
             print(f"\ncheck output log: {log_path}")
-        print(f"\n{len(failures)} of {len(selected)} suite(s) failed:")
+        summary = f"\n{len(failures)} of {attempted} suite(s) failed:"
         # Preserve stdout for callers, and keep failures at the end of runtime stderr
         # tails even when expected error-path tests emitted their own diagnostics.
-        print(f"\n{len(failures)} of {len(selected)} suite(s) failed:", file=sys.stderr)
+        print(summary)
+        print(summary, file=sys.stderr)
         for _, report in failures:
             for line in summary_lines(report):
                 print(line)
                 print(line, file=sys.stderr, flush=True)
         return 1
-    print(f"\ntests: success ({len(selected)} suite(s))")
+    print(f"\ntests: success ({attempted} suite(s))")
     return 0
 
 
@@ -637,7 +644,7 @@ def _rerun_flags(args: argparse.Namespace) -> tuple[str, ...]:
     return tuple(f"{flag} {quoted(str(value))}" for flag, value in pairs if value)
 
 
-def _record_outcome(project_root: str, selected: list, failures: list) -> None:
+def _record_outcome(project_root: str, attempted: list[str], failures: list) -> None:
     """Append this run to the quality stream. Never fails the run it is recording.
 
     Records which suites ran, not just pass/fail. A green `--only contracts` and a green
@@ -655,7 +662,7 @@ def _record_outcome(project_root: str, selected: list, failures: list) -> None:
                 "kind": "tests",
                 "at": datetime.now(timezone.utc).isoformat(),
                 "ok": not failures,
-                "suites": list(selected),
+                "suites": attempted,
                 "failed": [name for name, _ in failures],
             },
         )

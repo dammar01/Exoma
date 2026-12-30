@@ -1,6 +1,7 @@
 // Copy buttons stay hidden without JavaScript or a clipboard; the command is plain text.
 if (navigator.clipboard) {
   const status = document.querySelector("[role=status]");
+  let statusTimer;
   for (const button of document.querySelectorAll("button[data-copied]")) {
     const command = button.previousElementSibling;
     const label = button.textContent;
@@ -11,8 +12,9 @@ if (navigator.clipboard) {
       clearTimeout(timer);
       timer = setTimeout(() => {
         button.textContent = label;
-        status.textContent = "";
+        if (timer === statusTimer) status.textContent = "";
       }, 2500);
+      statusTimer = timer;
     };
     button.hidden = false;
     button.addEventListener("click", async () => {

@@ -30,6 +30,7 @@ from exoma.installer.base import (
     _record,
     _resolve_in_json,
     _resolve_placeholders,
+    _write_generated,
 )
 
 # A script path inside a command: quoted (the shape every shipped command uses) or a bare
@@ -230,7 +231,7 @@ def _merge_env(current: dict, template: dict, plan: Plan) -> tuple[dict | None, 
     return {**cur_env, **{k: tmpl_env[k] for k in missing}}, missing
 
 
-def _pin_python(settings_dest: Path, plan: Plan, apply: bool) -> None:
+def _pin_python(settings_dest: Path, plan: Plan, apply: bool, backup_root: Path) -> None:
     """Write hooks/python.path beside the settings.json being installed (~/.claude/hooks on
     a real install): the interpreter this install runs under.
 
@@ -243,13 +244,8 @@ def _pin_python(settings_dest: Path, plan: Plan, apply: bool) -> None:
     """
     dest = settings_dest.parent / "hooks" / osutil.PINNED_PYTHON_FILE
     value = Path(sys.executable).as_posix()
-    if dest.is_file() and _read_text_lenient(dest).strip() == value:
-        plan.add("unchanged", dest)
-        return
-    plan.add("replace" if dest.exists() else "create", dest, value)
-    if apply:
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        dest.write_text(value + "\n", encoding="utf-8", newline="\n")
+    # Not a shipped hook: stale pruning and uninstall must leave the runner pin alone.
+    _write_generated(dest, f"{CLAUDE_HOST}/{dest.name}", value + "\n", plan, apply, backup_root, detail=value)
 
 
 def _drop_retired_hooks(hooks: dict, retired: set[str]) -> tuple[dict, int]:
@@ -355,7 +351,7 @@ def _install_settings(
     runs_launchers = _HOOK_BASH in json.dumps(template)
     template = _render_hook_commands(template)
     if runs_launchers:
-        _pin_python(dest, plan, apply)
+        _pin_python(dest, plan, apply, backup_root)
         if _git_bash_env():
             template["env"] = {**(template.get("env") or {}), **_git_bash_env()}
     # `only_command` does not change the hooks: intent-gate-set stays registered in either
@@ -373,10 +369,12 @@ def _install_settings(
 
     try:
         current = json.loads(_read_text_lenient(dest))
-    except json.JSONDecodeError as exc:
-        plan.warn(f"{dest} is not valid JSON ({exc}); left untouched")
+    except (OSError, ValueError) as exc:
+        plan.add("refused", dest, "Claude settings")
+        plan.warn(f"{dest} is not readable JSON ({exc}); left untouched")
         return
     if not isinstance(current, dict):
+        plan.add("refused", dest, "Claude settings")
         plan.warn(f"{dest} root is not a JSON object; left untouched")
         return
 
@@ -397,15 +395,17 @@ def _install_settings(
     # Refresh shipped hook entries while preserving hooks owned by the user.
     hook_changes: list[str] = []
     merged_hooks: dict | None = None
+    if "hooks" in differing and not isinstance(current["hooks"], dict):
+        differing.remove("hooks")
+        plan.add("refused", dest, "hooks")
+        plan.warn(f"{dest} hooks is not a JSON object; kept yours, workflow hooks not registered")
     if "hooks" in differing:
         differing.remove("hooks")
         tmpl_hooks = (
             template.get("hooks") if isinstance(template.get("hooks"), dict) else {}
         )
-        cur_hooks = (
-            current.get("hooks") if isinstance(current.get("hooks"), dict) else {}
-        )
-        merged_hooks = dict(cur_hooks or {})
+        cur_hooks = current["hooks"]
+        merged_hooks = dict(cur_hooks)
         for event, tmpl_entries in (tmpl_hooks or {}).items():
             if event not in merged_hooks:
                 merged_hooks[event] = tmpl_entries
@@ -417,10 +417,8 @@ def _install_settings(
             ):
                 # Non-list shape we do not understand: keep the user's, report it.
                 if current_entries != tmpl_entries:
-                    plan.warn(
-                        f"settings.json[hooks.{event}] differs from the shipped template — "
-                        "kept yours (your hook wins)"
-                    )
+                    plan.add("refused", dest, f"hooks.{event}")
+                    plan.warn(f"settings.json[hooks.{event}] is not a list; kept yours, workflow hooks not registered")
                 continue
             new_entries, updated = _merge_hook_entries(current_entries, tmpl_entries)
             if updated:
@@ -519,12 +517,14 @@ def _install_provider_config(
     if dest.exists():
         try:
             current = policy.load_config(dest)
-        except json.JSONDecodeError:
+        except (OSError, ValueError):
+            plan.add("refused", dest, "provider permissions")
             plan.warn(
-                f"{dest} is not valid JSON/JSONC — skipped (fix or remove it, then rerun)"
+                f"{dest} is not readable JSON/JSONC — skipped (fix or remove it, then rerun)"
             )
             return
         if not isinstance(current, dict):
+            plan.add("refused", dest, "provider permissions")
             plan.warn(
                 f"{dest} root is not a JSON object; skipped (replace it with an object, then rerun)"
             )

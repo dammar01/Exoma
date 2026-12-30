@@ -74,6 +74,7 @@ def _test_verify_runtime_tests() -> None:
     _check_selection_roundtrip()
     _check_first_run_diagnostics()
     _check_diagnostic_limits_and_errors()
+    _check_verbose_test_output()
     _check_diagnostic_session_isolation()
     _check_unbound_outcomes_name_their_reason()
     _check_green_run_passes_and_consumes_request()
@@ -256,6 +257,30 @@ def _check_first_run_diagnostics() -> None:
                     "diagnostics are recovered from the single original execution")
     finally:
         shutil.rmtree(root, ignore_errors=True)
+
+
+def _check_verbose_test_output() -> None:
+    """Drain both pipes; neither end of a split credential belongs in the log or tail."""
+    python = f'"{sys.executable}"'
+    with _scratch_workspace([python]) as root:
+        length = 8 * verify_tests.OUTPUT_LOG_BYTES
+        (root / "verbose.py").write_text(
+            "import sys\n"
+            "for stream, sep in ((sys.stdout, b'\\n'), (sys.stderr, b'\\r')):\n"
+            f"    stream.buffer.write(b'EARLY' + sep + b'sk-' + b'B' * {length} + sep + b'sk-' + b'C' * 30 + sep + b'LATE\\r\\n')\n"
+            "sys.exit(7)\n", encoding="utf-8",
+        )
+        out = verify_tests.run_tests(root, {"commands": [f"{python} verbose.py"]}, session_id="s1")[0]
+        assert_true(out.get("exit_code") == 7 and out["tail"].endswith("LATE"),
+                    "a verbose runner exits with its real code and final diagnostic")
+        saved = json.loads(Path(out["log_ref"]).read_text(encoding="utf-8"))
+        for name in ("stdout", "stderr"):
+            info = saved["output"][name]
+            assert_true(info["truncated"] and info["capture_omitted_bytes"] == length + 4
+                        and info["captured_bytes"] < 128 and saved[name].startswith("EARLY\n")
+                        and saved[name].endswith("LATE\n") and info["redactions"]
+                        and all(s not in saved[name] + out["tail"] for s in ("B" * 10, "C" * 10)),
+                        f"{name}: raw gap measured separately, cut line omitted and complete key redacted")
 
 
 def _check_diagnostic_limits_and_errors() -> None:
@@ -900,6 +925,28 @@ def _check_scope_fingerprint() -> None:
         assert_true(scope_fingerprint(root, scope) != second, "creating a scoped file that was missing changes it")
         assert_true(scope_fingerprint(root, []) is None, "no scope, no scoped digest: the whole tree counts")
 
+        _check_unreadable_inputs(root)
+        # The index lists the former path until a file/directory swap is staged.
+        config = root / "src" / "config"
+        config.write_bytes(b"old")
+        subprocess.run(["git", "-C", str(root), "add", "src/config"], check=True, **no_console())
+        config.unlink()
+        config.mkdir()
+        child = config / "default.json"
+        child.write_bytes(b"{}")
+        folder = scope_fingerprint(root, scope)
+        child.write_bytes(b'{"enabled":true}')
+        changed = scope_fingerprint(root, scope)
+        assert_true(folder and changed and folder != changed, "replacement directory contents remain scoped")
+        subprocess.run(["git", "-C", str(root), "add", "src/config"], check=True, **no_console())
+        child.unlink()
+        config.rmdir()
+        config.write_bytes(b"new")
+        replacement = scope_fingerprint(root, scope)
+        config.write_bytes(b"edited")
+        edited = scope_fingerprint(root, scope)
+        assert_true(replacement and edited and replacement != edited, "a file replacing a directory remains scoped")
+
         # The mode Git records counts like the bytes: the working tree's executable bit where
         # core.filemode holds, the index mode on a Windows checkout (filemode off).
         git = ["git", "-C", str(root)]
@@ -928,6 +975,39 @@ def _check_scope_fingerprint() -> None:
                     "an uninitialized submodule directory hashes its staged gitlink, not the parent's HEAD")
     finally:
         shutil.rmtree(root, ignore_errors=True)
+
+
+def _check_unreadable_inputs(root: Path) -> None:
+    import subprocess
+    from unittest.mock import patch
+
+    from exoma.core.evidence.tree_fingerprint import scope_fingerprint
+
+    source = root / "src" / "a.py"
+    scope = ["src/a.py"]
+    subprocess.run(["git", "-C", str(root), "add", *scope], check=True, **no_console())
+    original = source.read_bytes()
+    source.unlink()
+    missing = scope_fingerprint(root, scope)
+    source.write_bytes(original)
+    assert_true(missing and missing != scope_fingerprint(root, scope), "a tracked deletion is a known state")
+
+    config = workflow_paths(root)["config"]
+    config.parent.mkdir(parents=True, exist_ok=True)
+    config.write_text("{}", encoding="utf-8")
+    extra = root / ".env"
+    extra.write_text("A=1", encoding="utf-8")
+    read = Path.read_bytes
+    for blocked in (source, config, extra):
+        def denied(path):
+            if path == blocked:
+                raise PermissionError("input unavailable")
+            return read(path)
+
+        with patch.object(Path, "read_bytes", denied):
+            assert_true(verify_tests.reuse_identity(root, scope=scope) is None,
+                        f"cannot bind a pass to unreadable {blocked.name}")
+    assert_true(verify_tests.reuse_identity(root, scope=scope), "readable inputs restore the identity")
 
 
 def _check_assertion_resolves_at_prepare() -> None:
@@ -1018,6 +1098,7 @@ def _check_runtime_gaps_exit_nonzero() -> None:
     """A gap the runtime injected (no request, unusable request, refused command) exits
     nonzero; one the agent declared itself keeps the gap-only exit 0."""
     from exoma.core.evidence.contract import verify_exit_status
+    from exoma.core.evidence.contracts import _runtime_tests_fields
 
     root = _workspace([f'"{sys.executable}" -c'])
     try:
@@ -1036,6 +1117,9 @@ def _check_runtime_gaps_exit_nonzero() -> None:
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text(body if isinstance(body, str) else json.dumps(body), encoding="utf-8")
             result, verdict = _verify(root)
+            usage = _runtime_tests_fields(result["meta"]["runtime_tests"])
+            assert_true(usage["tests_requested"] is (body is not None) and usage["tests_run"] == 0,
+                        f"{label}: request presence is independent of usability: {usage}")
             kinds = {w["kind"] for w in verdict["warnings"]}
             assert_true(
                 verdict["verdict"] == "incomplete"
@@ -1120,6 +1204,10 @@ def _check_unrunnable_commands_never_crash() -> None:
         finally:
             verify_tests.apply = real_apply
         verdict = validate_verification_contract(kept["content"])
+        from exoma.core.evidence.contracts import _runtime_tests_fields
+
+        assert_true(_runtime_tests_fields(kept["meta"]["runtime_tests"])["tests_requested"] is None,
+                    "a crashed verification cannot attest that the request was absent")
         assert_true(
             kept["ok"]
             and "traced the change and its callers" in kept["content"]
@@ -2060,6 +2148,10 @@ def _check_doctor_verify_warnings() -> None:
                 allow = [f for f in fixes if f.startswith("WARNING: commands.verify_test_commands")]
                 old = [f for f in fixes if "WORKFLOW-MAIN-AGENT" in f]
                 assert_true(bool(allow) == empty, f"empty allowlist warned={bool(allow)}: {fixes}")
+                if empty:
+                    assert_true("review-only pass" in allow[0] and "commands: []" in allow[0]
+                                and "one-line reason" in allow[0] and "review checks" in allow[0],
+                                f"the warning explains what still supports a pass: {allow}")
                 assert_true(
                     bool(old) == leftover and (not old or "by hand" in old[0]),
                     f"leftover header warned={bool(old)}: {fixes}",
@@ -2290,6 +2382,26 @@ def _check_verify_reuse_identity() -> None:
         fresh_record(full)
         assert_true(not verify(filtered), "nor the full run for a filtered one")
         assert_true(verify(full), "the same command on unchanged inputs is reused")
+
+        from unittest.mock import patch
+        with patch.object(verify_tests.execution, "current_execution", return_value={"scope": ["app.py"]}):
+            fresh_record()
+            (root / "other.py").write_text("# unrelated\n", encoding="utf-8")
+            _request(root, {"commands": [full], "reason": "scope"})
+            result, _ = _verify(root)
+            assert_true(result["meta"]["runtime_tests"]["reused"] == 1 and "matching inputs" in result["content"],
+                        "a scoped pass does not claim that the whole tree was untouched")
+            read = Path.read_bytes
+            def denied(path):
+                if path == root / "app.py":
+                    raise PermissionError("input unavailable")
+                return read(path)
+            with patch.object(Path, "read_bytes", denied):
+                before = runs()
+                fresh_record()
+                assert_true(not verify(full) and runs() == before + 2,
+                            "two failed reads never authorize reuse of an unbound pass")
+        fresh_record()
 
         (root / ".env").write_text("A=1\n", encoding="utf-8")
         assert_true(not verify(full), "a new ignored .env (verify_reuse_files) ends the reuse")

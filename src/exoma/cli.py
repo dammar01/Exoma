@@ -60,10 +60,12 @@ from exoma.config.settings import (
 )
 from exoma.utils.parser import generate_main_session_id
 
-SESSION_MANAGER = SessionManager()
+# Installer and version queries dispatch before runtime commands and need no storage.
+_INIT_STORAGE = sys.argv[1:2] != ["install"] and sys.argv[1:] not in (["--version"], ["-V"])
+SESSION_MANAGER = SessionManager(initialize=_INIT_STORAGE)
 _DEFAULT_SESSION_MANAGER = SESSION_MANAGER
 EXECUTOR = Executor(session_manager=SESSION_MANAGER)
-JOB_MANAGER = JobManager()
+JOB_MANAGER = JobManager(initialize=_INIT_STORAGE)
 BACKGROUND_COMMANDS = {"explore", "plan", "analyze", "verify", "verify-browser"}
 
 # Split out in v3.4.3. Re-exported so every existing caller of `main.<name>`
@@ -95,6 +97,7 @@ from exoma.core.runtime import execution  # noqa: E402
 from exoma.core.evidence import verify_followup  # noqa: E402
 from exoma.core.evidence.result_shaping import (  # noqa: E402,F401
     _as_ref_only,
+    _browser_exit_commands,
     _finalize_verify_result,
     _HEAVY_META_KEYS,
     _slim_result,
@@ -153,6 +156,13 @@ def _is_registered_session(project_root: Path, session_id: str) -> bool:
         Path.home() / ".config" / "opencode" / "exoma" / "sessions",
         Path.home() / ".gemini" / "antigravity-cli" / "exoma" / "sessions",
     )
+    if session_id.startswith("main_omp_"):
+        from exoma.installer.base import omp_home
+
+        try:
+            binding_dirs = (omp_home() / "exoma" / "sessions", *binding_dirs)
+        except ValueError:
+            pass
     for directory in binding_dirs:
         try:
             if not directory.is_dir():
@@ -166,7 +176,7 @@ def _is_registered_session(project_root: Path, session_id: str) -> bool:
             except (OSError, ValueError):
                 continue
             if isinstance(data, dict) and data.get("main_session_id") == session_id:
-                return True
+                return data.get("host") != "omp" or data.get("cwd") == str(project_root.resolve())
     for reg_path in (home / ".claude" / "session_registry.json", Path.home() / ".claude" / "session_registry.json"):
         try:
             if not reg_path.is_file():
@@ -945,22 +955,6 @@ def _inspect(project_root, session_id: str | None = None) -> dict:
     return snapshot(project_root, session_id)
 
 
-
-
-# Defined above the `__main__` block on purpose: that block runs top to bottom when the
-# file is executed as a script, so a helper placed after it does not exist yet when called.
-def _browser_exit_commands(command: str, result: dict, job_command: str) -> tuple[str, str]:
-    """verify-browser exits like verify once it ran a scenario; a draft exits like any
-    non-verify command. Decided by the result's meta.command, which the runner sets."""
-    via_job = command in {"await", "result"}
-    if (job_command if via_job else command) != "verify-browser":
-        return command, job_command
-    payload = result
-    if command == "result" and isinstance(result, dict) and isinstance(result.get("output"), dict):
-        payload = result["output"]
-    meta = (payload.get("meta") or {}) if isinstance(payload, dict) else {}
-    mapped = "verify" if meta.get("command") == "verify" else "verify-browser"
-    return (command, mapped) if via_job else (mapped, job_command)
 
 
 # `--host` of `exoma init`: the host whose provider seed a new project copies.

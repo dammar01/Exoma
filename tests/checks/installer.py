@@ -332,6 +332,51 @@ def _test_installer_settings_merge() -> None:
 
     _check_hook_ownership_is_by_directory()
     _check_only_command_keeps_approval_hook()
+    _check_incomplete_install()
+
+
+def _check_incomplete_install() -> None:
+    """The public command distinguishes a refused merge from a user preference."""
+    with tempfile.TemporaryDirectory(prefix="exoma-required-config-") as tmp:
+        home = Path(tmp)
+        env = dict(os.environ, HOME=tmp, USERPROFILE=tmp, AGENT_HOME=tmp, EXOMA_HOME=str(home / "data"),
+                   PYTHONPATH=str(Path(__file__).resolve().parents[2] / "src"), PYTHONUTF8="1",
+                   EXOMA_MODEL_CATALOG="static", AGENT_ENV_FILE=str(home / "no-env"))
+        for key in ("PI_CONFIG_DIR", "PI_CODING_AGENT_DIR", "OMP_PROFILE", "CLAUDE_CONFIG_DIR",
+                    "WORKFLOW_AGENT_ROLE", "WORKFLOW_UPDATE_OWNER"):
+            env.pop(key, None)
+
+        def install(*flags):
+            return subprocess.run([sys.executable, "-m", "exoma", "install", "claude", "--no-input", *flags],
+                                  cwd=home, env=env, capture_output=True, encoding="utf-8",
+                                  stdin=subprocess.DEVNULL, timeout=60, **no_console())
+
+        settings = home / ".claude/settings.json"
+        provider = home / ".config/opencode/opencode.jsonc"
+        for path, content in ((settings, b'{"hooks":'), (provider, b'// my config\r\n[]')):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(content)
+            if path == settings:
+                preview = install("--dry-run")
+                assert_true(preview.returncode == 0 and "refused" in preview.stdout and not provider.parent.exists()
+                            and settings.read_bytes() == content,
+                            f"a preview reports the refusal without applying it: {preview.stdout[-500:]}{preview.stderr}")
+            result = install()
+            assert_true(result.returncode == 1 and "INCOMPLETE" in result.stdout and str(path) in result.stdout
+                        and path.read_bytes() == content,
+                        f"a refused {path.name} must survive and fail install: {result.stdout[-600:]}{result.stderr}")
+            path.write_text("{}", encoding="utf-8")
+
+        settings.write_text('{"hooks":{"SessionStart":"mine"}}', encoding="utf-8")
+        result = install()
+        assert_true(result.returncode == 1 and "hooks.SessionStart" in result.stdout
+                    and json.loads(settings.read_text(encoding="utf-8"))["hooks"]["SessionStart"] == "mine",
+                    "an unmergeable required event stays intact and fails the install")
+        settings.write_text('{"statusLine":{"command":"mine"}}', encoding="utf-8")
+        result = install()
+        assert_true(result.returncode == 0 and "settings.json[statusLine]" in result.stdout
+                    and json.loads(settings.read_text(encoding="utf-8"))["statusLine"]["command"] == "mine",
+                    f"a custom status line only warns: {result.stdout[-500:]}{result.stderr}")
 
 
 def _prompt_hook_scripts(settings: dict) -> list[str]:
@@ -603,12 +648,120 @@ rb._run_rollback(None, True)
     assert restored.read_text() == "installed content" and created.exists()
 
 
+def _check_generated_rollback(root: Path) -> None:
+    from exoma.installer import base, stale
+
+    for existing in (False, True):
+        home = root / f"generated-{existing}"
+        claude = home / ".claude"
+        pin = claude / "hooks" / "python.path"
+        ledger = claude / ".workflow-installed.json"
+        mode = claude / ".workflow-install-mode.json"
+        backup = claude / "backups" / "install_20260101_000000"
+        original = {pin: b"old-python\r\n", ledger: b'{"files":{}}\r\n', mode: b'{}\r\n'}
+        if existing:
+            pin.parent.mkdir(parents=True)
+            for path, data in original.items():
+                path.write_bytes(data)
+        with patch.object(stale, "LEDGER", ledger), patch.object(rollback_mod, "HOME", home), \
+                patch.object(rollback_mod, "_MODE_FILE", mode):
+            def install():
+                plan = Plan()
+                settings_mod._pin_python(claude / "settings.json", plan, True, backup)
+                stale.write_ledger([], plan, True, backup)
+                rollback_mod._store_install_mode(False, ("claude",), False, [], False, plan, True, backup)
+
+            base._reset_receipt()
+            try:
+                base._begin_receipt(backup / "install_receipt.json", {})
+                install()
+                base._flush_receipt(complete=True)
+                base._reset_receipt()
+                install()
+                assert_true(not base._RECEIPT, "unchanged generated files leave no new receipt")
+                installed = {p: p.read_bytes() for p in original}
+                windows_mode = installed[mode].replace(b"\n", b"\r\n")
+                mode.write_bytes(windows_mode)
+                install()
+                assert_true(not base._RECEIPT and mode.read_bytes() == windows_mode,
+                            "a Windows mode file stays byte-identical on reinstall")
+                mode.write_bytes(b"\xef\xbb\xbf" + installed[mode])
+                rollback_mod._store_install_mode(False, ("claude",), False, [], False, Plan(), True, home / "repair")
+                assert_true(rollback_mod._stored_mode().get("hosts") == ["claude"] and base._RECEIPT,
+                            "reinstall repairs a BOM the strict mode reader cannot load")
+                base._reset_receipt()
+                ledger.write_bytes(b"edited")
+                assert_true(_run_quiet(None, True)[0] == 2 and pin.read_bytes() == installed[pin],
+                            "a ledger edit stops the entire rollback before touching the pin")
+                ledger.write_bytes(installed[ledger])
+                assert_true(_run_quiet(None, True)[0] == 0, "generated state rolls back together")
+                for path, data in original.items():
+                    assert_true(path.read_bytes() == data if existing else not path.exists(),
+                                f"rollback restores exact prior bytes or removes a new {path.name}")
+            finally:
+                base._reset_receipt()
+
+
+def _check_uninstall_undo(root: Path) -> None:
+    home = root / "uninstall"
+    mode = home / ".claude" / ".workflow-install-mode.json"
+    mode.parent.mkdir(parents=True)
+    mode.write_bytes(b'{}\n')
+    env = dict(os.environ, AGENT_HOME=str(home), EXOMA_HOME=str(home / "data"),
+               PYTHONPATH=str(Path(__file__).resolve().parents[2] / "src"), PYTHONUTF8="1")
+    for name in ("OMP_PROFILE", "PI_CONFIG_DIR", "PI_CODING_AGENT_DIR", "CLAUDE_CONFIG_DIR"):
+        env.pop(name, None)
+
+    def uninstall():
+        return subprocess.run([sys.executable, "-m", "exoma.install", "--uninstall", "--apply"],
+                              cwd=home, env=env, capture_output=True, encoding="utf-8", check=True,
+                              stdin=subprocess.DEVNULL, timeout=30, **no_console()).stdout
+
+    report = uninstall()
+    backups = mode.parent / "backups"
+    receipt, = backups.glob("*/install_receipt.json")
+    undo = f"exoma install --rollback {receipt.parent.name} --apply"
+    assert_true(not mode.exists() and undo in report, f"uninstall names its own receipt: {report}")
+    empty = uninstall()
+    assert_true("--rollback" not in empty and list(backups.iterdir()) == [receipt.parent],
+                f"an empty uninstall must not offer to undo the previous one: {empty}")
+    with patch.object(rollback_mod, "HOME", home):
+        assert_true(_run_quiet(receipt.parent.name, True)[0] == 0 and mode.read_bytes() == b'{}\n',
+                    "the advertised rollback restores the uninstalled mode file")
+
+
+def _check_provider_journal_rollback(root: Path) -> None:
+    from exoma.installer.provider_update import write_journal
+
+    home, restored, created = _rollback_fixture(root / "provider-journal")
+    backups = home / ".claude" / "backups"
+    newer = backups / "install_20260102_000000"
+    journal = write_journal([{"action": "update"}], newer)
+    with patch.object(rollback_mod, "HOME", home):
+        code, output = _run_quiet(newer.name, True)
+        assert_true(code == 1 and journal.name in output and "older build" not in output and created.exists(),
+                    f"an explicit journal ID must not undo an older install: {output}")
+        legacy = newer / "old-backup"
+        legacy.write_bytes(b"original")
+        code, output = _run_quiet(None, True)
+        assert_true(code == 1 and "by hand" in output and created.exists(),
+                    f"a journal alongside unknown backups must not be skipped: {output}")
+        legacy.unlink()
+        code, output = _run_quiet(None, True)
+        assert_true(code == 0 and journal.name in output and journal.is_file() and not created.exists()
+                    and restored.read_bytes() == b"original content",
+                    f"default rollback skips only the provider journal and restores the install: {output}")
+
+
 def _test_installer_rollback_receipt() -> None:
     original_home = rollback_mod.HOME
     original_mode_file = rollback_mod._MODE_FILE
     root = Path(tempfile.mkdtemp(prefix="aw-inst-rb-"))
     try:
         _check_rollback_recovery(root)
+        _check_generated_rollback(root)
+        _check_uninstall_undo(root)
+        _check_provider_journal_rollback(root)
         # Dry run: report everything, write nothing.
         home, restored, created = _rollback_fixture(root / "dry")
         rollback_mod.HOME = home
@@ -658,6 +811,14 @@ def _test_installer_rollback_receipt() -> None:
             code == 1 and "unsupported receipt schema" in output,
             "an unsupported schema must be refused, never guessed at",
         )
+
+        for invalid in (None, [], {"schema_version": 2}, {"schema_version": 2, "entries": {}},
+                        {"schema_version": 2, "entries": [{"dest": str(_restored), "backup": [1]}]}):
+            receipt_path.write_text(json.dumps(invalid), encoding="utf-8")
+            code, output = _run_quiet(None, True)
+            assert_true(code != 0 and "receipt" in output and _created.exists()
+                        and _restored.read_text(encoding="utf-8") == "installed content",
+                        f"invalid receipt refused without changing targets: {output}")
 
         # A pre-receipt backup dir can only be restored by hand; say so.
         home, _restored, _created = _rollback_fixture(root / "noreceipt")
@@ -730,6 +891,17 @@ def _test_installer_drift_check() -> None:
             _settings_would_change(src, current_dest, False) is False,
             "a settings.json already carrying the shipped keys and hooks is not drift",
         )
+
+        for hooks in (["user-hook"], None, "legacy"):
+            current_dest.write_text(json.dumps({"hooks": hooks}), encoding="utf-8")
+            plan = Plan()
+            _install_settings(src, current_dest, plan, True, root / "backup")
+            merged = json.loads(current_dest.read_text(encoding="utf-8"))
+            assert_true(merged == {"hooks": hooks, "model": "workflow-default"},
+                        f"keep unfamiliar hooks while merging unrelated settings: {merged}")
+            assert_true(any("hooks" in warning for warning in plan.warnings)
+                        and _settings_would_change(src, current_dest, False),
+                        "hooks that cannot be registered must warn and count as drift")
 
         broken_dest = root / "broken.json"
         broken_dest.write_text("{not json", encoding="utf-8")
@@ -867,6 +1039,61 @@ def _test_installer_seeds_second_agent_config() -> None:
         install_mod._seed_second_agent_config(plan, False, "codex", None)
         assert_true(not dest.exists(), "a dry run plans the seed but writes nothing")
 
+    _check_omp_seed_models()
+
+
+def _check_omp_seed_models() -> None:
+    with _seed_repo() as (install_mod, dest):
+        plan = Plan()
+        with patch("exoma.core.provider.model_catalog.lookup") as lookup:
+            install_mod._seed_second_agent_config(plan, False, "omp", "fixture/preview", host="claude")
+            lookup.assert_not_called()
+        seed = dest.parent / install_mod.seed_name("claude")
+        assert_true(not seed.exists() and any(Path(target) == seed and "fixture/preview" in detail
+                                             for _, target, detail in plan.actions),
+                    "a dry run previews the explicit OMP model without writing its seed")
+
+    with _seed_repo() as (install_mod, dest):
+        original = {
+            "provider": "omp", "default_model": "fixture/original", "effort": "high",
+            "routes": {"plan": {"model": "fixture/planner"}},
+        }
+        dest.write_text(json.dumps(original), encoding="utf-8")
+        legacy = dest.parent / "second_agent.json"
+        legacy.write_text('{"provider": "codex", "default_model": "old"}', encoding="utf-8")
+        before = {p.name: p.read_bytes() for p in dest.parent.iterdir()}
+        for apply in (False, True):
+            for model in (None, "", " \t "):
+                try:
+                    install_mod._seed_second_agent_config(Plan(), apply, "omp", model)
+                except ValueError as exc:
+                    assert_true("--model" in str(exc), "a missing OMP model names the fixing flag")
+                else:
+                    raise AssertionError("an explicit OMP provider must not inherit an omitted model")
+                assert_true(before == {p.name: p.read_bytes() for p in dest.parent.iterdir()},
+                            "an invalid selection neither replaces the seed nor retires the legacy file")
+        try:
+            install_mod._seed_second_agent_config(Plan(), True, asked=("omp", " ", None))
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("a blank OMP prompt answer must not be saved")
+        assert_true(before == {p.name: p.read_bytes() for p in dest.parent.iterdir()},
+                    "a rejected prompt answer makes no partial seed or retirement write")
+
+        install_mod._seed_second_agent_config(Plan(), True, None, None, host="claude")
+        host_seed = dest.parent / install_mod.seed_name("claude")
+        written = json.loads(host_seed.read_text(encoding="utf-8"))
+        assert_true(written["provider"] == "omp" and written["default_model"] == "fixture/original"
+                    and written["effort"] == "high"
+                    and written["routes"]["plan"]["model"] == "fixture/planner",
+                    "an unchanged OMP choice inherits the shared model, effort and route picks")
+        install_mod._seed_second_agent_config(Plan(), True, "omp", "fixture/replacement", host="claude")
+        written = json.loads(host_seed.read_text(encoding="utf-8"))
+        assert_true(written["default_model"] == "fixture/replacement"
+                    and written["routes"]["plan"]["model"] == "fixture/replacement",
+                    "an explicit OMP model replaces the old model and its route overrides")
+
 
 def _test_installer_seed_is_non_interactive_without_a_tty() -> None:
     """CI and tools/e2e run install.py with no stdin; a prompt there would hang the run."""
@@ -904,6 +1131,12 @@ def _test_installer_seed_is_non_interactive_without_a_tty() -> None:
         shutil.rmtree(root.parent, ignore_errors=True)
 
 
+def _provider_menu_choice(provider: str) -> int:
+    from exoma.config.providers import bundled_providers
+
+    return sorted(bundled_providers()).index(provider) + 1
+
+
 def _seed_from_answers(install_mod, previous=None, plan=None):
     """What main() does from a terminal: ask, then seed with the answer."""
     asked = install_mod._prompt_second_agent(None, previous)
@@ -913,7 +1146,7 @@ def _seed_from_answers(install_mod, previous=None, plan=None):
 
 def _test_installer_seed_prompt_answers() -> None:
     """Every answer the picker accepts, including the two ways of declining."""
-    with _seed_repo("3\n1\n\n") as (install_mod, dest):
+    with _seed_repo(f"{_provider_menu_choice('codex')}\n1\n\n") as (install_mod, dest):
         _seed_from_answers(install_mod)
         written = json.loads(dest.read_text(encoding="utf-8"))
         assert_true(
@@ -921,7 +1154,7 @@ def _test_installer_seed_prompt_answers() -> None:
             "picking a provider then a model writes both",
         )
 
-    with _seed_repo("4\n\n") as (install_mod, dest):
+    with _seed_repo(f"{_provider_menu_choice('opencode')}\n\n") as (install_mod, dest):
         _seed_from_answers(install_mod)
         written = json.loads(dest.read_text(encoding="utf-8"))
         assert_true(
@@ -929,7 +1162,7 @@ def _test_installer_seed_prompt_answers() -> None:
             "a blank model leaves the pin unset so the CLI keeps its own default",
         )
 
-    with _seed_repo("4\nopencode/not-on-the-menu\n") as (install_mod, dest):
+    with _seed_repo(f"{_provider_menu_choice('opencode')}\nopencode/not-on-the-menu\n") as (install_mod, dest):
         plan = Plan()
         _seed_from_answers(install_mod, plan=plan)
         assert_true(
@@ -958,7 +1191,7 @@ def _test_installer_seed_prompt_answers() -> None:
     with_effort = next(m for m in codex_models if m.get("efforts"))
     effort = with_effort["efforts"][-1]
     index = codex_models.index(with_effort) + 1
-    with _seed_repo(f"3\n{index}\n{len(with_effort['efforts'])}\n") as (install_mod, dest):
+    with _seed_repo(f"{_provider_menu_choice('codex')}\n{index}\n{len(with_effort['efforts'])}\n") as (install_mod, dest):
         _seed_from_answers(install_mod)
         written = json.loads(dest.read_text(encoding="utf-8"))
         assert_true(written["default_model"] == with_effort["id"] and written["effort"] == effort,
@@ -969,7 +1202,7 @@ def _test_installer_seed_prompt_answers() -> None:
         asked = install_mod._prompt_second_agent(None, previous)
         assert_true(asked == ("codex", with_effort["id"], effort),
                     f"Enter at every step keeps provider, model and effort: {asked}")
-    with _seed_repo("4\n\n") as (install_mod, dest):
+    with _seed_repo(f"{_provider_menu_choice('opencode')}\n\n") as (install_mod, dest):
         asked = install_mod._prompt_second_agent(None, previous)
         assert_true(asked == ("opencode", None, None),
                     f"another provider does not inherit the old model or effort: {asked}")
@@ -996,7 +1229,45 @@ def _test_installer_seed_prompt_answers() -> None:
         else:
             raise AssertionError("Ctrl+C at a question raises InstallInterrupted")
 
+    _check_omp_prompt_models()
     _check_second_agent_asked_once()
+
+
+def _check_omp_prompt_models() -> None:
+    from exoma.core.provider import model_catalog
+
+    omp = _provider_menu_choice("omp")
+    with _seed_repo(f"{omp}\nfixture/manual\n") as (install_mod, dest):
+        _seed_from_answers(install_mod)
+        written = json.loads(dest.read_text(encoding="utf-8"))
+        assert_true(written["provider"] == "omp" and written["default_model"] == "fixture/manual",
+                    "an empty OMP catalog still accepts a manually typed model")
+
+    for answer in (f"{omp}\n\n", f"{omp}\n \t \n", f"{omp}\n"):
+        with _seed_repo(answer) as (install_mod, dest):
+            try:
+                _seed_from_answers(install_mod)
+            except ValueError as exc:
+                assert_true("--model" in str(exc), "a blank OMP model gives an actionable error")
+            else:
+                raise AssertionError("blank input or EOF must not select OMP without a model")
+            assert_true(not dest.exists(), "declining the required OMP model writes no seed")
+
+    previous = {"provider": "omp", "model": "fixture/kept", "effort": "high", "routes": {}}
+    with _seed_repo("\n\n") as (install_mod, _dest):
+        answer = install_mod._prompt_second_agent(None, previous)
+        assert_true(answer == ("omp", "fixture/kept", "high"),
+                    "an empty catalog can keep an existing OMP model and effort")
+
+    entry = {"id": "fixture/live", "efforts": ["off", "high"]}
+    listing = {"models": [entry], "source": "live"}
+    with _seed_repo(f"{omp}\n1\n2\n") as (install_mod, dest), \
+            patch.object(model_catalog, "catalog", return_value=listing), \
+            patch.object(model_catalog, "lookup", return_value=entry):
+        _seed_from_answers(install_mod)
+        written = json.loads(dest.read_text(encoding="utf-8"))
+        assert_true(written["default_model"] == "fixture/live" and written["effort"] == "high",
+                    "the live OMP model menu saves its model and selected thinking level")
 
 
 def _check_second_agent_asked_once() -> None:
@@ -1005,7 +1276,7 @@ def _check_second_agent_asked_once() -> None:
     hosts = ("claude", "codex", "opencode")
     args = SimpleNamespace(only_command=False, with_e2e=True, agy_permissions=True,
                            update_providers=True, provider=None, model=None)
-    with _seed_repo("3\n1\n\n") as (install_mod, dest):
+    with _seed_repo(f"{_provider_menu_choice('codex')}\n1\n\n") as (install_mod, dest):
         real_prompt = install_mod._prompt_second_agent
         calls = []
 
@@ -1046,7 +1317,8 @@ def _test_installer_asks_every_choice() -> None:
     for answer, default, expected in (
         ("1,3\n", ("claude",), ("claude", "codex")),
         ("codex opencode\n", ("claude",), ("codex", "opencode")),
-        ("5\n", ("claude",), install_mod.HOSTS),
+        ("5\n", ("claude",), ("omp",)),
+        ("6\n", ("claude",), install_mod.HOSTS),
         ("\n", ("claude", "codex"), ("claude", "codex")),
         ("9\n", ("agy",), ("agy",)),
     ):
@@ -1065,13 +1337,57 @@ def _test_installer_asks_every_choice() -> None:
             assert_true(install_mod._ask_yes_no("q?", default) is expected, f"yes/no {answer!r}")
 
     with tempfile.TemporaryDirectory(prefix="exoma-no-input-") as tmp:
-        env = dict(os.environ, AGENT_HOME=tmp, EXOMA_HOME=str(Path(tmp) / "data"),
+        root = Path(tmp)
+        env = dict(os.environ, AGENT_HOME=tmp, EXOMA_HOME=str(root / "data"),
+                   EXOMA_MODEL_CATALOG="static",
                    PYTHONPATH=str(Path(__file__).resolve().parents[2] / "src"))
-        result = subprocess.run([sys.executable, "-m", "exoma.install", "claude", "--no-input"],
-                                cwd=tmp, env=env, text=True, capture_output=True,
-                                stdin=subprocess.DEVNULL, timeout=120, **no_console())
+
+        def run_install(*flags):
+            return subprocess.run([sys.executable, "-m", "exoma.install", "claude", "--no-input", *flags],
+                                  cwd=tmp, env=env, text=True, capture_output=True,
+                                  stdin=subprocess.DEVNULL, timeout=120, **no_console())
+
+        def files():
+            return {p.relative_to(root): p.read_bytes() for p in root.rglob("*") if p.is_file()}
+
+        result = run_install()
         assert_true(result.returncode == 0 and "Which" not in result.stdout,
                     f"--no-input installs without asking: {result.stdout[-400:]}{result.stderr[-400:]}")
+
+        seed = root / "data/config" / install_mod.seed_name("claude")
+        seed.parent.mkdir(parents=True, exist_ok=True)
+        seed.write_text('{"provider": "omp", "default_model": "fixture/previous"}', encoding="utf-8")
+        legacy = seed.parent / "second_agent.json"
+        legacy.write_text('{"provider": "codex", "default_model": "old"}', encoding="utf-8")
+        for model_flag in ((), ("--model", ""), ("--model", " \t ")):
+            before = files()
+            result = run_install("--provider", "omp", *model_flag)
+            assert_true(result.returncode == 2 and "--model" in result.stdout and "omp models" in result.stdout,
+                        f"missing OMP model explains how to find and supply a selector: {result.stdout}")
+            assert_true(files() == before, "invalid OMP flags write no config, receipt or retired seed")
+
+        # A stored invalid choice must also fail before the install touches any files.
+        # A shared seed matters only when the host has no seed of its own.
+        seed.write_text('{"provider": "omp", "default_model": " "}', encoding="utf-8")
+        before = files()
+        result = run_install()
+        assert_true(result.returncode == 2 and "--model" in result.stdout and files() == before,
+                    f"an invalid stored OMP choice aborts without partial writes: {result.stdout}")
+        seed.unlink()
+        shared = seed.parent / "second_agent.seed.json"
+        shared.write_text('{"provider": "omp", "default_model": null}', encoding="utf-8")
+        before = files()
+        result = run_install()
+        assert_true(result.returncode == 2 and "--model" in result.stdout and files() == before,
+                    f"an invalid inherited OMP choice aborts before writes: {result.stdout}")
+
+        result = run_install("--provider", "omp", "--model", "fixture/explicit")
+        assert_true(result.returncode == 0 and "Which" not in result.stdout,
+                    f"--no-input installs without asking: {result.stdout[-400:]}{result.stderr[-400:]}")
+        written = json.loads(seed.read_text(encoding="utf-8"))
+        assert_true(written["provider"] == "omp" and written["default_model"] == "fixture/explicit",
+                    "an explicit OMP model overrides an invalid inherited seed and installs successfully")
+
         _check_claude_config_dir_warning(Path(tmp), env)
 
 

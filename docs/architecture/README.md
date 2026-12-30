@@ -39,7 +39,8 @@ governance; the secondary agent gathers bounded repository evidence.
                          ▼    │                          ▼
 ┌─────────────────────────────┴─────┐  ┌─────────────────────────┐
 │ SECONDARY AGENT                   │  │ STATE  .workflow/data/  │
-│ opencode · codex · agy · claude   │  │ sessions · facts        │
+│ opencode · codex · agy             │  │ sessions · facts        │
+│ claude · omp                      │  │                         │
 │ 4 read · search · trace callers   │  │ evidence · e2e-knowledge│
 │ role: read-only                   │  │ usage · audit           │
 │ enforcement varies by provider    │  │ provenance: anchors +   │
@@ -49,13 +50,16 @@ governance; the secondary agent gathers bounded repository evidence.
 
 ### Hosts and boundary enforcement
 
-The primary agent runs inside one of four supported host CLIs — **Claude Code**, **Agy**,
-**Codex**, or **OpenCode** (`src/exoma/installer/base.py`, `src/exoma/_bundle/config/hosts/`).
-All four host integrations delegate policy decisions to one shared module, `workflow_policy.py`
+The primary agent runs inside **Claude Code**, **Agy**, **Codex**, **OpenCode**, or **OMP**
+(`src/exoma/installer/base.py`, `src/exoma/_bundle/config/hosts/`).
+All host integrations delegate policy decisions to one shared module, `workflow_policy.py`
 (what each host can actually enforce is listed in [reference.md — Hosts](../reference.md#hosts)).
 
-Agy, Codex, Claude, and OpenCode also have separate secondary-provider bundles
-(`src/exoma/config/providers.py`). When the runtime spawns a secondary agent, it marks the
+Agy, Codex, Claude, OpenCode, and OMP have separate secondary-provider bundles
+(`src/exoma/config/providers.py`). As a secondary provider, OMP's per-call tool allowlist
+permits only read, grep and glob, with no shell or subagents.
+That tool boundary is not an OS or network sandbox and does not deny secret-file reads.
+When the runtime spawns a secondary agent, it marks the
 child process with `WORKFLOW_AGENT_ROLE=second_agent` so host hooks skip primary-agent gating
 and block recursive delegation; the prompt's `[WORKFLOW_AGENT]` header is only a model cue.
 
@@ -114,7 +118,7 @@ contract validation are produced by the runtime after the adapter returns.
 
 | Step | Component | Source |
 | --- | --- | --- |
-| 2 | Host intent-gate & policy hooks (Claude Code, Agy, Codex, OpenCode) | `src/exoma/_bundle/config/hosts/{claude,agy,codex,opencode}/`, `workflow_policy.py` |
+| 2 | Host intent-gate & policy hooks (Claude Code, Agy, Codex, OpenCode, OMP) | `src/exoma/_bundle/config/hosts/{claude,agy,codex,opencode,omp}/`, `workflow_policy.py` |
 | 4 | Generated runner (`run.sh` / `check.sh` / `inspect.sh`) | `core/runtime/scripts.py` |
 | 5 | Job submit, detached worker, heartbeat, recovery, await | `core/jobs/job_lifecycle.py`, `core/jobs/job_manager.py`, `core/jobs/terminal_index.py` |
 | 6 | Session isolation and runtime lock | `core/workspace/session_manager.py`, `core/workspace/runtime_lock.py` |

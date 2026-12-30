@@ -3,8 +3,8 @@
 Consumes `dist/` (produced by tools/maintain/extract_config.py) and applies it to the local
 agent directories.
 
-    exoma install [claude|agy|codex|opencode|all]   # install (writes)
-    exoma install --dry-run                          # show every change, write nothing
+    exoma install [claude|agy|codex|opencode|omp|all]   # install (writes)
+    exoma install --dry-run                              # show every change, write nothing
 
 Project scope is detected, not passed: run it from anywhere inside a directory that has a
 .workflow/ and that workspace is refreshed in place too (scripts regenerated, new config
@@ -29,7 +29,6 @@ import argparse
 import json
 import os
 import re
-import shutil
 import sys
 
 # Before any import that the newer syntax would break: the oldest supported Python is
@@ -273,7 +272,8 @@ def _prompt_second_agent(
     The model menu is the live catalog (core/provider/model_catalog.py): what the installed
     provider CLI lists now, newest first, falling back to the bundled shortlist when the
     CLI cannot be asked (missing, offline, or a provider with no listing, like claude).
-    A blank model leaves the pin unset so the provider CLI keeps its own default; a blank
+    A blank model leaves the pin unset so the provider CLI keeps its own default, except
+    omp requires an explicit model (typed manually when its catalog is empty). A blank
     effort keeps the previous one for the same model, else the provider's default. A model
     whose variants carry the effort in the id (agy) gets that id, and no separate effort.
     """
@@ -296,7 +296,8 @@ def _prompt_second_agent(
     print(f"  Which second agent should {who} use? ({current})")
     for index, name in enumerate(providers, start=1):
         command = provider_command_default(name, os.getenv)
-        notes = ["on PATH" if shutil.which(command) else f"{command} not on PATH"]
+        available, detail = osutil.provider_callable(command)
+        notes = ["on PATH" if available else detail]
         if provider_boundary(name)["reads"] == "unbounded":
             notes.append("no enforced read boundary — trusted provider")
         print(f"    {index}) {name:<10} ({'; '.join(notes)})")
@@ -320,14 +321,19 @@ def _prompt_second_agent(
         for index, entry in enumerate(models, start=1):
             efforts = ", ".join(entry.get("efforts") or ()) or "no reasoning effort"
             print(f"    {index}) {entry['id']:<42} ({efforts})")
-        keep = f"keep {previous_model}" if previous_model else "let the CLI decide"
-        choice = _ask(f"  model [1-{len(models)}, or a model id, blank = {keep}]: ")
+    if models or provider == "omp":
+        keep = f"keep {previous_model}" if previous_model and previous_model.strip() else (
+            "model required" if provider == "omp" else "let the CLI decide"
+        )
+        choices = f"1-{len(models)}, or a model id" if models else "model id (provider/model)"
+        choice = _ask(f"  model [{choices}, blank = {keep}]: ")
         if choice.isdigit() and 1 <= int(choice) <= len(models):
             model = models[int(choice) - 1]["id"]
         elif choice:
             # A pin the shortlist never mentioned still has to work: the menu is a picker,
             # not the set of models that exist (config/providers.model_is_listed).
             model = choice
+    _require_omp_model(provider, model)
 
     entry = lookup(provider, model) if model else None
     efforts = list((entry or {}).get("efforts") or ())
@@ -363,6 +369,38 @@ def seed_name(host: str | None = None) -> str:
     from exoma.core.workspace.workspace_paths import PROVIDER_SEED_NAME
 
     return PROVIDER_SEED_NAME.replace(".json", f".{host}.json") if host else PROVIDER_SEED_NAME
+
+
+def _require_omp_model(provider: str | None, model: str | None) -> None:
+    if provider == "omp" and not (model and model.strip()):
+        raise ValueError("omp requires a nonblank model; run 'omp models --json --no-extensions' "
+                         "and pass a selector with --provider omp --model <provider/model>")
+
+
+def _second_agent_selection(
+    provider: str | None, model: str | None, host: str | None, asked: tuple | None,
+) -> tuple:
+    """Resolve and validate the seed selection before any installer writes."""
+    from exoma.core.workspace.workspace_paths import PROVIDER_SEED_NAME
+
+    if provider is not None:
+        _require_omp_model(provider, model)
+        return provider, model, {}, None
+    dest = SEED_DIR / seed_name(host)
+    shared = SEED_DIR / PROVIDER_SEED_NAME
+    # A host without a seed inherits the shared choice made before seeds were per host.
+    previous = _seed_selection(dest) or (_seed_selection(shared) if host else None)
+    route_models: dict = {}
+    effort = None
+    if asked and asked[0] is not None:
+        provider, model, effort = asked
+        if previous and (previous["provider"], previous["model"]) == (provider, model):
+            route_models = previous["routes"]
+    elif previous is not None:
+        provider, model, route_models = previous["provider"], previous["model"], previous["routes"]
+        effort = previous.get("effort")
+    _require_omp_model(provider, model)
+    return provider, model, route_models, effort
 
 
 def _seed_second_agent_config(
@@ -403,11 +441,10 @@ def _seed_second_agent_config(
     from exoma.core.workspace.workspace_paths import (
         JSON_INDENT,
         PROVIDER_CONFIG_NAME,
-        PROVIDER_SEED_NAME,
     )
 
+    provider, model, route_models, effort = _second_agent_selection(provider, model, host, asked)
     dest = SEED_DIR / seed_name(host)
-    shared = SEED_DIR / PROVIDER_SEED_NAME
     legacy = SEED_DIR / PROVIDER_CONFIG_NAME
     src = EXAMPLE_FILE
     if not src.exists():
@@ -439,28 +476,14 @@ def _seed_second_agent_config(
         if apply:
             os.replace(legacy, retired)
 
-    route_models: dict = {}
-    effort = None
-    # A host seed that does not exist yet starts from the shared seed's selection: the
-    # choice made before seeds were per host carries over instead of being asked again.
-    previous = _seed_selection(dest) or (_seed_selection(shared) if host else None)
-    if provider is None and asked and asked[0] is not None:
-        provider, model, effort = asked
-        # Per-route picks survive an answer that kept the provider and model.
-        if previous and (previous["provider"], previous["model"]) == (provider, model):
-            route_models = previous["routes"]
-    elif provider is None and previous is not None:
-        provider, model, route_models = previous["provider"], previous["model"], previous["routes"]
-        effort = previous.get("effort")
-    elif provider is None:
-        if not apply:
-            plan.add(
-                "create",
-                dest,
-                "rebuilt from the example; an install from a terminal asks which provider "
-                "and model, or pass --provider/--model",
-            )
-            return
+    if provider is None and not apply:
+        plan.add(
+            "create",
+            dest,
+            "rebuilt from the example; an install from a terminal asks which provider "
+            "and model, or pass --provider/--model",
+        )
+        return
 
     if provider is None:
         detail = f"from {src.name} (provider=opencode, model unset; pass --provider to choose)"
@@ -469,7 +492,8 @@ def _seed_second_agent_config(
         boundary_warning = provider_boundary_warning(provider)
         if boundary_warning:
             plan.warn(boundary_warning)
-        if model and not model_is_listed(provider, model):
+        # A live lookup can launch the provider CLI and write its catalog cache.
+        if apply and model and not model_is_listed(provider, model):
             from exoma.core.provider.model_catalog import lookup
 
             if lookup(provider, model) is None:
@@ -501,17 +525,13 @@ def _seed_second_agent_config(
         dest.write_text(payload, encoding="utf-8")
 
 
-_HOST_CHOICES = {"claude": ("claude",), "agy": ("agy",), "codex": ("codex",),
-                 "opencode": ("opencode",), "all": HOSTS}
-
-
-_HOST_MENU = ("claude", "agy", "codex", "opencode")
+_HOST_CHOICES = {host: (host,) for host in HOSTS} | {"all": HOSTS}
 
 
 def _prompt_hosts(default: tuple[str, ...] = ("claude",)) -> tuple[str, ...]:
     """Ask which main-agent hosts to install, any combination. Only from a terminal.
 
-    `1,3` picks Claude Code and Codex, `5` all of them; blank keeps `default` (the last
+    `1,3` picks Claude Code and Codex; `all` picks every host. Blank keeps `default` (the last
     install's choice). An answer that names no host also keeps it rather than guessing.
     """
     print()
@@ -520,14 +540,15 @@ def _prompt_hosts(default: tuple[str, ...] = ("claude",)) -> tuple[str, ...]:
     print(f"    2) agy      (Antigravity CLI: ~/.gemini{'' if agy_host_present() else ', not found on this machine'})")
     print("    3) codex    (Codex CLI: ~/.codex)")
     print("    4) opencode (OpenCode: ~/.config/opencode)")
-    print("    5) all      (Claude Code, Agy, Codex, and OpenCode)")
+    print("    5) omp      (omp: ~/.omp/agent)")
+    print("    6) all      (every supported host)")
     choice = _ask(f"  hosts [numbers or names, e.g. 1,3; blank = {', '.join(default)}]: ")
     picked: set[str] = set()
     for token in re.split(r"[\s,]+", choice.lower()):
-        if token in ("5", "all"):
+        if token in (str(len(HOSTS) + 1), "all"):
             picked.update(HOSTS)
-        elif token.isdigit() and 1 <= int(token) <= len(_HOST_MENU):
-            picked.add(_HOST_MENU[int(token) - 1])
+        elif token.isdigit() and 1 <= int(token) <= len(HOSTS):
+            picked.add(HOSTS[int(token) - 1])
         elif token in HOSTS:
             picked.add(token)
     return tuple(h for h in HOSTS if h in picked) or default
@@ -560,7 +581,7 @@ def _resolve_hosts(
     if hosts:
         return hosts
     plan.warn("no host chosen yet: installing for claude; a terminal install asks, or name one: "
-              "exoma install <claude|agy|codex|opencode|all>")
+              "exoma install <claude|agy|codex|opencode|omp|all>")
     return ("claude",)
 
 
@@ -611,7 +632,7 @@ def main() -> int:
         "host",
         nargs="?",
         choices=sorted(_HOST_CHOICES),
-        help="the main-agent host to install for: claude, agy, codex, opencode, or all. "
+        help="the main-agent host to install for: claude, agy, codex, opencode, omp, or all. "
         "Without it a terminal asks (any combination, the last choice as the default); a "
         "non-interactive run keeps the last choice, or installs claude when there is none. "
         "A host dropped from the choice has Exoma's files taken out of it",
@@ -703,7 +724,7 @@ def main() -> int:
         "--model",
         metavar="ID",
         help="pin this model in each chosen host's seed (second_agent.seed.<host>.json). "
-        "Requires --provider. "
+        "Requires --provider; omp requires a nonblank model. "
         "An id outside the provider's shortlist is accepted with a warning",
     )
     parser.add_argument(
@@ -727,6 +748,13 @@ def main() -> int:
         "install from a terminal asks every choice, the current one as the default",
     )
     args = parser.parse_args()
+    from exoma.installer.base import omp_home
+
+    try:
+        omp_home()
+    except ValueError as exc:
+        print(f"[INSTALL] ABORTED — {exc}; set OMP_PROFILE to letters, digits, '_' or '-', or unset it. Nothing was written.")
+        return 2
     _reset_receipt()
     _LEGACY_RETIRED.clear()
 
@@ -757,6 +785,11 @@ def main() -> int:
         return 2
     if args.model and not args.provider:
         print("[INSTALL] --model needs --provider: a model id alone names no adapter")
+        return 2
+    try:
+        _require_omp_model(args.provider, args.model)
+    except ValueError as exc:
+        print(f"[INSTALL] {exc}. Nothing was written.")
         return 2
     # From a terminal every choice is asked, the current one as the default; a flag that
     # states a choice skips its question. Not from a terminal, or --no-input (`exoma
@@ -813,9 +846,14 @@ def main() -> int:
         plan.warn(f"--host is deprecated: name the host directly, `exoma install {args.host_flag}`")
     try:
         hosts, asked = _ask_choices(args, host_choice, apply, plan, interactive, intent_stated)
+        for host in hosts:
+            _second_agent_selection(args.provider, args.model, host, asked.get(host))
     except InstallInterrupted:
         print("[INSTALL] ABORTED — interrupted at a question. Nothing was written.")
         return 130
+    except ValueError as exc:
+        print(f"[INSTALL] ABORTED — {exc}. Nothing was written.")
+        return 2
     if "claude" in hosts:
         from exoma.installer.method import claude_config_dir_notice
 
@@ -826,6 +864,8 @@ def main() -> int:
         plan.warn("Codex host hooks must be reviewed and trusted in Codex with /hooks before the host gates run")
     if "opencode" in hosts:
         plan.warn("OpenCode loads its plugins at startup: restart any running opencode session to load Exoma's host plugin")
+    if "omp" in hosts:
+        plan.warn("Restart omp to load the Exoma extension; skills alone do not enforce the host gates")
     agy_permissions, agy_opt_out = _resolve_agy_permissions(args.agy_permissions, hosts)
     from exoma.installer.codex_policy import resolve_context
 
@@ -904,6 +944,7 @@ def main() -> int:
     # left pointing at a script the prune below removes.
     from exoma.installer.base import (
         AGY_HOOKS_PREFIX, CLAUDE_HOOKS_PREFIX, CODEX_HOOKS_PREFIX, OPENCODE_HOOKS_PREFIX,
+        OMP_HOOKS_PREFIX,
     )
     from exoma.installer.uninstall import retire_agy_dot_dir, withdraw_host
 
@@ -915,7 +956,8 @@ def main() -> int:
             clean, owned_rules = withdraw_host(host, owned_rules, plan, apply, backup_root)
             if not clean:
                 keep_prefixes.append({"claude": CLAUDE_HOOKS_PREFIX, "agy": AGY_HOOKS_PREFIX,
-                                      "codex": CODEX_HOOKS_PREFIX, "opencode": OPENCODE_HOOKS_PREFIX}[host])
+                                      "codex": CODEX_HOOKS_PREFIX, "opencode": OPENCODE_HOOKS_PREFIX,
+                                      "omp": OMP_HOOKS_PREFIX}[host])
     # Before settings: the hook commands for scripts removed here are dropped there.
     from exoma.installer.stale import prune as _prune_stale, write_ledger as _write_ledger
 
@@ -924,7 +966,7 @@ def main() -> int:
     settings_src = DIST_CONFIG / CLAUDE_SETTINGS
     if "claude" not in hosts:
         # The generated .workflow scripts still run the pinned interpreter.
-        _pin_python(HOME / ".claude" / "settings.json", plan, apply)
+        _pin_python(HOME / ".claude" / "settings.json", plan, apply, backup_root)
     elif settings_src.exists():
         _install_settings(
             settings_src,
@@ -972,7 +1014,11 @@ def main() -> int:
             from exoma.core.jobs.job_manager import CapacityGuardTimeout
 
             try:
-                upgrade_workflow_workspace(project_root)
+                boundary = upgrade_workflow_workspace(project_root)["project_opencode"]
+                if boundary["status"] in ("invalid_json", "invalid_root"):
+                    plan.add("refused", boundary["path"], "project permissions")
+                    for warning in boundary["warnings"]:
+                        plan.warn(warning)
             except CapacityGuardTimeout as exc:
                 plan.warn(f"workspace not upgraded: {exc}. Another Exoma process is using the shared "
                           f"job store: wait about a minute, then run `exoma upgrade --work-dir {project_root}`")
@@ -996,7 +1042,7 @@ def main() -> int:
         codex_auto_review_context=plan.codex_auto_review_context,
         codex_auto_review_context_opt_out=codex_opt_out,
     )
-    _write_ledger(targets, apply)
+    _write_ledger(targets, plan, apply, backup_root)
 
     # The last write marks the receipt complete; every earlier one left it `complete:
     # false`, which is what an interrupted install leaves behind.
@@ -1040,6 +1086,9 @@ def main() -> int:
     if not apply:
         print()
         print("  DRY RUN — nothing was written. Re-run without --dry-run to install.")
+    elif "refused" in counts:
+        print("  INCOMPLETE — required configuration was skipped. Fix the refusals above and rerun exoma install.")
+        return 1
     return 1 if workspace_upgrade_failed or e2e_failure or plan.codex_policy_problem else 0
 
 

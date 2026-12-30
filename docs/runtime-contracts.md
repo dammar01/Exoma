@@ -352,6 +352,12 @@ both ledger-writing paths retain it with exit/status and `log_output`. Reused pa
 their earlier reference, not a new log. Existing ledger rows without diagnostics remain
 valid for reuse under the existing identity rules.
 
+The runner drains both pipes. Above 512 KiB of raw input per stream it keeps up to
+256 KiB at either end, omitting lines split by the gap before decoding. A visible
+omission marker separates the windows. `capture_omitted_bytes` counts raw bytes dropped
+at this step when present, independently of `omitted_bytes` at the storage step.
+Either omission sets `truncated`; a clipped log is not complete evidence for a case.
+
 Each stream is redacted with the existing credential-shape rules **before** persistence
 or tail slicing, then retains its first 256 KiB of UTF-8 payload. `log_output.stdout` and
 `.stderr` report captured/redacted/stored/omitted byte counts, truncation and redaction
@@ -360,7 +366,7 @@ newline-normalized capture, not original wire bytes; redaction is heuristic, not
 guarantee that arbitrary sensitive text is recognized. Display tails remain short and
 can contain later output omitted by the artifact cap. Timeout artifacts retain whatever
 partial output the process runner returned; this is not a guarantee of complete pipe
-drainage. This retention cap does not bound the existing process runner's memory capture.
+drainage. The capture limit applies to runtime test commands, not other subprocess callers.
 
 Artifacts have unique exclusive filenames, are not overwritten by concurrent runs, and
 new files request owner-only permissions on POSIX; effective permissions depend on the
@@ -499,15 +505,15 @@ What *is* checkable is the second agent's output, because it comes back through 
 runtime: see `core.evidence.contract.contract_warnings`. Those are reported, never fatal.
 
 The `execution-gate` hook and the pre-flight gate hooks (`intent-gate-check`, `agy-host`,
-`codex-host`, `opencode-host`) record their refusals: one line per block or warning in the
+`codex-host`, `opencode-host`, `omp-host`) record their refusals: one line per block or warning in the
 bound session's `runtime/gate-blocks.jsonl` (`at`, `hook`, `rule`, `tool`, `mode`, `exit`,
 `plan_id`; never the path, command, or prompt), fail-open, with best-effort compaction above
 256 KiB. A project test command run by shell during an active execution is recorded as
-`execute_direct_test` on all four hosts. Recognised malformed calls to `.workflow/{run,check,inspect}.sh` (pipes, redirects,
+`execute_direct_test` on every host. Recognised malformed calls to `.workflow/{run,check,inspect}.sh` (pipes, redirects,
 chaining, double quotes, or shell expansion outside single quotes) are classified as
 `runner_malformed` rather than generic `preflight` or `session_binding`, while well-formed
 session-scoped calls with a missing, duplicate, or mismatched `--session` report
-`session_binding` across all four hosts' armed pre-flight paths. `--command doctor` aggregates
+`session_binding` across all hosts' armed pre-flight paths. `--command doctor` aggregates
 recent `gate-blocks.jsonl` rows under `checks.gate_blocks` using bounded per-file and total
 scan limits, a seven-day window, allowlisted hook/rule labels (unknown values bucketed as
 `other`), and explicit `none` / `ok` / `partial` / `unavailable` status without marking normal
@@ -1670,7 +1676,8 @@ Contract version 4 adds two fields and drops one kind of row:
   `untested` for any other release, `unreadable` when no version was read
   (`core/provider/versions.py`; reference "Provider releases").
 - `tests_requested`, `tests_run`, `tests_reused`, `tests_failed`, `tests_seconds` — `/.verify`
-  only, on the command's final row: whether main_agent wrote `verify/tests.json`, how many
+  only, on the command's final row: whether main_agent wrote `verify/tests.json`
+  (true even for an invalid request, false when absent, null when unknown), how many
   requested commands the runtime ran (refused ones excluded), how many of those were taken from
   an earlier pass instead of run, how many did not pass, and their summed wall time. A command
   reused from an earlier `run.sh test` pass under an unchanged reuse identity

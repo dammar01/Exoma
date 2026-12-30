@@ -163,13 +163,17 @@ def load_relevant(
     one are dropped whole and traced `rejected_over_limit`. Trimming happens here, before
     the caller fingerprints the entries, so the reuse hash matches what the agent read.
     """
+    doc_ids = store.list_docs(project_root)
+    if not doc_ids:
+        return []
+
     branch = git.current_branch(project_root)
     head = git.head_commit(project_root)
     worktree = {"paths": git.changed_paths(project_root)}
     comparison = {"paths": git.changed_paths(project_root, production_ref)}
     cache: dict = {}
     scored: list[tuple[tuple, dict, dict]] = []
-    for doc_id in store.list_docs(project_root):
+    for doc_id in doc_ids:
         loaded = store.load(project_root, doc_id)
         doc = loaded.get("doc")
         if not loaded.get("ok") or not isinstance(doc, dict):

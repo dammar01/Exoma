@@ -70,8 +70,8 @@ installed file has changed since or its receipt is missing; then reinstall the r
 
 ## Working in the checkout
 
-The checkout needs Python 3.11+, the floor in `pyproject.toml` that `uv run` follows. CI tests only
-Python 3.14, so use that one (`uv run --python 3.14 ...`) and keep the code valid on 3.11.
+The checkout needs Python 3.11+, the floor in `pyproject.toml` that `uv run` follows. CI runs
+its full suite on Python 3.14 (`uv run --python 3.14 ...`) and a CLI smoke test on 3.11.
 
 ```bash
 uv run python tests/run.py                   # the suite; a temporary EXOMA_HOME unless one is already set
