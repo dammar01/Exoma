@@ -131,6 +131,17 @@ def _check_ledger_is_evidence_too() -> None:
         removable, _ = stale.stale_files(set())
         assert_true([p for p, _ in removable] == [skill], "and makes it removable once no longer shipped")
 
+        history = _receipt(_backups, "install_bad", []) / "install_receipt.json"
+        for bad_receipt, bad_ledger in (([], None), (None, []), ({"entries": 42}, {"files": [1]})):
+            history.write_text(json.dumps(bad_receipt), encoding="utf-8")
+            with contextlib.redirect_stderr(io.StringIO()) as warnings:
+                assert_true(str(skill) in stale.previously_installed(), "a valid ledger still counts")
+                stale.LEDGER.write_text(json.dumps(bad_ledger), encoding="utf-8")
+                assert_true(stale.stale_files(set()) == ([], []), "damaged metadata cannot authorize removal")
+            assert_true(str(history) in warnings.getvalue() and str(stale.LEDGER) in warnings.getvalue(),
+                        "identify both unusable history files")
+            stale.write_ledger([(skill, skill, "hosts/claude/skills/from-ledger.md")], True)
+
 
 def _check_legacy_opencode_agents_migrate() -> None:
     """1.0.0 renamed the OpenCode agents wf-* to exm-*: an older install's wf-* files go,

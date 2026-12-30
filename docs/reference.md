@@ -504,6 +504,8 @@ An install that dies midway (locked file, full disk, Ctrl+C) still leaves a rece
 recorded.`, and undoes only the recorded steps. A step that died while writing has no
 entry — its backup stays in the backup directory and is copied back manually. An apply that
 changes nothing leaves no receipt.
+Rollback refuses a malformed receipt. When looking for obsolete files, the installer skips
+malformed history rather than treating it as proof that a file belongs to Exoma.
 The receipt covers the global install targets and the bundle. Stateful init/upgrade of `.workflow/`
 and adding `.workflow/` to `.gitignore` are not part of the installer rollback because they can
 hold session and project state that is unsafe to delete automatically.

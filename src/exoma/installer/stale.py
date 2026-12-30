@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import json
 import re
+import sys
 from pathlib import Path
 
 from exoma.config.providers import PROVIDER_BUNDLES
@@ -72,13 +73,17 @@ def _receipts() -> list[dict]:
 
     entries: list[dict] = []
     for directory in _backup_dirs():
+        path = directory / "install_receipt.json"
         try:
-            receipt = json.loads((directory / "install_receipt.json").read_text(encoding="utf-8"))
-        except (OSError, ValueError):
+            receipt = json.loads(path.read_text(encoding="utf-8"))
+            if not isinstance(receipt, dict) or not isinstance(receipt.get("entries"), list):
+                raise ValueError("expected a receipt with an entries list")
+        except FileNotFoundError:
             continue
-        for item in receipt.get("entries") or []:
-            if isinstance(item, dict):
-                entries.append(item)
+        except (OSError, ValueError) as exc:
+            print(f"[INSTALL] ignoring {path}: {exc}", file=sys.stderr)
+            continue
+        entries.extend(item for item in receipt["entries"] if isinstance(item, dict))
     return entries
 
 
@@ -96,14 +101,19 @@ def previously_installed() -> dict[str, dict]:
 
     try:
         ledger = json.loads(LEDGER.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+        if not isinstance(ledger, dict) or not isinstance(ledger.get("files"), dict):
+            raise ValueError("expected a ledger with a files object")
+    except FileNotFoundError:
         ledger = {}
-    for dest, entry in (ledger.get("files") or {}).items():
+    except (OSError, ValueError) as exc:
+        print(f"[INSTALL] ignoring {LEDGER}: {exc}", file=sys.stderr)
+        ledger = {}
+    for dest, entry in ledger.get("files", {}).items():
         if isinstance(entry, dict):
             remember(dest, str(entry.get("key") or ""), entry.get("sha256"))
     for item in _receipts():
-        if item.get("action") in ("create", "replace") and item.get("dest"):
-            remember(str(item["dest"]), str(item.get("key") or ""), item.get("post_sha256"))
+        if item.get("action") in ("create", "replace") and isinstance(item.get("dest"), str) and item["dest"]:
+            remember(item["dest"], str(item.get("key") or ""), item.get("post_sha256"))
     return known
 
 

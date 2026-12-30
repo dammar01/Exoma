@@ -659,6 +659,14 @@ def _test_installer_rollback_receipt() -> None:
             "an unsupported schema must be refused, never guessed at",
         )
 
+        for invalid in (None, [], {"schema_version": 2}, {"schema_version": 2, "entries": {}},
+                        {"schema_version": 2, "entries": [{"dest": str(_restored), "backup": [1]}]}):
+            receipt_path.write_text(json.dumps(invalid), encoding="utf-8")
+            code, output = _run_quiet(None, True)
+            assert_true(code != 0 and "receipt" in output and _created.exists()
+                        and _restored.read_text(encoding="utf-8") == "installed content",
+                        f"invalid receipt refused without changing targets: {output}")
+
         # A pre-receipt backup dir can only be restored by hand; say so.
         home, _restored, _created = _rollback_fixture(root / "noreceipt")
         (

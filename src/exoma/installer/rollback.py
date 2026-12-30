@@ -242,18 +242,19 @@ def _run_rollback(which: str | None, apply: bool) -> int:
 def _replay_receipt(chosen: Path, receipt_path: Path, apply: bool) -> int:
     try:
         receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
+    except (OSError, ValueError) as exc:
         print(f"[ROLLBACK] invalid receipt: {exc}")
         return 1
-    entries = receipt.get("entries", [])
     if (
-        receipt.get("schema_version") != _RECEIPT_SCHEMA_VERSION
-        or not isinstance(entries, list)
+        not isinstance(receipt, dict)
+        or receipt.get("schema_version") != _RECEIPT_SCHEMA_VERSION
+        or not isinstance(receipt.get("entries"), list)
     ):
         print(f"[ROLLBACK] {chosen.name} uses an unsupported receipt schema.")
         print("  Refusing an unverified rollback; restore its backups manually if needed.")
         return 1
 
+    entries = receipt["entries"]
     print(f"[ROLLBACK] {chosen.name} ({'APPLY' if apply else 'DRY RUN'})")
     if receipt.get("complete") is False:
         # Written step by step, and this install never reached its final write. Every entry
@@ -278,7 +279,7 @@ def _replay_receipt(chosen: Path, receipt_path: Path, apply: bool) -> int:
         return 2
     completed_files = []
     for idx, item in enumerate(entries):
-        if not isinstance(item, dict) or not item.get("dest"):
+        if not item.get("dest") or (item.get("backup") is not None and not isinstance(item["backup"], str)):
             conflicts.append("receipt contains an invalid entry")
             continue
         dest = Path(item["dest"])
