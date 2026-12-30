@@ -24,6 +24,7 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import stat
 import subprocess
 import tempfile
 from pathlib import Path
@@ -263,13 +264,16 @@ def _scoped_entry(root: Path, name: str, staged, filemode: bool) -> bytes | None
         head = _git(path, ["rev-parse", "HEAD"]) if (path / ".git").exists() else staged[1]
         return b"160000\0" + head.encode() if head else None
     try:
-        if path.is_symlink():
+        bits = path.lstat().st_mode
+        if stat.S_ISLNK(bits):
             return b"120000\0" + hashlib.sha256(os.fsencode(os.readlink(path))).digest()
+        if stat.S_ISDIR(bits):
+            return b"directory"  # Git still lists the replaced file; children are hashed separately.
         data = path.read_bytes()
         if filemode:
-            mode = "100755" if os.stat(path).st_mode & 0o111 else "100644"
-    except FileNotFoundError:
-        return b"absent"  # a tracked file deleted from the working tree
+            mode = "100755" if bits & 0o111 else "100644"
+    except (FileNotFoundError, NotADirectoryError):
+        return b"absent"  # deleted, or an ancestor directory was replaced by a file
     except OSError:
         return None
     return mode.encode() + b"\0" + hashlib.sha256(data).digest()

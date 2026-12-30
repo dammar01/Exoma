@@ -2320,7 +2320,9 @@ So `auto_verify_after_execute: false` does not turn off `/.verify`; it only prev
   since a revised plan opens a new execution — matched by the execution gate's own rule (the
   file, a directory above it, or a glob such as `tests/*.py`; case-folded on Windows), with a
   scope entry that matches nothing recorded as missing (`tree_fingerprint.scope_fingerprint`).
-  A deleted tracked file is a known absence. An unreadable scoped file, configuration file or
+  A deleted tracked file is a known absence. When a file and directory replace one another,
+  the identity follows the replacement's Git-visible files even before staging the change.
+  An unreadable scoped file, configuration file or
   matched extra input leaves the identity unknown: no earlier pass is reused and there is no
   fallback to a whole-tree identity. An edit elsewhere in the shared tree, typically
   another session's, then leaves this session's selection, reuse and follow-up pin valid instead

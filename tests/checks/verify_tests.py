@@ -926,6 +926,26 @@ def _check_scope_fingerprint() -> None:
         assert_true(scope_fingerprint(root, []) is None, "no scope, no scoped digest: the whole tree counts")
 
         _check_unreadable_inputs(root)
+        # The index lists the former path until a file/directory swap is staged.
+        config = root / "src" / "config"
+        config.write_bytes(b"old")
+        subprocess.run(["git", "-C", str(root), "add", "src/config"], check=True, **no_console())
+        config.unlink()
+        config.mkdir()
+        child = config / "default.json"
+        child.write_bytes(b"{}")
+        folder = scope_fingerprint(root, scope)
+        child.write_bytes(b'{"enabled":true}')
+        changed = scope_fingerprint(root, scope)
+        assert_true(folder and changed and folder != changed, "replacement directory contents remain scoped")
+        subprocess.run(["git", "-C", str(root), "add", "src/config"], check=True, **no_console())
+        child.unlink()
+        config.rmdir()
+        config.write_bytes(b"new")
+        replacement = scope_fingerprint(root, scope)
+        config.write_bytes(b"edited")
+        edited = scope_fingerprint(root, scope)
+        assert_true(replacement and edited and replacement != edited, "a file replacing a directory remains scoped")
 
         # The mode Git records counts like the bytes: the working tree's executable bit where
         # core.filemode holds, the index mode on a Windows checkout (filemode off).
