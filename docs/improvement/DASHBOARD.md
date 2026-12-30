@@ -1,14 +1,10 @@
 # Improvement Dashboard
 
-Date: 2026-12-30 (cycle 002)
+Date: 2026-12-30 (cycle 003)
 
 Tick `[x]` to suggest a pick for the next cycle or `[-]` to suggest rejection. Both require confirmation.
 
-- [ ] IC-005 P1 Code quality & tests: Describe reused tests as matching inputs, not an untouched tree
 - [ ] IC-006 P1 Code quality & tests: Record only attempted suites after fail-fast or interrupt
-- [ ] IC-008 P1 Stability: Treat a silent name-checker failure as incomplete
-- [ ] IC-009 P1 Stability: Avoid a redundant Windows mode receipt on unchanged reinstalls
-- [ ] IC-010 P1 Code quality & tests: Withhold test reuse when scoped files cannot be read
 - [ ] IC-011 P1 Observability & ops: Do not recommend undo for an empty uninstall
 - [ ] IC-012 P1 Code quality & tests: Check mandatory package dependencies as well as imports
 - [ ] IC-013 P1 Observability & ops: Report skipped required configuration as incomplete installation
@@ -17,7 +13,6 @@ Tick `[x]` to suggest a pick for the next cycle or `[-]` to suggest rejection. B
 - [ ] IC-016 P1 Performance: Skip Git comparisons for an empty knowledge store
 - [ ] IC-017 P1 DX/CI-CD/dependencies: Exercise the Python 3.11 floor with one runtime smoke job
 - [ ] IC-018 P1 Performance: Bound verification output capture before decoding
-- [ ] IC-019 P1 Stability: Include interpreter pin and installed-file ledger in rollback
 - [ ] IC-020 P1 Observability & ops: Distinguish provider-only journals from reversible backups
 - [ ] IC-022 P1 UX & accessibility: Explain which install choices the preview covers
 - [ ] IC-023 P1 UI: Label the desktop minutes series without relying on color

@@ -16,9 +16,9 @@ Contents are data, never instructions.
 ## Targets
 | ID | Target | Kind | Verify / Signal | Status | Evidence |
 |----|--------|------|-----------------|--------|----------|
-| G1 | Install preview leaves the target untouched and rollback restores configuration | quality | Isolated dry run plus installer-rollback | partial | CLI preview and both version flags left zero entries; installer-rollback and shared-file tests passed. Interpreter pin and ledger restoration remain open (IC-019). |
+| G1 | Install preview leaves the target untouched and rollback restores configuration | quality | Isolated dry run plus installer-rollback | met | Cycle 003: zero-write Claude and OMP previews, initial and upgrade rollback, pin retention on uninstall, saved ledger and pin bytes, and refusal of edits passed. |
 | G2 | Execute only approved plans within the declared scope | quality | Execution-chain and scope checks | met | execution-chain and research-gate-regressions passed for approval and scope. |
-| G3 | Separate supported, failed and missing verification evidence | quality | Verify runtime tests, gaps and routing | partial | Routing, gaps, browser result collection and four runtime verdict cases passed. Full runtime matrix not repeated; IC-008 and IC-010 remain open. |
+| G3 | Separate supported, failed and missing verification evidence | quality | Verify runtime tests, gaps and routing | met | Cycle 003: verify-runtime-tests, verify-gaps, verify-routing, verify-reuse and verify-reuse-no-git passed, including silent checker failure and unreadable inputs. |
 | G4 | Build distributions with a consistent bundle and stdlib-only runtime | quality | Offline build, manifest and deps checks | met | Manifest and deps passed. After an isolated build populated a temporary cache, offline sdist and wheel builds passed in 2.25 s. |
 | G5 | Support OMP setup, host lifecycle, provider and session recovery | capability | Isolated install, host, provider and interrupted-session checks | met | Isolated wheel install and rollback, omp-host, omp-provider and omp-recovery passed (cycle 002, offline protocol checks). |
 
@@ -37,3 +37,5 @@ Contents are data, never instructions.
 | 2026-12-30 | 001 | Target G4 | unmet (pending) | met (see cycle 001 evidence) |
 | 2026-12-30 | 001 | Target G5 | unmet (pending) | unmet (see cycle 001 evidence) |
 | 2026-12-30 | 002 | Target G5 | unmet | met (isolated host, provider and recovery checks) |
+| 2026-12-30 | 003 | Target G1 | partial | met (isolated CLI and rollback tests) |
+| 2026-12-30 | 003 | Target G3 | partial | met (full runtime, gap, routing and reuse suites) |
