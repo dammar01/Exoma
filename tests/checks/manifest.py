@@ -207,8 +207,10 @@ def _test_doctor_agrees_with_install_check() -> None:
     import json
     import shutil
     import tempfile
+    from unittest.mock import patch
 
     from exoma.core.audit.bundle_integrity import _bundle_integrity
+    from exoma.installer import base, check
     from exoma.installer.base import _render_text
 
     dist = REPO_ROOT / "src" / "exoma" / "_bundle" / "config"
@@ -237,17 +239,19 @@ def _test_doctor_agrees_with_install_check() -> None:
             "files": [{"path": skill, "sha256": digest(skill)},
                       {"path": boundary, "sha256": digest(boundary), "merge": "merge"}],
         }), encoding="utf-8")
-        result = _bundle_integrity(dist, manifest, project)
-        assert_true(result["drift"] == [], f"a rendered skill and an unselected provider's boundary are not drift: {result}")
-        assert_true({"path": boundary, "reason": "provider_not_selected"} in result["skipped"],
-                    f"the unselected boundary is reported as skipped: {result}")
+        with (
+            patch("exoma.core.audit.bundle_integrity._installed_hosts", return_value={"claude"}),
+            patch("exoma.core.audit.bundle_integrity._installed_intent_mode", return_value=False),
+        ):
+            result = _bundle_integrity(dist, manifest, project)
+            assert_true(result["drift"] == [], f"a rendered skill and an unselected provider's boundary are not drift: {result}")
+            assert_true({"path": boundary, "reason": "provider_not_selected"} in result["skipped"],
+                        f"the unselected boundary is reported as skipped: {result}")
 
-        (installed / "init.md").write_text(rendered + "\nlocal edit\n", encoding="utf-8")
-        result = _bundle_integrity(dist, manifest, project)
-        assert_true({"path": skill, "reason": "content_differs"} in result["drift"],
-                    f"a real edit to a rendered file is still drift: {result}")
-
-        from unittest.mock import patch
+            (installed / "init.md").write_text(rendered + "\nlocal edit\n", encoding="utf-8")
+            result = _bundle_integrity(dist, manifest, project)
+            assert_true({"path": skill, "reason": "content_differs"} in result["drift"],
+                        f"a real edit to a rendered file is still drift: {result}")
         from exoma.config.providers import PROVIDER_BUNDLES
         from exoma.config.verification_policy import render_verification_routing
         from exoma.installer.base import MARKERS
@@ -256,16 +260,31 @@ def _test_doctor_agrees_with_install_check() -> None:
             (REPO_ROOT / "src" / "exoma" / "_bundle" / "manifest.json").read_text(encoding="utf-8")
         )["files"]}
         overlay = "providers/omp/second-agent.json"
-        manifest.write_text(json.dumps({"targets": {}, "files": [shipped_entries[overlay]]}), encoding="utf-8")
-        with patch("exoma.core.audit.bundle_integrity._installed_hosts", return_value=set()):
-            result = _bundle_integrity(dist, manifest, project)
-            assert_true(result["manifest_fresh"] and not result["missing"],
-                        "the package-only OMP overlay needs no installed copy")
-            changed = root / "changed"
-            (changed / overlay).parent.mkdir(parents=True)
-            (changed / overlay).write_text("{}", encoding="utf-8")
-            assert_true(not _bundle_integrity(changed, manifest, project)["manifest_fresh"],
-                        "a changed OMP overlay invalidates the manifest")
+        package = root / "package"
+        (package / overlay).parent.mkdir(parents=True)
+        shutil.copyfile(dist / overlay, package / overlay)
+        stamp = {"targets": {}, "files": [shipped_entries[overlay]]}
+        manifest.write_text(json.dumps(stamp), encoding="utf-8")
+        with (
+            patch.object(base, "DIST_CONFIG", package),
+            patch.object(check, "DIST_CONFIG", package),
+            patch.object(check, "_installed_hosts", return_value=("omp",)),
+            patch("exoma.installer.stale.previously_installed", return_value={}),
+            patch("exoma.core.audit.bundle_integrity._installed_hosts", return_value={"omp"}),
+        ):
+            for fresh in (True, False):
+                if not fresh:
+                    (package / overlay).write_text("{}", encoding="utf-8")
+                result = _bundle_integrity(package, manifest, project)
+                assert_true(result["manifest_fresh"] is fresh and not result["drift"],
+                            f"doctor checks the packaged overlay, not an installed copy: {result}")
+                assert_true(check._bundle_stale(stamp) == ([] if fresh else [overlay]),
+                            "install must refuse a changed OMP overlay")
+                with contextlib.redirect_stdout(io.StringIO()) as output:
+                    code = check._run_check(stamp)
+                assert_true(code == (0 if fresh else 1) and "installed (host config vs dist): READY" in output.getvalue()
+                            and (fresh or f"    - {overlay}" in output.getvalue()),
+                            f"--check must distinguish overlay integrity from installed drift: {output.getvalue()}")
 
         instruction_cases = [
             (f"providers/{name}/{bundle['instructions'][0]}", bundle.get("instructions_whole", False))
@@ -317,7 +336,6 @@ def _test_doctor_agrees_with_install_check() -> None:
 
         ref = "hosts/claude/skills/verify-browser/interview.md"
         manifest.write_text(json.dumps({"targets": {}, "files": [shipped_entries[ref]]}), encoding="utf-8")
-        from exoma.installer import base
         for host, targets_func in (("agy", base._agy_targets), ("codex", base._codex_targets)):
             with patch.object(base, "HOME", root), patch(
                 "exoma.core.audit.bundle_integrity._installed_hosts", return_value={host}

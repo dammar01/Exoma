@@ -1766,7 +1766,9 @@ title generation and prewalk (`--no-extensions --no-skills --no-rules --no-conte
 shell, edit, write, eval, task/subagents, MCP and custom tools. Fan-out therefore reads
 slices sequentially and reports no subagents. The per-call configuration overlay disables
 the advisor, automatic retries and model fallback; a failure is returned rather than
-silently changing providers. `--offline` is not a network sandbox: the model still needs
+silently changing providers. Install and `install --check` verify this packaged overlay
+against the manifest; there is no separate installed copy to check for drift.
+`--offline` is not a network sandbox: the model still needs
 its provider connection, and read tools can fetch URLs.
 
 OMP's tool allowlist is **not an OS or network sandbox**. Read tools can access any file

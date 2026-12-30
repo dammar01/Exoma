@@ -47,7 +47,7 @@ from exoma.installer.base import (
     codex_hooks_state,
     bundle_key,
 )
-from exoma.config.providers import PROVIDER_BUNDLES
+from exoma.config.providers import OMP_OVERLAY, PROVIDER_BUNDLES
 from exoma.installer.method import claude_config_dir_notice, user_site_notice
 from exoma.installer.rollback import (
     _installed_hosts,
@@ -67,6 +67,13 @@ from exoma.config.settings import PROVIDER_SEED_FILE  # noqa: E402
 # Where `exoma install` writes the provider seed. A module global so tests can point it
 # at a temp directory.
 SEED_DIR = PROVIDER_SEED_FILE.parent
+
+# Stamped sources without a standalone install target. OMP reads its overlay in place.
+_AUXILIARY_SOURCES = (
+    AGY_HOST_PERMISSIONS, AGY_DOCTOR_FRAGMENT, CODEX_AUTO_REVIEW_POLICY,
+    f"{provider_dir('omp')}/{OMP_OVERLAY}",
+)
+
 
 def _settings_would_change(src: Path, dest: Path, only_command: bool) -> bool:
     plan = Plan()
@@ -209,7 +216,7 @@ def _bundle_stale(manifest: dict) -> list[str]:
     # Every host's sources, chosen or not, by their manifest key: one source rendered for
     # two hosts is stamped once.
     sources = list({bundle_key(source): (source, bundle_key(source)) for source, _d, _k in _targets()}.values())
-    for key in (AGY_HOST_PERMISSIONS, AGY_DOCTOR_FRAGMENT, CODEX_AUTO_REVIEW_POLICY):
+    for key in _AUXILIARY_SOURCES:
         if (DIST_CONFIG / key).exists():
             sources.append((DIST_CONFIG / key, key))
     settings_src = DIST_CONFIG / CLAUDE_SETTINGS
@@ -270,7 +277,7 @@ def _run_check(manifest: dict, project_root: Path | None = None) -> int:
             checks.append((source, None, key))
     # Same auxiliary sources as _bundle_stale: a template left out here could be edited
     # without regenerating the manifest and still pass `--check`.
-    for key in (AGY_HOST_PERMISSIONS, AGY_DOCTOR_FRAGMENT, CODEX_AUTO_REVIEW_POLICY):
+    for key in _AUXILIARY_SOURCES:
         if (DIST_CONFIG / key).exists():
             checks.append((DIST_CONFIG / key, None, key))
     settings_src = DIST_CONFIG / CLAUDE_SETTINGS
