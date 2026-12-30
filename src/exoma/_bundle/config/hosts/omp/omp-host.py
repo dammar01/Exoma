@@ -25,7 +25,7 @@ def _root(cwd):
         return None
     path = Path(cwd).resolve()
     for candidate in (path, *path.parents):
-        if (candidate / ".workflow").is_dir():
+        if wp.is_workspace(candidate):
             return candidate
     return None
 
@@ -39,7 +39,7 @@ def _bound(session_id):
     data = wp.read_json(str(path)) if path else None
     if not isinstance(data, dict) or not data.get("main_session_id") or not data.get("cwd"):
         return None
-    return data if (Path(data["cwd"]) / ".workflow").is_dir() else None
+    return data if wp.is_workspace(data["cwd"]) else None
 
 
 def _bind(session_id, cwd):
@@ -79,7 +79,10 @@ def _host_read(path):
 
 
 def _binding(entry, reused):
-    text = wp.session_binding(entry["main_session_id"], entry["cwd"], "omp", reused, _profile())
+    profile = _profile()
+    text = wp.session_binding(entry["main_session_id"], entry["cwd"], "omp", reused, profile)
+    if entry.get("notice") and wp.missing_runner_notice(entry["cwd"], profile):
+        text += "\n" + entry["notice"]
     return text + ("\n[EXOMA OMP HOST] Use /skill:exoma-<command>. "
                    "The Exoma extension gates native tool calls; skills alone do not grant approval.")
 
@@ -102,32 +105,35 @@ def user_prompt_submit(payload):
     entry, reused = _bind(sid, payload.get("cwd"))
     if not entry:
         return {}
+    _start_turn(entry, sid, str(payload.get("prompt") or ""))
+    return {"context": _binding(entry, reused)}
+
+
+def _start_turn(entry, sid, raw="", print_skill=None):
     root, main_id = entry["cwd"], entry["main_session_id"]
-    raw = str(payload.get("prompt") or "")
     text = _normalize_skill_command(raw)
     rt = wp.runtime_dir(root, main_id)
     provenance = {"host": "omp", "session_id": sid}
     wp.record_approvals(text, rt, True, provenance)
-    intent = wp.load_intent_map(str(HERE))
-    resolved = wp.explicit_command(text, intent.get("prefix_regex")) if isinstance(intent, dict) else None
-    hinted = (wp.nl_command(text, intent) if not resolved and isinstance(intent, dict)
-              and _profile().get("auto_intent") is not False else None)
-    wp.set_delegated_marker(resolved, rt, {**provenance, "prompt_excerpt": raw[:160]})
-    entry["hint"] = wp.intent_hint(hinted, root, main_id, wp.runner_command(root, _profile()), _profile()) if hinted else None
+    intent = wp.load_intent_map(str(HERE)) or {}
+    profile = _profile()
+    if print_skill:
+        resolved = print_skill if print_skill in intent.get("delegated", []) else None
+    else:
+        resolved = wp.explicit_command(text, intent.get("prefix_regex")) if intent else None
+    hinted = wp.nl_command(text, intent) if text and not resolved and profile.get("auto_intent") is not False else None
+    entry["notice"] = wp.missing_runner_notice(root, profile) if resolved else None
+    wp.set_delegated_marker(None if entry["notice"] else resolved, rt, {**provenance, "prompt_excerpt": raw[:160]})
+    entry["hint"] = wp.intent_hint(hinted, root, main_id, wp.runner_command(root, profile), profile) if hinted else None
     _write_entry(_entry_path(sid), entry)
-    return {"context": _binding(entry, reused)}
 
 
 def system(payload):
     entry = _bound(payload.get("session_id"))
     if not entry:
         return {}
-    skill = payload.get("print_skill")
-    if skill:
-        intent = wp.load_intent_map(str(HERE))
-        if isinstance(intent, dict) and skill in intent.get("delegated", []):
-            rt = wp.runtime_dir(entry["cwd"], entry["main_session_id"])
-            wp.set_delegated_marker(skill, rt, {"host": "omp", "session_id": payload["session_id"]})
+    if "print_skill" in payload:
+        _start_turn(entry, payload["session_id"], print_skill=payload["print_skill"])
     try:
         contract = (AGENT / "exoma" / "CONTRACT.md").read_text(encoding="utf-8").strip()
     except (OSError, UnicodeDecodeError):

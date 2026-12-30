@@ -31,10 +31,12 @@ function cwd(ctx) {
 
 export default function exoma(pi) {
   pi.setLabel("Exoma host gates");
+  const inputSessions = new Set();
 
   pi.on("session_start", (_event, ctx) => {
     const sid = sessionId(ctx);
     if (!sid || process.env.WORKFLOW_AGENT_ROLE === "second_agent") return;
+    inputSessions.delete(sid);
     call("SessionStart", { session_id: sid, cwd: cwd(ctx) });
   });
 
@@ -43,6 +45,7 @@ export default function exoma(pi) {
     const sid = sessionId(ctx);
     if (!sid || !event || typeof event.text !== "string") return;
     call("UserPromptSubmit", { session_id: sid, cwd: cwd(ctx), prompt: event.text });
+    inputSessions.add(sid);
   });
 
   pi.on("before_agent_start", (event, ctx) => {
@@ -50,13 +53,12 @@ export default function exoma(pi) {
     const sid = sessionId(ctx);
     if (!sid) return;
     const payload = { session_id: sid, cwd: cwd(ctx) };
-    // Print mode skips input. Stdin is raw; an argv skill is already expanded.
-    // Only forward the skill name, never the expanded instructions as user consent.
-    if ((ctx.mode === "print" || ctx.mode === "json") && event.reason === "prompt") {
+    // Print can skip input. A null skill still starts a turn; expanded text is never consent.
+    if (event.reason === "prompt" && !inputSessions.delete(sid) && (ctx.mode === "print" || ctx.mode === "json")) {
       const prompt = event.prompt ?? "";
       const skill = /^\s*\/skill:exoma-([a-z][a-z0-9-]*)(?=\s|$)/i.exec(prompt)
         ?? /^\[IMPORTANT: User invoked the "exoma-([a-z][a-z0-9-]*)" skill;/.exec(prompt);
-      if (skill) payload.print_skill = skill[1].toLowerCase();
+      payload.print_skill = skill ? skill[1].toLowerCase() : null;
     }
     const result = call("System", payload);
     if (!result.context) return;

@@ -1063,8 +1063,10 @@ with the bound session and original generation, not a new dispatch. Read the ret
 
 In print mode (`omp -p`, including `--mode json`), OMP can skip `input`. The extension
 also recognizes a delegated `/skill:exoma-<command>` at the start of stdin or in OMP's
-expanded skill header for a command-line argument. This fallback only arms delegation;
-it never treats generated skill text as permission to execute or commit.
+expanded skill header for a command-line argument. A new print prompt without an input
+event clears old approvals, intent hints, verification-turn state and tentative delegation.
+It preserves an active selection and never treats generated skill text as permission to
+execute or commit. A resume event is not a new prompt.
 
 Paths above are relative to the active OMP agent directory. With a named `OMP_PROFILE`, it is
 `<config>/profiles/<profile>/agent`, even when `PI_CODING_AGENT_DIR` is set. Otherwise the
