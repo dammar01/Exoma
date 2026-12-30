@@ -38,7 +38,7 @@ it again. Every installer flag, target file and hook is listed in the
 
 | Requirement | Required | Notes |
 | --- | --- | --- |
-| **Python 3.11+**, 3.14 recommended | Yes | CI tests Exoma on Python 3.14 only; other versions from 3.11 on are accepted but not tested. On Windows, `pip install exoma` of 1.4.4 or older fails under Python 3.15 ([troubleshooting](#when-something-is-wrong)). The runtime needs no third-party packages. An older Python is refused with a message naming the version found and how to reinstall under a supported one. Optional browser verification uses Playwright (the `e2e` extra) |
+| **Python 3.11+**, 3.14 recommended | Yes | CI runs the full suite on Python 3.14 and a CLI smoke test on 3.11. On Windows, `pip install exoma` of 1.4.4 or older fails under Python 3.15 ([troubleshooting](#when-something-is-wrong)). The runtime needs no third-party packages. An older Python is refused with a message naming the version found and how to reinstall under a supported one. Optional browser verification uses Playwright (the `e2e` extra) |
 | **uv**, **pipx**, or **pip** | Yes | To install the `exoma` package. `uv tool install` and `pipx install` keep it in its own environment; on Linux and macOS prefer one of them, since a distribution-managed Python refuses `pip install` (PEP 668) |
 | **A secondary-agent CLI** | Yes | `codex` (reference setup), `opencode` (default with a stricter read boundary), `agy`, `claude` (Claude Code), or `omp`, on `PATH`. Each workflow release names a baseline CLI release; `/.doctor` names it when yours differs ([provider releases](reference.md#provider-releases)) |
 | **git** | Recommended | Used by `sweep`, `syntax` verify mode, and the workspace guard |
@@ -61,7 +61,7 @@ uv tool install --python 3.14 exoma   # or: pipx install exoma   (or: pip instal
 exoma --version
 ```
 
-`--python 3.14` selects the version CI tests; uv downloads it when it is missing. `pipx` and `pip`
+`--python 3.14` selects the version CI tests in full; uv downloads it when it is missing. `pipx` and `pip`
 use the Python they run under.
 
 `exoma` is the CLI; `python -m exoma` is the same entry point.

@@ -110,7 +110,8 @@ A **candidate** is the commit the step 6 gates ran on. Settle every runtime deci
    do not replace the artifact gate. The gate builds disposable A/B wheels containing the
    candidate updater, polls journal files after A exits, and requires B plus refresh/check
    and preserved user data. Manual recovery or a package no-op cannot satisfy it. CI runs
-   this strict gate on Linux/macOS for the CI Python version and uv/pipx/pip venvs.
+   this strict gate on Linux/macOS for Python 3.14 and uv/pipx/pip venvs. CI pins pipx
+   to 1.19.3; review the hosted interpreter permission step when changing that pin.
    Every hosted Windows cell instead runs `--update-artifacts contained`: a real A-to-B
    transition with fixture-only launcher/worker changes, explicitly without independence
    acceptance. No dist cell skips its transition. CI validates the report's SHA, clean
@@ -252,8 +253,9 @@ Its `dist` matrix uses the same version on all three OSes: the wheel
 smoke covers a clean install, version, noninteractive host install, init and generated
 inspect; a separate clean venv installs the sdist and checks import, bundle presence and
 version. Only Ubuntu with uv uploads the publish artifact. The full source suite is not rerun against either installed artifact.
-The package floor (3.11) is not run: Ruff only checks that the syntax is valid there. Receipts made
-under Python 3.11 or 3.13 do not satisfy the current gate.
+A separate Ubuntu job runs the source CLI on the Python 3.11 floor: version, noninteractive
+Claude install, init and inspect in a temporary home and project. Ruff also checks 3.11 syntax.
+The smoke job does not qualify a self-update cell; only Python 3.14 receipts count.
 
 CI bumps nothing and tags nothing. A pushed tag triggers `publish.yml` (step 8); everything
 else — deciding the number and running steps 1, 4, 5, 6b, 7 and 9 — is still a human's. The delegated end-to-end run

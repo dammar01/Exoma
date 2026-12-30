@@ -3119,8 +3119,9 @@ The full checks matrix uses Python `3.14` via `actions/setup-python` on
 `ubuntu-latest`, `windows-latest`, and `macos-latest`, with `fail-fast: false`. Hooks and
 generated runners use Bash on every OS (Git Bash on Windows, checked in the job's first
 step). Each platform runs the default source suite and local E2E checks; process identity,
-locks and path handling are exercised on the native OS. The package floor, 3.11, is
-accepted but not run: the `lint` job only checks that the syntax is valid there.
+locks and path handling are exercised on the native OS. A separate Ubuntu source smoke
+runs the CLI on Python 3.11 (version, install, init and inspect) in a temporary project
+and home. It does not extend the full test or native update matrix to 3.11.
 
 A pull request runs two macOS jobs instead of four: the full checks and the uv `dist` cell.
 GitHub often assigns no hosted macOS runner, and one lost job turns the whole run red. The other
