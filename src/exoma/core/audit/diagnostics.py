@@ -1063,9 +1063,7 @@ def run_doctor(
             "(unknown key or wrong type — silently ignored)"
         )
 
-    # /.verify runs only the test commands the project allowlists. With none listed it runs
-    # no test at all and every verify carries that gap, so the user is told here — as a
-    # warning, since a project may choose review-only verification.
+    # An empty allowlist is advisory: a project may rely on review checks alone.
     from exoma.core.evidence import verify_tests
 
     test_allowlist = verify_tests.configured(project_root)
@@ -1073,8 +1071,10 @@ def run_doctor(
     if not test_allowlist:
         recommended_fixes.append(
             "WARNING: commands.verify_test_commands in .workflow/config.json is empty, so "
-            f"{invoke('verify')} runs no test and every verify reports that gap — list the test command "
-            'prefixes the runtime may run, e.g. ["python -m pytest", "npm test"]'
+            f"{invoke('verify')} runs no tests. List allowed prefixes, e.g. [\"python -m pytest\", \"npm test\"]. "
+            "If no test applies, a review-only pass requires actual review checks and a tests.json "
+            "request with commands: [] and a one-line reason. A missing or invalid request leaves "
+            "verification incomplete."
         )
 
     # A pre-marker install wrote the main-agent config as plain text at the top of

@@ -386,10 +386,14 @@ More: [troubleshooting](team-guide/troubleshooting.md).
 - One install per machine. Exoma and agent-workflow install hooks and skills under the same
   names in `~/.claude`; whichever installed last owns them.
 - Tell each project which test commands `/.verify` may run (`commands.verify_test_commands`
-  in `.workflow/config.json`). Until you do, verify runs no test and cannot pass. Verify runs
-  only targeted tests (a test file or a filter); list commands that take no target, such as a
-  typecheck or lint, in `commands.verify_untargeted_commands`. A full suite stays yours to run
+  in `.workflow/config.json`). Verify runs only targeted tests (a test file or a filter);
+  list commands that take no target, such as a typecheck or lint, in
+  `commands.verify_untargeted_commands`. A full suite stays yours to run
   ([reference](reference.md#workflowconfigjson)).
+- An empty allowlist means no tests run, not that verification must fail. If no test applies,
+  a [review-only pass](reference.md#mode-verify) requires actual review checks and an explicit
+  `verify/tests.json` request with `commands: []` and a one-line reason. The request itself
+  does not count as a check. A missing or invalid request leaves verification incomplete.
 - Keep the secondary agent on the release this workflow version was tested with.
 - To see what the workflow does for you over weeks of use:
   [measure your use](team-guide/measure-your-use.md).

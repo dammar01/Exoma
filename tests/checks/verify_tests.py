@@ -2103,6 +2103,10 @@ def _check_doctor_verify_warnings() -> None:
                 allow = [f for f in fixes if f.startswith("WARNING: commands.verify_test_commands")]
                 old = [f for f in fixes if "WORKFLOW-MAIN-AGENT" in f]
                 assert_true(bool(allow) == empty, f"empty allowlist warned={bool(allow)}: {fixes}")
+                if empty:
+                    assert_true("review-only pass" in allow[0] and "commands: []" in allow[0]
+                                and "one-line reason" in allow[0] and "review checks" in allow[0],
+                                f"the warning explains what still supports a pass: {allow}")
                 assert_true(
                     bool(old) == leftover and (not old or "by hand" in old[0]),
                     f"leftover header warned={bool(old)}: {fixes}",
