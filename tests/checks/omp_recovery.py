@@ -10,6 +10,7 @@ from unittest.mock import patch
 
 from exoma.adapters.providers.omp_adapter import OmpAdapter
 from exoma.core.workspace.session_manager import SessionManager
+from exoma.utils import osutil
 from tests.checks.support import assert_true, no_console
 
 
@@ -92,6 +93,31 @@ def _run_child(adapter, mode, root, session, observation, session_path, release)
     return result, observed
 
 
+def _check_project_session_dir(root):
+    (root / ".git").mkdir()
+    subdir = root / "src"
+    subdir.mkdir()
+    adapter = OmpAdapter(command="omp")
+    workflow = root / ".workflow"
+    (workflow / "sessions").mkdir(parents=True)
+    for location in (workflow, workflow / "data"):
+        location.mkdir(exist_ok=True)
+        for cwd, resume in ((subdir, None), (root, "01a0a4e5-f884-71e3-968e-d68ac3a944ea")):
+            args = adapter._build_args(resume_id=resume, model="a/b", cwd=str(cwd))
+            assert_true(Path(args[args.index("--session-dir") + 1]) == location.resolve() / "omp-sessions",
+                        "fresh and resumed OMP calls share the project's active layout")
+
+    if os.name == "nt":
+        native = root / "omp.exe"
+        native.touch()
+        (root / "omp.cmd").touch()
+        with patch.dict(os.environ, PATH=str(root)):
+            assert_true(Path(osutil.resolve_exe("omp")) == native and osutil.provider_callable("omp")[0],
+                        "a neighboring shim cannot shadow native OMP")
+            native.unlink()
+            assert_true(not osutil.provider_callable("omp")[0], "a shim alone is not a usable OMP installation")
+
+
 def _test_omp_recovery():
     with tempfile.TemporaryDirectory(prefix="omp-recovery-") as tmp:
         root = Path(tmp)
@@ -102,6 +128,7 @@ def _test_omp_recovery():
                "APPDATA": str(home / "appdata"), "LOCALAPPDATA": str(home / "local"),
                "XDG_CONFIG_HOME": str(home / "config"), "XDG_CACHE_HOME": str(home / "cache")}
         with patch.dict(os.environ, env):
+            _check_project_session_dir(root)
             for mode, expected in (("eof", "streaming_failed"),
                                    ("reset", "streaming_failed"), ("timeout", "timeout")):
                 case = root / mode
@@ -132,6 +159,11 @@ def _test_omp_recovery():
                 session_id = observed["session_id"]
                 assert_true(not failed["ok"] and meta.get("error_type") == expected,
                             f"{mode}: incomplete evidence must report {expected}: {failed}")
+                with patch.object(OmpAdapter, "run", return_value=failed):
+                    probe = adapter.probe(model="offline/recovery", work_dir=str(case))
+                assert_true(probe["stream_failed"] is (expected == "streaming_failed")
+                            and probe["reason"] == ("probe_timeout" if mode == "timeout" else "probe_stream_failed"),
+                            f"{mode}: the watchdog distinguishes dropped streams from timeout")
                 assert_true("Recovered offline evidence for " + session_id not in failed.get("content", ""),
                             f"{mode}: a partial assistant answer cannot become evidence")
                 assert_true(captured == [session_id] and meta.get("provider_session_id") == session_id,

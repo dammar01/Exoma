@@ -31,6 +31,7 @@ from exoma.config.providers import OMP_OVERLAY, OMP_THINKING_LEVELS, effort_args
 from exoma.config.settings import DEFAULT_TIMEOUT_SECONDS
 from exoma.config.verification_policy import render_verification_guidance
 from exoma.core.provider.versions import read_version
+from exoma.core.workspace.workspace_paths import data_dir, detect_project_root
 from exoma.utils import osutil
 from exoma.utils.parser import ensure_text
 
@@ -203,7 +204,7 @@ class OmpAdapter(CodexAdapter):
                 "--append-system-prompt", render_verification_guidance(
                     _bundle_file("second-agent.md").read_text(encoding="utf-8"))]
         # A fresh explicit UUID prevents ambient autoResume from selecting a host session.
-        args.extend(["--session-dir", str(Path(cwd or os.getcwd()) / ".workflow" / "data" / "omp-sessions")])
+        args.extend(["--session-dir", str(data_dir(detect_project_root(cwd)) / "omp-sessions")])
         args.extend(["--resume", resume_id] if resume_id else ["--session-id", str(uuid.uuid4())])
         if cwd:
             args.extend(["--cwd", cwd])
@@ -295,7 +296,10 @@ class OmpAdapter(CodexAdapter):
         result = probe.run("PING. Reply PONG.", {}, model=model, work_dir=work_dir)
         meta = result.get("meta") or {}
         kind = meta.get("error_type")
-        return {"alive": result["ok"], "reason": "probe_ok" if result["ok"] else "probe_" + str(kind),
+        reason = "probe_ok" if result["ok"] else "probe_" + str(kind)
+        if kind == "streaming_failed":
+            reason = "probe_stream_failed"
+        return {"alive": result["ok"], "reason": reason, "stream_failed": kind == "streaming_failed",
                 "rate_limited": kind == "rate_limited", "timed_out": kind == "timeout",
                 "returncode": meta.get("returncode"), "duration_seconds": meta.get("duration_seconds")}
 

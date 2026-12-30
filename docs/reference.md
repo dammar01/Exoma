@@ -1782,8 +1782,10 @@ allowed by process permissions, including secrets and files outside the project,
 archives and databases. The CLI receives the full environment and can write its own
 session/cache state. `--allow-home` permits a project rooted in the home directory; it
 is not a read boundary. Fresh calls use an explicit session UUID and project-local
-`.workflow/data/omp-sessions/`; continuation resumes the captured OMP session with the
-same restrictions, not an ambient host session.
+`.workflow/data/omp-sessions/` at the project root, even for calls from subdirectories.
+Before a legacy workspace is upgraded, OMP sessions stay under `.workflow/omp-sessions/`
+and move with the other internal data on upgrade. Continuation resumes the captured OMP
+session with the same restrictions, not an ambient host session.
 
 OMP counts usage once per assistant `message_end` across the full stdout stream, even
 when only the last 4,000,000 characters of output are retained. `provider_usage_complete`
