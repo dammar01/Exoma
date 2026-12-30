@@ -19,7 +19,7 @@ from exoma.config.settings import (  # noqa: E402
     DEFAULT_MAX_PROBES,
     DEFAULT_PROBE_RECHECK_SECONDS,
 )
-from exoma.core.evidence.contract import validate_verification_contract, verify_exit_status
+from exoma.core.evidence.result_shaping import _browser_exit_commands, _verify_exit_code
 from exoma.core.jobs.job_manager import JobManager
 
 JOB_MANAGER = JobManager()
@@ -227,18 +227,11 @@ def _exit_code_for_status(status: str) -> int:
 
 def _exit_code_for_result(job_id: str) -> int:
     job = JOB_MANAGER.get_job(job_id) or {}
-    if str(job.get("command") or "").strip().lower() != "verify":
+    command = str(job.get("command") or "").strip().lower()
+    _, effective = _browser_exit_commands("result", job, command)
+    if effective != "verify":
         return 0
-    output = job.get("output")
-    if not isinstance(output, dict) or not output.get("ok"):
-        return 2
-    meta = output.get("meta") or {}
-    verdict = meta.get("verdict")
-    assessment = meta.get("verify_contract")
-    if verdict is None:
-        assessment = validate_verification_contract(output.get("content") or "")
-        verdict = assessment["verdict"]
-    return verify_exit_status(verdict, assessment)
+    return _verify_exit_code("result", job, effective)
 
 
 def main() -> int:

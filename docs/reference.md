@@ -2868,8 +2868,10 @@ bash .workflow/check.sh <job_id> --wait --result
 ```
 
 `check` status exit codes: `0` finished · `1` failed · `2` still running/queued · `3` not
-found. With `--result` for a verify job, `0` only means verdict `pass`; a verdict of
-`fail` or `incomplete` returns `2`.
+found. With `--result`, a completed `verify` or executed `verify-browser` job uses the same
+exit status as `await` and `result`: `0` for a pass or only agent-declared gaps under `DONE`,
+`2` for a failure or other incomplete verification. A completed browser draft returns `0`;
+it is not a verification verdict.
 
 If a worker has left a checkpoint and the runtime cannot confirm recovery ownership,
 both `--wait` and `--wait --result` stop with exit `2`. The JSON diagnostic includes

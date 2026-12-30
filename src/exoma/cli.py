@@ -97,6 +97,7 @@ from exoma.core.runtime import execution  # noqa: E402
 from exoma.core.evidence import verify_followup  # noqa: E402
 from exoma.core.evidence.result_shaping import (  # noqa: E402,F401
     _as_ref_only,
+    _browser_exit_commands,
     _finalize_verify_result,
     _HEAVY_META_KEYS,
     _slim_result,
@@ -947,22 +948,6 @@ def _inspect(project_root, session_id: str | None = None) -> dict:
     return snapshot(project_root, session_id)
 
 
-
-
-# Defined above the `__main__` block on purpose: that block runs top to bottom when the
-# file is executed as a script, so a helper placed after it does not exist yet when called.
-def _browser_exit_commands(command: str, result: dict, job_command: str) -> tuple[str, str]:
-    """verify-browser exits like verify once it ran a scenario; a draft exits like any
-    non-verify command. Decided by the result's meta.command, which the runner sets."""
-    via_job = command in {"await", "result"}
-    if (job_command if via_job else command) != "verify-browser":
-        return command, job_command
-    payload = result
-    if command == "result" and isinstance(result, dict) and isinstance(result.get("output"), dict):
-        payload = result["output"]
-    meta = (payload.get("meta") or {}) if isinstance(payload, dict) else {}
-    mapped = "verify" if meta.get("command") == "verify" else "verify-browser"
-    return (command, mapped) if via_job else (mapped, job_command)
 
 
 # `--host` of `exoma init`: the host whose provider seed a new project copies.
