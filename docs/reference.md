@@ -513,6 +513,11 @@ An install that dies midway (locked file, full disk, Ctrl+C) still leaves a rece
 recorded.`, and undoes only the recorded steps. A step that died while writing has no
 entry — its backup stays in the backup directory and is copied back manually. An apply that
 changes nothing leaves no receipt.
+An applied uninstall prints `exoma install --rollback <ID> --apply` only for a recorded
+change. Without an ID, rollback skips directories containing only `provider_update.json`
+and reports the journal's location for manual provider pin-back. Naming such a directory
+refuses rollback rather than selecting an older install. Other directories without a
+receipt still stop rollback and require manual recovery.
 Rollback refuses a malformed receipt. When looking for obsolete files, the installer skips
 malformed history rather than treating it as proof that a file belongs to Exoma.
 The receipt covers the global install targets and the bundle. Stateful init/upgrade of `.workflow/`

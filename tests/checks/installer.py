@@ -653,6 +653,57 @@ def _check_generated_rollback(root: Path) -> None:
                 base._reset_receipt()
 
 
+def _check_uninstall_undo(root: Path) -> None:
+    home = root / "uninstall"
+    mode = home / ".claude" / ".workflow-install-mode.json"
+    mode.parent.mkdir(parents=True)
+    mode.write_bytes(b'{}\n')
+    env = dict(os.environ, AGENT_HOME=str(home), EXOMA_HOME=str(home / "data"),
+               PYTHONPATH=str(Path(__file__).resolve().parents[2] / "src"), PYTHONUTF8="1")
+    for name in ("OMP_PROFILE", "PI_CONFIG_DIR", "PI_CODING_AGENT_DIR", "CLAUDE_CONFIG_DIR"):
+        env.pop(name, None)
+
+    def uninstall():
+        return subprocess.run([sys.executable, "-m", "exoma.install", "--uninstall", "--apply"],
+                              cwd=home, env=env, capture_output=True, encoding="utf-8", check=True,
+                              stdin=subprocess.DEVNULL, timeout=30, **no_console()).stdout
+
+    report = uninstall()
+    backups = mode.parent / "backups"
+    receipt, = backups.glob("*/install_receipt.json")
+    undo = f"exoma install --rollback {receipt.parent.name} --apply"
+    assert_true(not mode.exists() and undo in report, f"uninstall names its own receipt: {report}")
+    empty = uninstall()
+    assert_true("--rollback" not in empty and list(backups.iterdir()) == [receipt.parent],
+                f"an empty uninstall must not offer to undo the previous one: {empty}")
+    with patch.object(rollback_mod, "HOME", home):
+        assert_true(_run_quiet(receipt.parent.name, True)[0] == 0 and mode.read_bytes() == b'{}\n',
+                    "the advertised rollback restores the uninstalled mode file")
+
+
+def _check_provider_journal_rollback(root: Path) -> None:
+    from exoma.installer.provider_update import write_journal
+
+    home, restored, created = _rollback_fixture(root / "provider-journal")
+    backups = home / ".claude" / "backups"
+    newer = backups / "install_20260102_000000"
+    journal = write_journal([{"action": "update"}], newer)
+    with patch.object(rollback_mod, "HOME", home):
+        code, output = _run_quiet(newer.name, True)
+        assert_true(code == 1 and journal.name in output and "older build" not in output and created.exists(),
+                    f"an explicit journal ID must not undo an older install: {output}")
+        legacy = newer / "old-backup"
+        legacy.write_bytes(b"original")
+        code, output = _run_quiet(None, True)
+        assert_true(code == 1 and "by hand" in output and created.exists(),
+                    f"a journal alongside unknown backups must not be skipped: {output}")
+        legacy.unlink()
+        code, output = _run_quiet(None, True)
+        assert_true(code == 0 and journal.name in output and journal.is_file() and not created.exists()
+                    and restored.read_bytes() == b"original content",
+                    f"default rollback skips only the provider journal and restores the install: {output}")
+
+
 def _test_installer_rollback_receipt() -> None:
     original_home = rollback_mod.HOME
     original_mode_file = rollback_mod._MODE_FILE
@@ -660,6 +711,8 @@ def _test_installer_rollback_receipt() -> None:
     try:
         _check_rollback_recovery(root)
         _check_generated_rollback(root)
+        _check_uninstall_undo(root)
+        _check_provider_journal_rollback(root)
         # Dry run: report everything, write nothing.
         home, restored, created = _rollback_fixture(root / "dry")
         rollback_mod.HOME = home

@@ -211,26 +211,37 @@ def _run_rollback(which: str | None, apply: bool) -> int:
     if not dirs:
         print("[ROLLBACK] no install backups found under ~/.claude/backups/")
         return 1
-    if which:
-        chosen = next(
-            (d for d in dirs if d.name == which or d.name == f"install_{which}"), None
-        )
-        if chosen is None:
-            print(f"[ROLLBACK] no backup named {which}. Available:")
-            for d in dirs[:10]:
-                print(f"  {d.name}")
-            return 1
-    else:
-        chosen = dirs[0]
-
-    receipt_path = chosen / "install_receipt.json"
-    if not receipt_path.is_file():
+    for chosen in dirs:
+        if which and chosen.name not in (which, f"install_{which}"):
+            continue
+        receipt_path = chosen / "install_receipt.json"
+        if receipt_path.is_file():
+            break
+        # --update-providers can recreate an empty install's directory just for its journal.
+        journal = chosen / "provider_update.json"
+        try:
+            journal_only = journal.is_file() and all(p.name == journal.name for p in chosen.iterdir())
+        except OSError as exc:
+            print(f"[ROLLBACK] unable to inspect {chosen}: {exc}")
+            return 2
+        if journal_only:
+            print(f"[ROLLBACK] {chosen.name} contains only a provider update journal; no files to undo.")
+            print(f"  For provider pin-back commands, see {journal}")
+            if which:
+                return 1
+            continue
         # Pre-receipt installs left only the backup files. Restoring those blindly would
         # not undo the files the install CREATED, leaving a half-rolled-back config that
         # looks complete — refuse instead, and say what can be done by hand.
         print(f"[ROLLBACK] {chosen.name} has no install_receipt.json (installed by an")
         print("  older build). Its backups are still there and can be copied back by hand:")
         print(f"  {chosen}")
+        return 1
+    else:
+        if which:
+            print(f"[ROLLBACK] no backup named {which}. Available:")
+            for d in dirs[:10]:
+                print(f"  {d.name}")
         return 1
 
     try:
