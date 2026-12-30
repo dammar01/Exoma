@@ -2385,7 +2385,7 @@ Everything that cannot be checked is reported as it is, never counted as passing
 
 | Output | Meaning |
 |---|---|
-| `not_checked` | no checker for that extension, or file > 2 MB |
+| `not_checked` | no checker for that extension, file > 2 MB, or a name checker that exited nonzero without diagnostics (exit code shown; verdict `incomplete` unless another check failed) |
 | `skipped` | the language toolchain is not on `PATH` |
 | `name_check: unavailable` | `pyflakes` is not installed; Python files go to `skipped` and the verdict is `incomplete` |
 

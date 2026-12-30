@@ -313,7 +313,6 @@ def verify_files(project_root: Path, files: list[str]) -> dict:
             if not ok:
                 failed.append({"file": rel, "check": f"{suffix.lstrip('.')} syntax", "detail": detail})
                 continue
-            passed.append(rel)
         else:
             entry = _SYNTAX_CHECKS.get(suffix)
             if entry is None:
@@ -332,18 +331,21 @@ def verify_files(project_root: Path, files: list[str]) -> dict:
             if code != 0:
                 failed.append({"file": rel, "check": f"{language} syntax", "detail": output[:600]})
                 continue
-            passed.append(rel)
 
         name_entry = _NAME_CHECKS.get(suffix)
-        if name_entry is None:
-            continue
-        tool, build_name_argv = name_entry
-        if shutil.which(tool) is None:
-            skipped.append({"file": rel, "reason": f"{tool} name checker not on PATH"})
-            continue
-        code, output = _run(build_name_argv(rel), project_root)
-        if code != 0 and output:
-            name_findings.append({"file": rel, "tool": tool, "detail": output[:600]})
+        if name_entry is not None:
+            tool, build_name_argv = name_entry
+            if shutil.which(tool) is None:
+                skipped.append({"file": rel, "reason": f"{tool} name checker not on PATH"})
+                continue
+            code, output = _run(build_name_argv(rel), project_root)
+            if code != 0:
+                if output:
+                    name_findings.append({"file": rel, "tool": tool, "detail": output[:600]})
+                else:
+                    not_checked.append({"file": rel, "reason": f"{tool} exited {code} without diagnostics"})
+                continue
+        passed.append(rel)
 
     return {
         "passed": passed,
