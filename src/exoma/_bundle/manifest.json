@@ -588,8 +588,8 @@
     },
     {
       "path": "hosts/omp/omp-host.py",
-      "sha256": "23ad21a35c31fd319dd0d8863794a512d73660dd338a4113e3a51623a3e129a2",
-      "bytes": 11097,
+      "sha256": "817c1f5bfe98ecc799f789e2c551f3103819484afb8366e2c527a7f3abc67fcf",
+      "bytes": 11465,
       "merge": "replace",
       "component": "runtime"
     },

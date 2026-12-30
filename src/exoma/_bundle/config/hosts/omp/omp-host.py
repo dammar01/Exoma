@@ -133,6 +133,11 @@ def system(payload):
     except (OSError, UnicodeDecodeError):
         contract = ""
     text = _binding(entry, True)
+    root, main_id = entry["cwd"], entry["main_session_id"]
+    state = wp.collection_state(wp.runtime_dir(root, main_id))
+    if state.get("phase") in {"selected", "running", "returned"} and (
+            state.get("session") == main_id and state.get("root") == root):
+        text += "\n" + wp.collection_guidance(state, wp.runner_command(root, _profile()), main_id)
     return {"context": "\n\n".join(part for part in (text, contract, entry.get("hint")) if part)}
 
 

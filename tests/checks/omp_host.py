@@ -228,7 +228,7 @@ def _test_omp_host_contract():
         assert_true(gate("read", path="app.py") == {}, "the local mode flag skips preflight")
         assert_true(gate("write", path=str(flag)).get("deny"), "an agent cannot write the user's switch in local mode")
         flag.unlink()
-        _check_omp_collection(root, main, prefix, gate)
+        _check_omp_collection(root, main, prefix, gate, hook)
         hook("UserPromptSubmit", prompt="/skill:exoma-explore inspect entry point")
         hook("UserPromptSubmit", prompt="ordinary question")
         assert_true(hook("PreToolUse", tool_name="read", tool_input={"path": str(target)}) == {},
@@ -484,7 +484,7 @@ def _check_omp_invalid_profile(home, env, install):
         env.update(saved)
 
 
-def _check_omp_collection(root, main, prefix, gate):
+def _check_omp_collection(root, main, prefix, gate, hook):
     from unittest.mock import patch
     from exoma import cli
     from exoma._bundle.config.hosts.claude.hooks import workflow_policy as wp
@@ -496,13 +496,18 @@ def _check_omp_collection(root, main, prefix, gate):
     assert_true({row["reason"] for row in skips} == {"env_local_mode", "local_mode_flag"}, "both escapes are logged")
     manager = JobManager(root.parent / "jobs")
     with patch.object(cli, "JOB_MANAGER", manager), patch.object(cli, "_spawn_worker",
-            return_value={"ok": True, "meta": {"pid": os.getpid()}}):
+            return_value={"ok": True, "meta": {"pid": os.getpid()}}) as spawn:
         generation = jobs.delegation_control("delegate-select", "explore", main, str(root))["meta"]["generation"]
         assert_true(generation in gate("wait").get("deny", ""), "a selected request must first be dispatched")
         command = f"{prefix} explore --session '{main}' --main-host omp --request '{generation}' --task 'entry'"
         assert_true(gate("bash", command=command) == {}, "dispatch the selected generation")
         job = jobs._submit_selected("explore", "entry", main, str(root), None, True, generation)
         assert_true(gate("wait") == {}, "native wait is available for the bound outstanding runner")
+        hook("SessionStart")
+        hook("UserPromptSubmit", prompt="continue")
+        context = hook("System")["context"]
+        assert_true(f"delegate-result --session '{main}' --task '{generation}'" in context,
+                    "resuming an outstanding runner points to the original generation")
         assert_true(gate("wait", job_id="other").get("deny"), "a caller cannot redirect wait to a foreign job")
         assert_true("delegate-result" in gate("read", path="app.py").get("deny", ""), "wait does not release preflight")
         result = rt.parent / "logs" / "run" / "result.json"
@@ -513,6 +518,14 @@ def _check_omp_collection(root, main, prefix, gate):
         manager.complete_job(job["job_id"], {"ok": True, "content": "entry", "meta": {"output_path": str(result)}})
         pointer = jobs.delegation_control("delegate-result", generation, main, str(root))
         receipt = pointer["meta"]["delegation"]["receipt"]
+        hook("SessionStart")
+        context = hook("System")["context"]
+        assert_true(generation in context and receipt not in context,
+                    "a lost pointer can be retrieved without exposing its receipt in the prompt")
+        recovered = jobs.delegation_control("delegate-result", generation, main, str(root))
+        assert_true(recovered["meta"]["job_id"] == job["job_id"] and
+                    recovered["meta"]["delegation"]["receipt"] == receipt and spawn.call_count == 1,
+                    "recovery returns the original job and receipt without redispatch")
         assert_true("delegate-ack" in gate("read", path="app.py").get("deny", ""), "guide the user to acknowledge")
         assert_true(gate("read", path=str(result)) == {}, "allow the returned result.json")
         assert_true(gate("read", path=relative).get("deny"), "resolve relative reads against the tool cwd, not root")
@@ -520,3 +533,4 @@ def _check_omp_collection(root, main, prefix, gate):
         assert_true(gate("bash", command=ack) == {}, "the gate admits the bound acknowledgement")
         assert_true(jobs.delegation_control("delegate-ack", receipt, main, str(root))["ok"]
                     and gate("read", path="app.py") == {}, "a valid receipt releases the gate")
+        assert_true(generation not in hook("System")["context"], "collection retires the recovery hint")

@@ -1030,6 +1030,11 @@ prompt on `before_agent_start`, and checks native `tool_call` events through the
 installation, not whether the running process loaded the extension. Skills alone do not gate
 calls. A missing binding or failed hook is fail-open. No end-of-turn hook is installed.
 
+When you resume the same OMP session with a pending delegation, the system context names
+its next collection step. If the original runner is no longer attached, use `delegate-result`
+with the bound session and original generation, not a new dispatch. Read the returned
+`output_path` before acknowledging its receipt. Collected jobs no longer appear as pending.
+
 In print mode (`omp -p`, including `--mode json`), OMP can skip `input`. The extension
 also recognizes a delegated `/skill:exoma-<command>` at the start of stdin or in OMP's
 expanded skill header for a command-line argument. This fallback only arms delegation;
