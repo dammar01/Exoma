@@ -12,6 +12,7 @@ import re
 import shutil
 import tempfile
 from pathlib import Path
+from unittest.mock import patch
 
 import contextlib
 import io
@@ -190,11 +191,60 @@ def _test_installer_uninstall() -> None:
             f"--rollback restores the intent mode an uninstall removed: code={code}",
         )
 
+        _check_shared_instructions(root)
         _check_unpaired_markers(root)
         _check_settings_before_hooks(root)
     finally:
         _reset_receipt()
         shutil.rmtree(root, ignore_errors=True)
+
+
+def _check_shared_instructions(root: Path) -> None:
+    from exoma.installer import base
+
+    for existing in (False, True):
+        home = root / f"shared-{existing}"
+        backups = home / ".claude" / "backups"
+        files = [home / ".codex" / "AGENTS.md", home / ".config" / "opencode" / "AGENTS.md"]
+        with patch.object(base, "HOME", home), patch.object(rollback_mod, "HOME", home):
+            targets = [(src, dest, key) for src, dest, key in base._targets(("codex", "opencode"))
+                       if dest in files]
+            if existing:
+                for path in files:
+                    path.parent.mkdir(parents=True)
+                    path.write_bytes(b"my original rules\n")
+            install = backups / "install_shared"
+            _reset_receipt()
+            _begin_receipt(install / "install_receipt.json", {})
+            for src, dest, key in targets:
+                _install_text(src, dest, key, Plan(), True, install, None)
+            _flush_receipt(complete=True)
+            installed = [path.read_bytes() for path in files]
+            assert_true(all(b"WORKFLOW-SECOND-AGENT" in text and b"-HOST:START" in text for text in installed),
+                        "both blocks coexist on each host")
+            intermediate = Path(base._RECEIPT[-1]["backup"])
+            saved = intermediate.read_bytes()
+            intermediate.write_bytes(b"changed backup")
+            assert_true(rollback_mod._run_rollback(install.name, True) == 2
+                        and [p.read_bytes() for p in files] == installed, "reject a broken intermediate backup")
+            intermediate.write_bytes(saved)
+
+            uninstall = backups / "install_remove"
+            _reset_receipt()
+            _begin_receipt(uninstall / "install_receipt.json", {"uninstall": True})
+            for _, dest, key in targets:
+                _uninstall_text(dest, key, Plan(), True, uninstall)
+            _flush_receipt(complete=True)
+            _reset_receipt()
+            assert_true(all(p.exists() == existing for p in files), "only handwritten files remain")
+            assert_true(rollback_mod._run_rollback(uninstall.name, True) == 0
+                        and [p.read_bytes() for p in files] == installed, "undo both removals together")
+            assert_true(rollback_mod._run_rollback(install.name, False) == 0
+                        and [p.read_bytes() for p in files] == installed, "preview leaves both blocks intact")
+            assert_true(rollback_mod._run_rollback(install.name, True) == 0, "undo both additions together")
+            for path in files:
+                assert_true(path.read_bytes() == b"my original rules\n" if existing else not path.exists(),
+                            "restore exact pre-install bytes or absence")
 
 
 def _check_unpaired_markers(root: Path) -> None:

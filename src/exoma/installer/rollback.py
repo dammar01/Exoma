@@ -182,6 +182,29 @@ def _backup_dirs() -> list[Path]:
     )
 
 
+def _rollback_entries(entries: list[dict]) -> list[dict]:
+    """A shared instruction file has one original, but one receipt entry per managed block."""
+    by_dest = {}
+    for item in entries:
+        dest = Path(item["dest"])
+        first = by_dest.get(dest)
+        if first is None:
+            by_dest[dest] = item
+            continue
+        intermediate = first.get("post_sha256")
+        if (first.get("pending") or item.get("pending") or not isinstance(intermediate, str)
+                or item.get("pre_sha256") != intermediate or not item.get("backup")
+                or _file_sha256(Path(item["backup"])) != intermediate):
+            raise ValueError(f"{dest}: inconsistent intermediate backup or receipt")
+        action = first["action"]
+        if item.get("action") == "remove":
+            if not first.get("backup"):
+                raise ValueError(f"{dest}: removal has no original backup")
+            action = "remove"
+        by_dest[dest] = {**first, "action": action, "post_sha256": item["post_sha256"]}
+    return list(by_dest.values())
+
+
 def _rollback_paths(item, transaction, index):
     dest = Path(item["dest"])
     sibling = f"{dest.name}.{transaction}.{index}"
@@ -254,7 +277,6 @@ def _replay_receipt(chosen: Path, receipt_path: Path, apply: bool) -> int:
         print("  Refusing an unverified rollback; restore its backups manually if needed.")
         return 1
 
-    entries = receipt["entries"]
     print(f"[ROLLBACK] {chosen.name} ({'APPLY' if apply else 'DRY RUN'})")
     if receipt.get("complete") is False:
         # Written step by step, and this install never reached its final write. Every entry
@@ -267,6 +289,7 @@ def _replay_receipt(chosen: Path, receipt_path: Path, apply: bool) -> int:
     journal = receipt.get("rollback")
     try:
         transaction = uuid.UUID(journal["transaction"]).hex if journal is not None else uuid.uuid4().hex
+        entries = _rollback_entries(receipt["entries"])
         operations = [_rollback_paths(item, transaction, idx) for idx, item in enumerate(entries)]
         if journal is not None and journal["operations"] != operations:
             raise ValueError("operation list differs from the install receipt")

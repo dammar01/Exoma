@@ -495,6 +495,8 @@ Receipt schema v2 records the before and after hash of every file created or
 changed, including `settings.json` and the intent mode file. Rollback validates every
 destination and backup before writing anything; a single change after installation makes
 rollback stop with a conflict, rather than overwriting user edits or doing a partial rollback.
+When host and provider blocks share an instruction file, rollback checks each intermediate
+backup and the final file, then restores the original file once (or removes a newly created file).
 The receipt (`~/.claude/backups/install_<timestamp>/install_receipt.json`) is written **incrementally**:
 once before any destination changes, then again after each recorded step,
 with `complete: false` until the final write. Each entry contains `action`, `key`, `dest`,
