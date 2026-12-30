@@ -2296,6 +2296,8 @@ So `auto_verify_after_execute: false` does not turn off `/.verify`; it only prev
   An explicit request with `commands: []` and a one-line reason records "no test requested",
   which is not an executed check. A pass then requires actual review checks; a missing or
   invalid request remains a verification gap.
+  `meta.runtime_tests.requested` reports presence, not validity: true even for a malformed
+  request, false for absence and null when the runtime could not determine it.
   Under a verify intent, main_agent calls local `verify-prepare` for policy/request diagnostics,
   reads `git diff --name-only`/`--stat`, and writes `verify/tests.json` before delegated dispatch.
   Legacy native config/request read exemptions remain compatible but are no longer needed.

@@ -1053,6 +1053,7 @@ def _check_runtime_gaps_exit_nonzero() -> None:
     """A gap the runtime injected (no request, unusable request, refused command) exits
     nonzero; one the agent declared itself keeps the gap-only exit 0."""
     from exoma.core.evidence.contract import verify_exit_status
+    from exoma.core.evidence.contracts import _runtime_tests_fields
 
     root = _workspace([f'"{sys.executable}" -c'])
     try:
@@ -1071,6 +1072,9 @@ def _check_runtime_gaps_exit_nonzero() -> None:
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text(body if isinstance(body, str) else json.dumps(body), encoding="utf-8")
             result, verdict = _verify(root)
+            usage = _runtime_tests_fields(result["meta"]["runtime_tests"])
+            assert_true(usage["tests_requested"] is (body is not None) and usage["tests_run"] == 0,
+                        f"{label}: request presence is independent of usability: {usage}")
             kinds = {w["kind"] for w in verdict["warnings"]}
             assert_true(
                 verdict["verdict"] == "incomplete"
@@ -1155,6 +1159,10 @@ def _check_unrunnable_commands_never_crash() -> None:
         finally:
             verify_tests.apply = real_apply
         verdict = validate_verification_contract(kept["content"])
+        from exoma.core.evidence.contracts import _runtime_tests_fields
+
+        assert_true(_runtime_tests_fields(kept["meta"]["runtime_tests"])["tests_requested"] is None,
+                    "a crashed verification cannot attest that the request was absent")
         assert_true(
             kept["ok"]
             and "traced the change and its callers" in kept["content"]

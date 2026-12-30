@@ -1670,7 +1670,8 @@ Contract version 4 adds two fields and drops one kind of row:
   `untested` for any other release, `unreadable` when no version was read
   (`core/provider/versions.py`; reference "Provider releases").
 - `tests_requested`, `tests_run`, `tests_reused`, `tests_failed`, `tests_seconds` — `/.verify`
-  only, on the command's final row: whether main_agent wrote `verify/tests.json`, how many
+  only, on the command's final row: whether main_agent wrote `verify/tests.json`
+  (true even for an invalid request, false when absent, null when unknown), how many
   requested commands the runtime ran (refused ones excluded), how many of those were taken from
   an earlier pass instead of run, how many did not pass, and their summed wall time. A command
   reused from an earlier `run.sh test` pass under an unchanged reuse identity

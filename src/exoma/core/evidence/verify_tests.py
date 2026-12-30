@@ -838,6 +838,7 @@ def apply(project_root, session_id: str, result: dict, on_progress=None) -> dict
     ):
         return result
     request = read_request(project_root, session_id)
+    requested = request is not None  # Selection validation can itself synthesize an error.
     selected = bool(request and "selection" in request)
     # Reuse and selection inspect the same inputs. Sample inside the ledger's
     # consistency checks, then sample again after each fresh test that could edit them.
@@ -896,7 +897,7 @@ def apply(project_root, session_id: str, result: dict, on_progress=None) -> dict
             result["content"] = _merge_lines(result["content"], {"checks_run": [], "blocking_findings": [],
                                                                   "not_verified": gaps})
     runtime_tests = {
-        "requested": request is not None and not request.get("invalid"),
+        "requested": requested,
         "reason": (request or {}).get("reason"),
         "outcomes": [{k: v for k, v in o.items() if k != "tail"} for o in outcomes],
         "reused": sum(1 for o in outcomes if o.get("reused")),
