@@ -808,7 +808,7 @@ def _write_generated(dest: Path, key: str, content: str, plan: Plan, apply: bool
     """Back up and receipt generated install state, never a newline-only change."""
     from exoma.core.workspace.workspace_paths import atomic_write_text
 
-    if dest.is_file() and _read_text_lenient(dest) == content:
+    if dest.is_file() and dest.read_bytes().replace(b"\r\n", b"\n") == content.encode("utf-8"):
         plan.add("unchanged", dest, detail)
         return
     before = _file_sha256(dest)

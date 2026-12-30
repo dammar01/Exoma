@@ -504,7 +504,9 @@ Receipt schema v2 records the before and after hash of every file created or
 changed, including `settings.json`, the intent mode, the installed-file ledger and the
 interpreter pin (`hooks/python.path`). Rollback restores their previous bytes or removes
 files created by that install. Uninstall keeps the pin for existing project runners.
-Unchanged generated files do not create rollback entries. Rollback validates every
+Unchanged generated files do not create rollback entries. Windows line endings are
+preserved, but a byte-order mark that prevents reading the mode is repaired on reinstall
+with the intended flags. Rollback validates every
 destination and backup before writing anything; a single change after installation makes
 rollback stop with a conflict, rather than overwriting user edits or doing a partial rollback.
 When host and provider blocks share an instruction file, rollback checks each intermediate

@@ -685,7 +685,11 @@ def _check_generated_rollback(root: Path) -> None:
                 install()
                 assert_true(not base._RECEIPT and mode.read_bytes() == windows_mode,
                             "a Windows mode file stays byte-identical on reinstall")
-                mode.write_bytes(installed[mode])
+                mode.write_bytes(b"\xef\xbb\xbf" + installed[mode])
+                rollback_mod._store_install_mode(False, ("claude",), False, [], False, Plan(), True, home / "repair")
+                assert_true(rollback_mod._stored_mode().get("hosts") == ["claude"] and base._RECEIPT,
+                            "reinstall repairs a BOM the strict mode reader cannot load")
+                base._reset_receipt()
                 ledger.write_bytes(b"edited")
                 assert_true(_run_quiet(None, True)[0] == 2 and pin.read_bytes() == installed[pin],
                             "a ledger edit stops the entire rollback before touching the pin")
