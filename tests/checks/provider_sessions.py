@@ -201,6 +201,38 @@ def _test_provider_threads_are_kept_per_provider() -> None:
             and (res5.get("meta") or {}).get("thread_reset_reason") == "prior_degraded:content_incomplete",
             f"an answer without a digest must not be resumed: resumed={d5.resumed} meta={res5.get('meta')}",
         )
+
+        # The same partial reply, left partial by the call that would have completed it.
+        class _CutShort(_DegradedAdapter):
+            def __init__(self, thread_id: str, reply: str, error_type: str) -> None:
+                super().__init__(thread_id, reply)
+                self.error_type = error_type
+
+            def run(self, *args, **kwargs) -> dict:
+                res = super().run(*args, **kwargs)
+                if len(self.resumed) == 1:
+                    return res
+                return {"ok": False, "content": "failed", "meta": {"error_type": self.error_type, "next_action": "x"}}
+
+        for error_type, kept in (("rate_limited", True), ("timeout", True), ("empty_output", False)):
+            cut_session = store.load_or_create(f"cut-{error_type}")
+            cut = _CutShort("codex-cut", ok_reply.split("[DIGEST]")[0], error_type)
+            res = Executor(router=_router("codex"), adapter=cut, session_manager=store).execute(
+                "analyze", "cut", cut_session, str(root), allow_reuse=False, session_manager=store
+            )
+            meta = res.get("meta") or {}
+            assert_true(
+                res.get("ok") and meta.get("content_incomplete") and meta.get("continuation_error_type") == error_type,
+                f"the fixture must keep a partial reply: {res}",
+            )
+            after = _DegradedAdapter("codex-cut", ok_reply)
+            Executor(router=_router("codex"), adapter=after, session_manager=store).execute(
+                "analyze", "after", cut_session, str(root), allow_reuse=False, session_manager=store
+            )
+            assert_true(
+                (after.resumed[0] == "codex-cut") is kept,
+                f"a continuation that ended in {error_type}: kept={kept}, resumed={after.resumed}",
+            )
         _check_a_thread_that_keeps_failing_is_replaced(root, store)
     finally:
         shutil.rmtree(root, ignore_errors=True)
@@ -210,8 +242,10 @@ def _check_a_thread_that_keeps_failing_is_replaced(root: Path, store: SessionMan
     """Two failures in a row that the thread may have caused end it; anything else keeps it."""
 
     class _Failing(_ThreadAdapter):
-        def __init__(self, error_type: str | None, reason: str | None = None, reached: bool = True) -> None:
+        def __init__(self, error_type: str | None, reason: str | None = None, reached: bool = True,
+                     provider_error: str | None = None) -> None:
             super().__init__("codex", "thread-new")
+            self.provider_error = provider_error
             self.outcome, self.reason, self.reached = error_type, reason, reached
 
         def run(self, prompt, session, model=None, work_dir=None) -> dict:
@@ -221,6 +255,8 @@ def _check_a_thread_that_keeps_failing_is_replaced(root: Path, store: SessionMan
                 meta = {"error_type": self.outcome, "next_action": "x"}
                 if self.reason:
                     meta["reason"] = self.reason
+                if self.provider_error:
+                    meta["provider_error"] = self.provider_error
                 return {"ok": False, "content": "failed", "meta": meta}
             return result
 
@@ -241,7 +277,12 @@ def _check_a_thread_that_keeps_failing_is_replaced(root: Path, store: SessionMan
                 f"the second failure in a row retires the thread: {thread} {meta}")
     thread, _ = resumed_after("fail-sandbox", *[("sandbox_unavailable", "resume_sandbox_failed")] * 2)
     assert_true(thread is None, "a sandbox that cannot reopen the thread counts")
+    for message in ("Your input exceeds the context window of this model.", "Something went wrong."):
+        thread, _ = resumed_after(f"fail-{message[:5]}", *[("unknown", None, True, message)] * 2)
+        assert_true(thread is None, f"a failure the thread may have caused counts: {message}")
+    refused_model = "The 'gpt-x' model is not supported when using Codex with a ChatGPT account."
     kept = {
+        "model": [("unknown", None, True, refused_model)] * 3,
         "one": ["unknown"],
         "broken-row": ["unknown", None, "unknown"],
         "quota": ["rate_limited"] * 3,

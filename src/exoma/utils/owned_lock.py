@@ -12,10 +12,12 @@ handle is open:
   path belonged to the next writer, so the first writer's exit deleted a lock it no longer
   owned and let a third writer in beside the second.
 
-This lock writes `{pid, token, identity}` into the file. A lock is taken over only when its
+This lock writes `{pid, token, identity, pid_space}` into the file. A lock is taken over only when its
 owner is provably gone: the recorded pid is not running, it now hosts a process with another
 start identity (a reused pid), or the file is unreadable and older
-than the TTL (a writer that crashed between create and write). A live owner is waited
+than the TTL (a writer that crashed between create and write). An owner whose pid was issued
+elsewhere (another container, or Windows seen from WSL) cannot be judged by its number and
+counts as live. A live owner is waited
 for up to the deadline and then reported as `TimeoutError` — waiting longer would hang
 the caller, and taking the lock would bring back the concurrent write this exists to
 stop. Release removes the file only while it still carries this holder's token.
@@ -71,6 +73,53 @@ def _identity_of(pid: int) -> str | None:
     return osutil.process_identity(pid)
 
 
+@functools.lru_cache(maxsize=1)
+def _pid_space() -> str | None:
+    """Where this process's pid means something: Windows, or one Linux PID namespace.
+
+    None where it cannot be told (macOS and BSD have no namespaces to tell apart).
+    """
+    if osutil.IS_WINDOWS:
+        return "windows"
+    try:
+        return f"linux:{os.readlink('/proc/self/ns/pid')}"
+    except OSError:
+        return None
+
+
+def _boot_id(identity: object) -> str | None:
+    parts = identity.split(":") if isinstance(identity, str) else []
+    return parts[1] if len(parts) == 3 and parts[0] == "proc" and parts[1] != "unknown-boot" else None
+
+
+def _issued_elsewhere(owner: dict) -> bool:
+    """Whether the recorded pid belongs to a pid space this process cannot look into.
+
+    A namespace gets a new number when the machine restarts, so another boot id means the
+    owner is gone rather than out of sight, and the usual rules then decide.
+    """
+    ours, theirs = _pid_space(), owner.get("pid_space")
+    if ours is None or not isinstance(theirs, str) or theirs == ours:
+        return False
+    here, there = _boot_id(_identity_of(os.getpid())), _boot_id(owner.get("identity"))
+    return here is None or there is None or here == there
+
+
+def _pid_owner_is_gone(owner: dict, token: str) -> bool:
+    """Whether the process that wrote `owner`, which records a pid, provably ended."""
+    if _issued_elsewhere(owner):
+        return False
+    if _pid_reused(owner):
+        return True
+    pid = owner["pid"]
+    if pid == os.getpid() and owner.get("token") != token:
+        # Our own process, another holder object: alive by definition.
+        return False
+    # `process_alive` counts a process Windows will not open as dead. Taking a lock
+    # needs a proven death; anything less is waited for.
+    return osutil.process_state(pid) == "dead"
+
+
 def _pid_reused(owner: dict) -> bool:
     """Whether the recorded pid provably hosts a different process now.
 
@@ -103,6 +152,7 @@ class OwnedFileLock:
                 "token": self.token,
                 "at": time.time(),
                 "identity": _identity_of(os.getpid()),
+                "pid_space": _pid_space(),
             }
         ).encode("utf-8")
         while True:
@@ -163,14 +213,7 @@ class OwnedFileLock:
         owner = self._read_owner()
         pid = owner.get("pid")
         if isinstance(pid, int) and pid > 0:
-            if _pid_reused(owner):
-                return True
-            if pid == os.getpid() and owner.get("token") != self.token:
-                # Our own process, another holder object: alive by definition.
-                return False
-            # `process_alive` counts a process Windows will not open as dead. Taking a lock
-            # needs a proven death; anything less is waited for.
-            return osutil.process_state(pid) == "dead"
+            return _pid_owner_is_gone(owner, self.token)
         # No readable owner: either a writer between create and write (young file) or a
         # crash in that window (old file). Only the age can tell them apart.
         try:
@@ -214,10 +257,7 @@ class OwnedFileLock:
                 return False
             pid = owner.get("pid")
             if isinstance(pid, int) and pid > 0:
-                gone = _pid_reused(owner) or (
-                    not (pid == os.getpid() and owner.get("token") != self.token)
-                    and osutil.process_state(pid) == "dead"
-                )
+                gone = _pid_owner_is_gone(owner, self.token)
             else:
                 gone = age > self.ttl_seconds
             return gone and self._unlink()

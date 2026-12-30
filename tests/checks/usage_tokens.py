@@ -772,6 +772,27 @@ def _interrupted_calls_keep_their_finished_runs(root, store, session, adapter, c
             pass
     assert_true(len(_rows(root)) == before + 1, "a recorded run is not recorded again")
 
+    # A cancelled plan is billed, but opens no chain and leaves the investigation to the next one.
+    from exoma.core.runtime.state import (
+        active_chain_correlation,
+        peek_investigation_correlations,
+        record_investigation_correlation,
+    )
+
+    record_investigation_correlation(root, "codex-usage", "explored-before")
+    pending, chain = peek_investigation_correlations(root, "codex-usage"), active_chain_correlation(root, "codex-usage")
+    before = len(_rows(root))
+    executor._last_call_meta = {"command": "plan", "provider": "codex"}
+    executor._call_metas = [{"adapter_meta": {"returncode": 0}, "prompt_chars": 4, "response_chars": 4}]
+    executor._record_interrupted_call(error, root, "plan", "plan the work", "codex-usage")
+    assert_true(len(_rows(root)) == before + 1, "the cancelled plan's finished run is recorded")
+    assert_true(
+        "explored-before" in pending
+        and peek_investigation_correlations(root, "codex-usage") == pending
+        and active_chain_correlation(root, "codex-usage") == chain,
+        "a cancelled plan does not consume the investigation or replace the chain",
+    )
+
     # A browser command records its draft first; only the stage in flight is still owed.
     for last, stage in (("e2e_spec", "draft"), ("verify", "run")):
         before = len(_rows(root))

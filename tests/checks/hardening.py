@@ -88,6 +88,27 @@ def _check_owned_lock() -> None:
         assert_true(
             not OwnedFileLock(path)._owner_is_gone(), "a `ps` start time is no proof that a pid was reused"
         )
+
+        # A pid from another container, or from Windows seen by WSL: its number says nothing here.
+        from unittest.mock import patch
+
+        from exoma.utils import owned_lock
+
+        def gone(boot: str, space: str) -> bool:
+            path.write_text(json.dumps({"pid": int(done.stdout.strip()), "token": "foreign", "identity": f"proc:{boot}:1",
+                                        "pid_space": space}), encoding="utf-8")
+            lock = OwnedFileLock(path)
+            judged = lock._owner_is_gone()
+            assert_true(lock._remove_abandoned() is judged, "the reclaimer judges the owner the same way")
+            return judged
+
+        with patch.object(owned_lock, "_pid_space", lambda: "linux:pid:[1]"), \
+                patch.object(owned_lock, "_identity_of", lambda pid: "proc:boot-a:9"):
+            assert_true(gone("boot-a", "linux:pid:[1]"), "a dead pid of this namespace is taken over")
+            assert_true(not gone("boot-a", "linux:pid:[2]"), "one of another namespace is waited for")
+            assert_true(not gone("boot-a", "windows"), "and so is one of Windows")
+            assert_true(gone("boot-b", "linux:pid:[2]"), "a namespace of an earlier boot is gone")
+            path.write_text("{}", encoding="utf-8")
         path.unlink()
 
         # Only a proven death gives a lock away. A holder this process may not open (another

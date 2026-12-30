@@ -1779,11 +1779,13 @@ two cases, and its result then carries `meta.thread_reset_reason: prior_degraded
   a missing or incomplete `[DIGEST]` (`content_incomplete`; a missing one has no confidence and
   counts as `low`), or readable project files reported as
   `in_scope_unreachable` (`false_in_scope_unreachable`). Ground the run really could not reach
-  does not reset it.
+  does not reset it, and neither does a reply left partial because its continuation failed for a
+  reason outside the thread, such as a quota or a timeout.
 - Two calls in a row that resumed the thread failed in a way the thread may have caused
   (`repeated_failure:<error_type>`): `unknown`, `empty_output`, `invalid_evidence`, or a
   `sandbox_unavailable` with `meta.reason: resume_sandbox_failed`. Quota, timeout, network,
-  permission and lost-stream failures are not counted, and one usable answer clears the count.
+  permission and lost-stream failures are not counted, nor is an `unknown` whose
+  `meta.provider_error` names the model or the account. One usable answer clears the count.
 
 `--fresh-session` always starts anew.
 

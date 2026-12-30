@@ -1506,16 +1506,18 @@ unreadable receipt, or another schema is refused, never rolled back blind.
 
 The fact store, the knowledge store and the browser-knowledge store serialise their
 read-modify-write through `utils/owned_lock.OwnedFileLock`. The lock file is created with
-`O_EXCL` and holds `{pid, token, at, identity}`. A lock is taken over only when its owner is provably
+`O_EXCL` and holds `{pid, token, at, identity, pid_space}`. A lock is taken over only when its owner is provably
 gone: the recorded pid is not running, it now runs a process with another start `identity`
 (a reused pid), or the file has no readable owner and is older than
 the TTL (default 30 s — a writer that crashed between create and write). A pid the OS will not
 let this process open (another Windows account) or cannot judge is not a proven death
-(`osutil.process_state`). A live or unjudgeable owner is
+(`osutil.process_state`). Neither is a pid issued in another `pid_space` (another container's PID
+namespace, or Windows seen from WSL) during the same boot. A live or unjudgeable owner is
 waited for up to the deadline (default: the TTL) and then reported as
 a `TimeoutError` that names the lock's path and the recorded pid; an old lock of a live
 process is never stolen. One case needs a hand: on Windows, a dead owner whose pid now belongs
-to a process that cannot be opened looks alive, so the file has to be deleted. Reclaim is serialised through an OS advisory lock on
+to a process that cannot be opened looks alive, so the file has to be deleted. The same holds for
+a lock left by a container that was removed while it held it. Reclaim is serialised through an OS advisory lock on
 `<lock>.reclaim`, and the owner is judged again inside it, so two writers that both saw the
 same dead pid cannot delete each other's fresh lock. Release removes the file only while it
 still carries the holder's token. `identity` is null on macOS and BSD, where only `ps` could

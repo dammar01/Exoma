@@ -119,6 +119,20 @@ from exoma.core.workspace.workspace_paths import (
 # a thread it cannot reopen ends as an unexplained exit or an answer with nothing in it.
 _THREAD_FAULTS = frozenset({"unknown", "empty_output", "invalid_evidence"})
 
+# An `unknown` failure the provider explained (`meta.provider_error`): the request was refused
+# for its model or its account, which a fresh thread would not change. A message about the
+# thread or its context still counts, and so does one that matches neither.
+_THREAD_CAUSE_RE = re.compile(r"\b(?:thread|session|conversation|rollout|context|tokens?)\b", re.IGNORECASE)
+_REQUEST_CAUSE_RE = re.compile(
+    r"\b(?:model|account|api[ _-]?key|log ?in|unauthori[sz]ed|authentication|billing|subscription)\b",
+    re.IGNORECASE,
+)
+
+
+def _refused_for_the_request(meta: dict) -> bool:
+    message = str(meta.get("provider_error") or "")
+    return bool(_REQUEST_CAUSE_RE.search(message)) and not _THREAD_CAUSE_RE.search(message)
+
 # One line per way fan-out can fail to happen. Each says what to DO about it, because
 # "no fan-out" alone left the reader unable to tell a repairable config wall from a
 # permanent limitation.
@@ -1085,7 +1099,9 @@ class Executor:
             correlation = None
             linked_correlations: list[str] = []
             session_fallback_links = False
-            if command == "plan":
+            # An interrupted plan opened no chain: the investigation it would have linked
+            # stays pending for the plan that replaces it.
+            if command == "plan" and not interrupted:
                 correlation = correlation_id_for(project_root, session_id, task)
                 linked_correlations = consume_investigation_correlations(project_root, session_id)
                 stamp_task_chain(
@@ -1787,8 +1803,9 @@ class Executor:
 
         No provider says "this thread is broken", so a thread that cannot be resumed would be
         offered again on every call. Only failures the thread itself may cause are counted:
-        quota, network, permission, a timeout or a lost stream would fail a fresh one as well,
-        and dropping the thread would only lose its context. The next call opens a new one.
+        quota, network, permission, a timeout, a lost stream or a refused model would fail a
+        fresh one as well, and dropping the thread would only lose its context. The next call
+        opens a new one.
         """
         meta = result.get("meta") or {}
         error_type = None if result.get("ok") else meta.get("error_type")
@@ -1798,6 +1815,8 @@ class Executor:
             if not self._reached_a_provider(self._last_call_meta or {}):
                 return
             if error_type not in _THREAD_FAULTS and meta.get("reason") != "resume_sandbox_failed":
+                return
+            if error_type == "unknown" and _refused_for_the_request(meta):
                 return
         try:
             record = getattr(session_manager, "record_thread_failure", record_thread_failure)
@@ -2638,9 +2657,11 @@ class Executor:
         # Only an answer that came back damaged costs the thread. Ground the run honestly
         # could not reach is still out of reach on a fresh one, and what it did read
         # would be lost. A damaged answer with no digest has no confidence to cap, so its
-        # missing value counts as low.
+        # missing value counts as low. A reply left partial because its continuation hit a
+        # quota, a timeout or the network says nothing about the thread either.
         final_conf = (result.get("digest") or {}).get("confidence")
-        degraded = (bool(damaged) and final_conf in (None, "low")) or (
+        cut_by_the_call = bool(failed_type) and failed_type not in _THREAD_FAULTS
+        degraded = (bool(damaged) and not cut_by_the_call and final_conf in (None, "low")) or (
             bool(readable_unreachable) and final_conf == "low"
         )
         degraded_reason = (
