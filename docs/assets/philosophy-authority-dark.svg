@@ -1,0 +1,77 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="500" viewBox="0 0 1200 500" role="img" aria-labelledby="t d">
+  <title id="t">Exoma conceptual responsibility and decision authority</title>
+  <desc id="d">Conceptual diagram showing how Human, Primary Agent, Exoma Runtime and Host Controls, Secondary Agent, and Observable Evidence Sources share responsibility and decision authority.</desc>
+  <!-- Dark green, square, solid: runtime. Young green, round, dashed: LLM. Amber: a limit. Text color: a person. -->
+  <defs>
+    <style>
+      .sans { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; }
+      .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace; }
+    </style>
+    <marker id="runtime" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto"><path d="M1 1 L8 5 L1 9" fill="none" stroke="#3DD68C" stroke-width="1.8"/></marker>
+    <marker id="llm" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto"><path d="M1 1 L8 5 L1 9" fill="none" stroke="#BDEE63" stroke-width="1.8"/></marker>
+    <marker id="text" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto"><path d="M1 1 L8 5 L1 9" fill="none" stroke="#ECEEED" stroke-width="1.8"/></marker>
+  </defs>
+
+  <rect width="1200" height="500" fill="#0E1512"/>
+  <text x="56" y="62" class="sans" font-size="30" font-weight="800" fill="#ECEEED">Who Owns Intent, Reasoning, Governance, and Facts</text>
+  <text x="56" y="92" class="sans" font-size="16" fill="#ADB5B2">Conceptual model</text>
+
+  <!-- Human -->
+  <rect x="56" y="124" width="218" height="168" fill="#ECEEED"/>
+  <text x="74" y="156" class="sans" font-size="15" font-weight="700" fill="#0E1512">Human</text>
+  <text x="74" y="188" class="sans" font-size="18" font-weight="700" fill="#0E1512">Intent &amp; authority</text>
+  <text x="74" y="218" class="sans" font-size="15" fill="#0E1512">Objectives &amp; constraints</text>
+  <text x="74" y="239" class="sans" font-size="15" fill="#0E1512">Execution approval (-y)</text>
+  <text x="74" y="260" class="sans" font-size="15" fill="#0E1512">Trade-off decisions</text>
+
+  <!-- Primary agent -->
+  <rect x="346" y="124" width="218" height="168" rx="24" fill="#121B17" stroke="#3D522A" stroke-width="8"/>
+  <rect x="346" y="124" width="218" height="168" rx="24" fill="none" stroke="#BDEE63" stroke-width="2.5" stroke-dasharray="8 6"/>
+  <text x="364" y="156" class="sans" font-size="15" font-weight="700" fill="#BDEE63">Primary agent</text>
+  <text x="364" y="188" class="sans" font-size="18" font-weight="700" fill="#ECEEED">Semantic reasoning</text>
+  <text x="364" y="218" class="sans" font-size="15" fill="#ADB5B2">Interprets evidence</text>
+  <text x="364" y="239" class="sans" font-size="15" fill="#ADB5B2">Evaluates alternatives</text>
+  <text x="364" y="260" class="sans" font-size="15" fill="#ADB5B2">Implements &amp; reviews</text>
+
+  <!-- Exoma runtime -->
+  <rect x="636" y="124" width="218" height="168" fill="#121B17" stroke="#3DD68C" stroke-width="2.5"/>
+  <text x="654" y="156" class="mono" font-size="15" font-weight="700" fill="#3DD68C">Exoma runtime</text>
+  <text x="654" y="188" class="sans" font-size="18" font-weight="700" fill="#ECEEED">Execution governance</text>
+  <text x="654" y="218" class="sans" font-size="15" fill="#ADB5B2">Contracts, scope &amp; locks</text>
+  <text x="654" y="239" class="sans" font-size="15" fill="#ADB5B2">Redaction &amp; provenance</text>
+  <text x="654" y="260" class="sans" font-size="15" fill="#ADB5B2">Tests &amp; browser player</text>
+
+  <!-- Secondary agent -->
+  <rect x="926" y="124" width="218" height="168" rx="24" fill="#121B17" stroke="#3D522A" stroke-width="8"/>
+  <rect x="926" y="124" width="218" height="168" rx="24" fill="none" stroke="#BDEE63" stroke-width="2.5" stroke-dasharray="8 6"/>
+  <text x="944" y="156" class="sans" font-size="15" font-weight="700" fill="#BDEE63">Secondary agent</text>
+  <text x="944" y="188" class="sans" font-size="18" font-weight="700" fill="#ECEEED">Delegated search</text>
+  <text x="944" y="218" class="sans" font-size="15" fill="#ADB5B2">Broad code inspection</text>
+  <text x="944" y="239" class="sans" font-size="15" fill="#ADB5B2">Returns evidence</text>
+  <text x="944" y="260" class="sans" font-size="15" font-weight="700" fill="#FFC53D">Candidates, not truth</text>
+  <path d="M280 180 L340 180" fill="none" stroke="#ECEEED" stroke-width="2.4" marker-end="url(#text)"/>
+  <text x="310" y="168" class="sans" font-size="14" font-weight="600" fill="#ADB5B2" text-anchor="middle">intent</text>
+  <path d="M340 226 Q310.0 233.0 280 226" fill="none" stroke="#BDEE63" stroke-width="2.4" stroke-dasharray="6 5" stroke-linecap="round" marker-end="url(#llm)"/>
+  <text x="310" y="254" class="sans" font-size="14" font-weight="600" fill="#ADB5B2" text-anchor="middle">plans</text>
+  <path d="M570 180 Q600.0 173.0 630 180" fill="none" stroke="#BDEE63" stroke-width="2.4" stroke-dasharray="6 5" stroke-linecap="round" marker-end="url(#llm)"/>
+  <text x="600" y="168" class="sans" font-size="14" font-weight="600" fill="#ADB5B2" text-anchor="middle">calls</text>
+  <path d="M630 226 L570 226" fill="none" stroke="#3DD68C" stroke-width="2.4" marker-end="url(#runtime)"/>
+  <text x="600" y="254" class="sans" font-size="14" font-weight="600" fill="#ADB5B2" text-anchor="middle">digests</text>
+  <path d="M860 180 L920 180" fill="none" stroke="#3DD68C" stroke-width="2.4" marker-end="url(#runtime)"/>
+  <text x="890" y="168" class="sans" font-size="14" font-weight="600" fill="#ADB5B2" text-anchor="middle">task</text>
+  <path d="M920 226 Q890.0 233.0 860 226" fill="none" stroke="#BDEE63" stroke-width="2.4" stroke-dasharray="6 5" stroke-linecap="round" marker-end="url(#llm)"/>
+  <text x="890" y="254" class="sans" font-size="14" font-weight="600" fill="#ADB5B2" text-anchor="middle">report</text>
+
+  <!-- Evidence sources -->
+  <path d="M455 300 Q462.0 327.0 455 354" fill="none" stroke="#BDEE63" stroke-width="2.4" stroke-dasharray="6 5" stroke-linecap="round" marker-end="url(#llm)"/>
+  <text x="439" y="333" class="sans" font-size="14" font-weight="600" fill="#ADB5B2" text-anchor="end">direct checks</text>
+  <path d="M745 300 L745 354" fill="none" stroke="#3DD68C" stroke-width="2.4" marker-end="url(#runtime)"/>
+  <text x="729" y="333" class="sans" font-size="14" font-weight="600" fill="#ADB5B2" text-anchor="end">tests · snapshots</text>
+  <path d="M1035 300 Q1042.0 327.0 1035 354" fill="none" stroke="#BDEE63" stroke-width="2.4" stroke-dasharray="6 5" stroke-linecap="round" marker-end="url(#llm)"/>
+  <text x="1019" y="333" class="sans" font-size="14" font-weight="600" fill="#ADB5B2" text-anchor="end">reads &amp; traces</text>
+  <rect x="56" y="362" width="1088" height="82" fill="#121B17" stroke="#28684A" stroke-width="1.5"/>
+  <text x="78" y="394" class="mono" font-size="16" font-weight="700" fill="#ECEEED">Observable evidence sources (authority for observed facts)</text>
+  <text x="78" y="423" class="sans" font-size="15" fill="#ADB5B2">Source code · Git state &amp; history · Test outputs · Browser execution artifacts · Project configuration</text>
+  <text x="56" y="472" class="sans" font-size="15" font-weight="700" fill="#FFC53D">Runtime enforcement ≠ semantic correctness</text>
+  <text x="1144" y="472" class="sans" font-size="14" fill="#ADB5B2" text-anchor="end">Every important claim should be traceable, reviewable, and backed by explicit evidence.</text>
+</svg>

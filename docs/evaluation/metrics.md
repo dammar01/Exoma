@@ -138,6 +138,126 @@ also separates observations, designed comparisons, and independent evaluation; b
 audit acceptance, implementation validation, and answers to research questions remain
 distinct.
 
+### Context, cost, time and evidence
+
+These figures were re-read on 2027-01-02 from the stored transcripts of the paired runs above.
+Invalid attempts were left out, and the token, main-agent cost and wall-time medians match the
+published ones. Values are medians of three runs, plain / Exoma, unless marked. Medians of parts
+do not always add up to the median of the whole.
+
+#### Working context
+
+An agent is stateful: what it can use at any moment is its active context. **Working context** is
+the context of the session's last call minus that of its first call, so the instructions each side
+starts with (24–25k plain, 42–50k with Exoma) are left out. **All calls** adds up input, cache
+and output over every Opus call, which reads the same context again each time.
+
+| Task | Working context | Peak context, range | All calls, Exoma ÷ plain | All calls without the starting context |
+| --- | --- | --- | --- | --- |
+| Long session, questions answered | 179k / 219k | 174–228k / 232–272k | 1.37 | 1.19 |
+| Long session, unanswered | 179k / 163k | 174–228k / 174–217k | 0.84 | 0.67 |
+| First multi-turn implementation | 45k / 69k | 101–114k / 135–164k | 1.64 | 1.25 |
+| Second multi-turn implementation | 88k / 93k | 106–113k / 132–156k | 1.68 | 1.29 |
+| Short request 1, a local bug | 60k / 91k | 69–94k / 126–156k | 2.15 | 1.82 |
+| Short request 2, across modules | 146k / 125k | 164–181k / 156–189k | 0.75 | 0.56 |
+| Short request 3, a small feature | 122k / 115k | 116–185k / 156–165k | 0.97 | 0.76 |
+| One-turn analyses | 63k / 45k, 72k / 33k | 83–116k / 78–91k | 0.90, 0.65 | 0.46, 0.21 |
+| One-turn edit plans | 26k / 36k, 36k / 40k | 46–62k / 72–89k | 2.41, 2.62 | 2.20, 1.58 |
+
+The starting instructions are still billed on every call, so the full ratio stays in the table. In
+the Exoma runs 88–98% of the tokens over all calls were cache reads, priced at 0.05 times fresh
+input, so token and cost ratios differ.
+
+#### Cost
+
+API-equivalent dollars, not a subscription bill. The second agent has its own context and its own
+model, so it is listed as an additional cost. You pay both: the last column is the published total.
+
+| Task | Main agent | Main agent, ratio | Second agent, additional | Total, ratio |
+| --- | --- | --- | --- | --- |
+| Long session, questions answered | 5.42 / 6.73 | 1.24 | 2.23 | 1.70 |
+| Long session, unanswered | 5.42 / 4.61 | 0.85 | 1.76 | 1.15 |
+| First multi-turn implementation | 2.98 / 4.57 | 1.53 | 1.47 | 2.03 |
+| Second multi-turn implementation | 2.12 / 2.86 | 1.35 | 0.67 | 1.63 |
+| Short request 1, a local bug | 1.47 / 2.86 | 1.95 | 0.58 | 2.30 |
+| Short request 2, across modules | 4.60 / 3.57 | 0.78 | 0.89 | 0.93 |
+| Short request 3, a small feature | 3.07 / 3.06 | 0.99 | 0.94 | 1.29 |
+| One-turn analyses | 0.89 / 0.85, 1.00 / 0.74 | 0.95, 0.74 | 0.82, 1.28 | 1.86, 1.91 |
+| One-turn edit plans | 0.42 / 0.81, 0.55 / 0.94 | 1.91, 1.71 | 0.33, 0.40 | 2.64, 2.31 |
+
+#### Time
+
+Minutes. The plain runs started the full test suite and waited for it. The Exoma runs did not:
+its instructions allow targeted tests only and leave the full suite to the user. **Wall time is
+therefore not a speed comparison.** Without test time, Exoma took longer at the median on every task,
+and much of its time went to waiting for the second agent and the runner.
+
+| Task | Wall time | Waiting for tests | Everything else | Of that, second agent and runner |
+| --- | --- | --- | --- | --- |
+| Long session, questions answered | 56.8 / 22.6 | 44.4 / 0 | 12.4 / 22.6 | 10.5 |
+| Long session, unanswered | 56.8 / 15.3 | 44.4 / 0 | 12.4 / 15.3 | 6.5 |
+| First multi-turn implementation | 42.6 / 14.0 | 36.5 / 0 | 6.9 / 13.9 | 5.5 |
+| Second multi-turn implementation | 24.2 / 7.3 | 18.9 / 0 | 5.3 / 7.3 | 2.9 |
+| Short request 1, a local bug | 34.4 / 11.2 | 30.1 / 0.1 | 4.3 / 11.1 | 6.0 |
+| Short request 2, across modules | 47.7 / 14.2 | 36.5 / 0 | 10.6 / 14.2 | 7.2 |
+| Short request 3, a small feature | 37.4 / 11.5 | 30.7 / 0 | 10.0 / 11.4 | 4.0 |
+
+Test time counts test and version-check commands and other background shell commands. The one-turn
+tasks ran no suite: 1.0–1.7 minutes plain, 2.5–4.2 with Exoma.
+
+Leaving the suite out had a price. In the first multi-turn implementation and in the answered long
+session, one of three Exoma runs failed a regression check (`registry`), which is part of that suite. No
+plain run failed one.
+
+#### What evidence replaces
+
+Thousands of characters of tool output. The second agent reads files in its own context and returns
+evidence; the main agent holds the evidence instead of the files.
+
+| Task | Code the main agent read | Evidence it received | Workflow files and commands | Read by the second agent |
+| --- | --- | --- | --- | --- |
+| Long session, questions answered | 212k / 69k | 135k | 71k | 541k |
+| Long session, unanswered | 212k / 45k | 137k | 49k | 467k |
+| First multi-turn implementation | 193k / 73k | 122k | 79k | 349k |
+| Second multi-turn implementation | 120k / 35k | 70k | 46k | 123k |
+| Short request 1, a local bug | 71k / 19k | 66k | 45k | 120k |
+| Short request 2, across modules | 202k / 55k | 89k | 50k | 167k |
+| Short request 3, a small feature | 163k / 41k | 64k | 48k | 271k |
+| One-turn analysis 1 | 138k / 24k | 61k | 3k | 259k |
+| One-turn analysis 2 | 165k / 5k | 64k | 3k | 438k |
+| One-turn edit plan 1 | 56k / 10k | 32k | 9k | 88k |
+| One-turn edit plan 2 | 86k / 21k | 41k | 9k | 83k |
+
+- **The main agent read less code in every task.** Evidence was smaller than what the second agent
+  read to produce it.
+- **It pays off when the reading is broad.** In the second analysis, 438k characters read outside
+  became 64k inside, and working context fell from 72k to 33k tokens.
+- **It does not when the task is small.** For the local bug, evidence and workflow output were larger
+  than the code they replaced. The same happened in the long
+  session and in both multi-turn implementations.
+
+Commands are sorted by pattern, so the split is approximate. Whether evidence kept from earlier
+turns saves work on a follow-up was not measured.
+
+#### Real sessions
+
+**Real sessions are larger than most of these tests.** `tools/maintain/measure_context_size.py`
+read one maintainer's sessions with Exoma from 2026-11-30 to 2027-01-01, without work on Exoma
+itself or agent-workflow: 340 sessions in 17 project folders, over several Exoma versions.
+
+| Measure | Value |
+| --- | --- |
+| Peak context, median (middle half) | 261k (149–382k) |
+| Peak under 100k / 100–300k / over 300k | 15.0% / 44.4% / 40.6% of sessions |
+| Model calls per session, median | 68 |
+| Main-model tokens that were cache reads | 98.0% |
+| Main-model tokens spent in calls at 100k or more | 95.4% |
+
+There is no comparison group, so these figures show session size and not what Exoma added or
+saved. They come from different sessions than the cohort of 328 above. The long session is the
+paired test closest to this use. No paired test **started** at 100–300k, none went past 300k, and
+all used Exoma 1.4.0, so the ratio for such work on a current version is unknown.
+
 ## Running the tools
 
 Run the tools from the clone. Each reads the inputs and prints one JSON object.
@@ -153,6 +273,9 @@ python tools/maintain/measure_task_outcomes.py --projects-root <folder> --labels
 
 # The same, also written to a file that may be shared (refused if it would carry a path or a project name)
 python tools/maintain/measure_real_use.py --projects-root <folder> --version 3.8.0 --export real-use.json
+
+# Main-agent context size over every session with an Exoma banner; takes no project root or version
+python tools/maintain/measure_context_size.py --until 2027-01-01
 
 # Fact retrieval replayed over archived calls, one-token against weighted (replay.*)
 python tools/maintain/replay_facts.py --projects-root <folder>

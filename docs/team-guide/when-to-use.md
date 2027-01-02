@@ -35,7 +35,7 @@ every developer or every edit. It adds the most value when:
 | Benefit | Cost |
 | --- | --- |
 | Broader awareness of the repository before code is written | Additional latency: a delegated call takes from under a minute to several minutes |
-| Exploration happens outside your main conversation, so its context stays focused | Additional provider calls and compute |
+| Exploration happens outside your main conversation, so the files it reads stay out of your context. The context itself is not always smaller | Additional provider calls and compute, and often [a higher main-agent cost as well](../evaluation/metrics.md#context-cost-time-and-evidence) |
 | Findings come back as evidence with `file:line` anchors you can check | One more layer that can fail (see [troubleshooting](troubleshooting.md)) |
 | Structured planning: risks, open questions, and options before implementation | More steps than a direct request |
 
@@ -56,17 +56,25 @@ cannot, start with the workflow.
 Small paired runs compared plain Claude Code with Claude Code plus Exoma on Exoma's own
 repository, three runs per case:
 
-- **Analysis questions:** fewer primary-model tokens with Exoma, but a higher total cost once the
-  second agent is counted.
-- **Well-scoped edit plans that one prompt can finish:** more tokens, more cost and more waiting
+- **Analysis questions:** the main agent held less context and cost slightly less. The second
+  agent's additional cost made the total higher.
+- **Well-scoped edit plans that one prompt can finish:** more context, more cost and more waiting
   with Exoma, and blind quality scores within one point of each other. Go direct.
-- **Multi-turn implementation:** Exoma finished in about a third of the wall time, at a higher
-  cost. Both sides passed every acceptance check.
+- **Multi-turn implementation:** a higher cost for the main agent, before the second agent is added.
+  Both sides passed every acceptance check.
 - **A staged session (analyse, plan, approve, verify, extend):** answer Exoma's clarifying
-  questions. Unanswered, only one of three runs was accepted; answered, all three were, faster
-  than plain Claude Code and at a higher cost.
-- **Short requests:** mixed token and cost results. Exoma finished in about a third of the time
-  and added fewer lines.
+  questions. Unanswered, only one of three runs was accepted; answered, all three were, at a
+  higher cost.
+- **Short requests:** less working context on the cross-module fix and the small feature, more on
+  the local bug. Exoma added fewer lines.
+
+Wall time was shorter with Exoma in the longer runs, but that is not a speed gain. The runs without
+it waited for the full test suite, and Exoma leaves that suite to you. Without test time, Exoma took
+longer. Run the full suite yourself before you release.
+
+Evidence replaces files in the main agent's context. That pays off when a task needs broad reading,
+and costs more than it saves on a small, local change. See
+[Context, cost, time and evidence](../evaluation/metrics.md#context-cost-time-and-evidence).
 
 One repository and few runs, so treat these as hints. Figures and limits:
 [Evaluation & metrics](../evaluation/metrics.md#companion-evidence-in-agent-workflow).

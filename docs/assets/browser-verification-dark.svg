@@ -1,0 +1,70 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="560" viewBox="0 0 1200 560" role="img" aria-labelledby="t d">
+  <title id="t">Exoma browser verification and bounded browser experience pipeline</title>
+  <desc id="d">Implementation diagram of /.verify-browser verified against core/evidence/e2e/runner.py, classify.py, and knowledge.py: preflight and request validation, Stage 1 draft by secondary agent using origin-scoped browser knowledge hints, Stage 2 supervised Playwright player with origin and write guards, Stage 3 review and normalization into canonical verification with four failure origins (app, harness, scenario, unknown). Notes that auto phase runs all three stages under one lock, standalone draft stops after Stage 1, and an incomplete browser verdict skips Stage 3 review.</desc>
+  <!-- Dark green, square, solid: runtime. Young green, round, dashed: LLM. Amber: a limit. Text color: a person. -->
+  <defs>
+    <style>
+      .sans { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; }
+      .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace; }
+    </style>
+    <marker id="runtime" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto"><path d="M1 1 L8 5 L1 9" fill="none" stroke="#3DD68C" stroke-width="1.8"/></marker>
+    <marker id="llm" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto"><path d="M1 1 L8 5 L1 9" fill="none" stroke="#BDEE63" stroke-width="1.8"/></marker>
+  </defs>
+
+  <rect width="1200" height="560" fill="#0E1512"/>
+  <text x="56" y="62" class="sans" font-size="30" font-weight="800" fill="#ECEEED">Three-Stage E2E Pipeline &amp; Bounded Browser Experience</text>
+  <text x="56" y="92" class="sans" font-size="16" fill="#ADB5B2">Browser verification (verify-browser), as implemented</text>
+
+  <!-- Preflight & request -->
+  <rect x="56" y="124" width="248" height="190" fill="#121B17" stroke="#3DD68C" stroke-width="2.5"/>
+  <text x="74" y="158" class="mono" font-size="15" font-weight="700" fill="#3DD68C">Preflight &amp; request</text>
+  <text x="74" y="192" class="sans" font-size="19" font-weight="700" fill="#ECEEED">Policy &amp; phase gate</text>
+  <text x="74" y="222" class="sans" font-size="15" fill="#ADB5B2">Pinned config.json e2e policy</text>
+  <text x="74" y="243" class="sans" font-size="15" fill="#ADB5B2">Phases: auto | draft | run</text>
+  <text x="74" y="264" class="sans" font-size="15" fill="#ADB5B2">auto holds one lock across</text>
+  <text x="74" y="285" class="sans" font-size="15" fill="#ADB5B2">all three stages</text>
+  <path d="M307 218 L332 218" fill="none" stroke="#3DD68C" stroke-width="2.4" marker-end="url(#runtime)"/>
+
+  <!-- Stage 1 · Draft -->
+  <rect x="336" y="124" width="248" height="190" rx="24" fill="#121B17" stroke="#3D522A" stroke-width="8"/>
+  <rect x="336" y="124" width="248" height="190" rx="24" fill="none" stroke="#BDEE63" stroke-width="2.5" stroke-dasharray="8 6"/>
+  <text x="354" y="158" class="sans" font-size="15" font-weight="700" fill="#BDEE63">Stage 1 · Draft</text>
+  <text x="354" y="192" class="sans" font-size="19" font-weight="700" fill="#ECEEED">Secondary agent spec</text>
+  <text x="354" y="222" class="sans" font-size="15" fill="#ADB5B2">Drafts [E2E SPEC] from code</text>
+  <text x="354" y="243" class="sans" font-size="15" fill="#ADB5B2">Reads e2e-knowledge hints</text>
+  <text x="354" y="264" class="sans" font-size="15" fill="#ADB5B2">Validated before browser</text>
+  <text x="354" y="285" class="sans" font-size="15" fill="#ADB5B2">Draft phase stops here</text>
+  <path d="M587 218 Q599.5 215.0 612 218" fill="none" stroke="#BDEE63" stroke-width="2.4" stroke-dasharray="6 5" stroke-linecap="round" marker-end="url(#llm)"/>
+
+  <!-- Stage 2 · Play -->
+  <rect x="616" y="124" width="248" height="190" fill="#121B17" stroke="#3DD68C" stroke-width="2.5"/>
+  <text x="634" y="158" class="mono" font-size="15" font-weight="700" fill="#3DD68C">Stage 2 · Play</text>
+  <text x="634" y="192" class="sans" font-size="19" font-weight="700" fill="#ECEEED">Supervised player</text>
+  <text x="634" y="222" class="sans" font-size="15" fill="#ADB5B2">Runtime Playwright child</text>
+  <text x="634" y="243" class="sans" font-size="15" fill="#ADB5B2">Origin/write/read-only guards</text>
+  <text x="634" y="264" class="sans" font-size="15" fill="#ADB5B2">Redacts secrets &amp; endpoints</text>
+  <text x="634" y="285" class="sans" font-size="15" fill="#ADB5B2">Bounded env retry (no writes)</text>
+  <path d="M867 218 L892 218" fill="none" stroke="#3DD68C" stroke-width="2.4" marker-end="url(#runtime)"/>
+
+  <!-- Stage 3 · Review -->
+  <rect x="896" y="124" width="248" height="190" fill="#121B17" stroke="#3DD68C" stroke-width="2.5"/>
+  <rect x="910" y="138" width="142" height="28" rx="14" fill="none" stroke="#BDEE63" stroke-width="2" stroke-dasharray="6 5"/>
+  <text x="981.0" y="157" class="sans" font-size="14" font-weight="700" fill="#BDEE63" text-anchor="middle">Stage 3 · Review</text>
+  <text x="914" y="192" class="sans" font-size="19" font-weight="700" fill="#ECEEED">Classify &amp; normalize</text>
+  <text x="914" y="222" class="sans" font-size="15" fill="#ADB5B2">4 origins: app | harness |</text>
+  <text x="914" y="243" class="sans" font-size="15" fill="#ADB5B2">scenario | unknown</text>
+  <text x="914" y="264" class="sans" font-size="15" fill="#ADB5B2">Canonical [VERIFICATION]</text>
+  <text x="914" y="285" class="sans" font-size="15" fill="#ADB5B2">Skipped if Stage 2 incomplete</text>
+
+  <!-- Browser experience store -->
+  <path d="M740 322 L740 386" fill="none" stroke="#3DD68C" stroke-width="2.4" marker-end="url(#runtime)"/>
+  <text x="754" y="360" class="sans" font-size="14" font-weight="600" fill="#ADB5B2">clean 1st-attempt proof / failure hints</text>
+  <path d="M460 386 L460 322" fill="none" stroke="#3DD68C" stroke-width="2.4" marker-end="url(#runtime)"/>
+  <text x="446" y="360" class="sans" font-size="14" font-weight="600" fill="#ADB5B2" text-anchor="end">origin-scoped sidecar hints</text>
+  <rect x="56" y="394" width="1088" height="110" fill="#121B17" stroke="#28684A" stroke-width="1.5"/>
+  <text x="78" y="425" class="mono" font-size="16" font-weight="700" fill="#ECEEED">Bounded browser experience  ·  .workflow/data/e2e-knowledge.jsonl</text>
+  <text x="78" y="454" class="sans" font-size="15" fill="#ECEEED">Records: auth.login · auth.logout · navigation · page_ready · selector · failure_hint · repeat_failure</text>
+  <text x="78" y="482" class="sans" font-size="15" fill="#ADB5B2">Placeholders only (no credentials) · 2 consecutive fails retire · source anchors rechecked &amp; pruned · 3 passes + anchor → /.promote candidate</text>
+  <text x="56" y="532" class="sans" font-size="15" font-weight="700" fill="#FFC53D">Origin-scoped browser experience ≠ general-purpose memory</text>
+  <text x="1144" y="532" class="sans" font-size="14" fill="#ADB5B2" text-anchor="end">Source: core/evidence/e2e/{runner,classify,knowledge}.py</text>
+</svg>

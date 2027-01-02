@@ -6,7 +6,10 @@ How Exoma currently works, verified against the source tree and test suite.
 - **Authoritative keys, flags, and contracts:** [docs/reference.md](../reference.md) and
   [docs/runtime-contracts.md](../runtime-contracts.md).
 
-![Exoma architecture: the developer briefs the primary agent, which delegates to the Exoma runtime; the runtime sends a bounded task to the second agent, checks the returned evidence, and stores it in .workflow/data/](../assets/architecture.svg)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../assets/architecture-dark.svg">
+  <img src="../assets/architecture.svg" alt="Exoma architecture: the developer briefs the primary agent, which delegates to the Exoma runtime; the runtime sends a bounded task to the second agent, checks the returned evidence, and stores it in .workflow/data/">
+</picture>
 
 Diagrams below are explicitly labeled **`[Implementation]`** (verified against current code).
 
@@ -147,7 +150,10 @@ Code changes stay with the primary agent, governed by a deterministic execution 
 (`core/evidence/verify_tests.py`).
 
 <p align="center">
-<img src="../assets/execution-governance.svg" alt="Implementation diagram of execution governance and verification: plan-record validates proceed and snapshots base_tree; execute-begin requires a proceed plan and single-use -y token and opens the scope gate; Primary Agent edits with host hooks guarding supported file-write tools (enforcement varies by host; shell writes are not blocked by hooks); execute-end snapshots end_tree, flags outside_scope including shell edits, and closes with status implemented and verification not_run; verify-prepare and delegated verify combine review, allowlisted runtime tests, and fingerprinted reuse into a derived pass, fail, or incomplete verdict." width="900">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../assets/execution-governance-dark.svg">
+  <img src="../assets/execution-governance.svg" alt="Implementation diagram of execution governance and verification: plan-record validates proceed and snapshots base_tree; execute-begin requires a proceed plan and single-use -y token and opens the scope gate; Primary Agent edits with host hooks guarding supported file-write tools (enforcement varies by host; shell writes are not blocked by hooks); execute-end snapshots end_tree, flags outside_scope including shell edits, and closes with status implemented and verification not_run; verify-prepare and delegated verify combine review, allowlisted runtime tests, and fingerprinted reuse into a derived pass, fail, or incomplete verdict." width="900">
+</picture>
 </p>
 <sub><strong>[Implementation]</strong> Verified against <code>core/runtime/execution.py</code> and <code>core/evidence/verify_tests.py</code>.</sub>
 
@@ -185,7 +191,10 @@ under one runtime lock; a standalone `draft` phase stops after Stage 1 before la
 browser, and an incomplete Stage 2 browser run skips Stage 3 delegated review:
 
 <p align="center">
-<img src="../assets/browser-verification.svg" alt="Implementation diagram of /.verify-browser: Preflight and request gate checks pinned e2e config; Stage 1 secondary agent drafts E2E SPEC using origin-scoped browser knowledge hints (standalone draft phase stops here); Stage 2 supervised Playwright player runs with origin, write, and read-only guards plus redaction; Stage 3 classifies four failure origins (app, harness, scenario, unknown) and normalizes canonical verification (skipped when Stage 2 is incomplete); Bounded Browser Experience (.workflow/data/e2e-knowledge.jsonl) records clean first-attempt proof and failure hints with placeholders only." width="900">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../assets/browser-verification-dark.svg">
+  <img src="../assets/browser-verification.svg" alt="Implementation diagram of /.verify-browser: Preflight and request gate checks pinned e2e config; Stage 1 secondary agent drafts E2E SPEC using origin-scoped browser knowledge hints (standalone draft phase stops here); Stage 2 supervised Playwright player runs with origin, write, and read-only guards plus redaction; Stage 3 classifies four failure origins (app, harness, scenario, unknown) and normalizes canonical verification (skipped when Stage 2 is incomplete); Bounded Browser Experience (.workflow/data/e2e-knowledge.jsonl) records clean first-attempt proof and failure hints with placeholders only." width="900">
+</picture>
 </p>
 <sub><strong>[Implementation]</strong> Verified against <code>core/evidence/e2e/{runner,classify,knowledge}.py</code>.</sub>
 

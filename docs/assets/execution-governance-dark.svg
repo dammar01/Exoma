@@ -1,0 +1,80 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="500" viewBox="0 0 1200 500" role="img" aria-labelledby="t d">
+  <title id="t">Exoma execution governance and verification lifecycle</title>
+  <desc id="d">Implementation diagram of Exoma execution governance and verification verified against core/runtime/execution.py and core/evidence/verify_tests.py: plan-record, execute-begin, primary agent edits with host-dependent file-write hooks, execute-end with Git tree snapshots detecting out-of-scope edits including shell writes, verify-prepare and delegated verify with allowlisted runtime tests and fingerprinted reuse, and derived verdict.</desc>
+  <!-- Dark green, square, solid: runtime. Young green, round, dashed: LLM. Amber: a limit. Text color: a person. -->
+  <defs>
+    <style>
+      .sans { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; }
+      .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace; }
+    </style>
+    <marker id="runtime" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto"><path d="M1 1 L8 5 L1 9" fill="none" stroke="#3DD68C" stroke-width="1.8"/></marker>
+    <marker id="llm" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto"><path d="M1 1 L8 5 L1 9" fill="none" stroke="#BDEE63" stroke-width="1.8"/></marker>
+  </defs>
+
+  <rect width="1200" height="500" fill="#0E1512"/>
+  <text x="56" y="62" class="sans" font-size="30" font-weight="800" fill="#ECEEED">Planned → Implemented → Verified Lifecycle</text>
+  <text x="56" y="92" class="sans" font-size="16" fill="#ADB5B2">Execution governance and verification, as implemented</text>
+
+  <!-- 1 Plan -->
+  <rect x="56" y="124" width="200" height="206" fill="#121B17" stroke="#3DD68C" stroke-width="2.5"/>
+  <text x="72" y="158" class="mono" font-size="15" font-weight="700" fill="#3DD68C">1 Plan</text>
+  <text x="72" y="190" class="mono" font-size="18" font-weight="700" fill="#ECEEED">plan-record</text>
+  <text x="72" y="218" class="sans" font-size="15" fill="#ADB5B2">Validates proceed</text>
+  <text x="72" y="239" class="sans" font-size="15" fill="#ADB5B2">Checks files + options</text>
+  <text x="72" y="260" class="sans" font-size="15" fill="#ADB5B2">Snapshots base_tree</text>
+  <path d="M72 282H240" stroke="#28684A" stroke-width="1.5"/>
+  <text x="72" y="309" class="sans" font-size="15" font-weight="700" fill="#ECEEED">status: planned</text>
+
+  <!-- 2 Approve -->
+  <rect x="278" y="124" width="200" height="206" fill="#121B17" stroke="#3DD68C" stroke-width="2.5"/>
+  <text x="294" y="158" class="mono" font-size="15" font-weight="700" fill="#3DD68C">2 Approve</text>
+  <text x="294" y="190" class="mono" font-size="18" font-weight="700" fill="#ECEEED">execute-begin</text>
+  <text x="294" y="218" class="sans" font-size="15" fill="#ADB5B2">Needs proceed plan</text>
+  <text x="294" y="239" class="sans" font-size="15" fill="#ADB5B2">Single-use -y token</text>
+  <text x="294" y="260" class="sans" font-size="15" fill="#ADB5B2">Snapshots begin_tree</text>
+  <path d="M294 282H462" stroke="#28684A" stroke-width="1.5"/>
+  <text x="294" y="309" class="sans" font-size="15" font-weight="700" fill="#ECEEED">opens scope gate</text>
+
+  <!-- 3 Implement -->
+  <rect x="500" y="124" width="200" height="206" rx="24" fill="#121B17" stroke="#3D522A" stroke-width="8"/>
+  <rect x="500" y="124" width="200" height="206" rx="24" fill="none" stroke="#BDEE63" stroke-width="2.5" stroke-dasharray="8 6"/>
+  <text x="516" y="158" class="sans" font-size="15" font-weight="700" fill="#BDEE63">3 Implement</text>
+  <text x="516" y="190" class="sans" font-size="18" font-weight="700" fill="#ECEEED">Primary edits</text>
+  <text x="516" y="218" class="sans" font-size="15" fill="#ADB5B2">Hooks guard supported</text>
+  <text x="516" y="239" class="sans" font-size="15" fill="#ADB5B2">file-write tools. Varies</text>
+  <text x="516" y="260" class="sans" font-size="15" fill="#ADB5B2">by host; shell not blocked</text>
+  <path d="M516 282H684" stroke="#28684A" stroke-width="1.5"/>
+  <text x="516" y="309" class="sans" font-size="15" font-weight="700" fill="#ECEEED">agent owns the code</text>
+
+  <!-- 4 Close -->
+  <rect x="722" y="124" width="200" height="206" fill="#121B17" stroke="#3DD68C" stroke-width="2.5"/>
+  <text x="738" y="158" class="mono" font-size="15" font-weight="700" fill="#3DD68C">4 Close</text>
+  <text x="738" y="190" class="mono" font-size="18" font-weight="700" fill="#ECEEED">execute-end</text>
+  <text x="738" y="218" class="sans" font-size="15" fill="#ADB5B2">Snapshots end_tree</text>
+  <text x="738" y="239" class="sans" font-size="15" fill="#ADB5B2">Flags outside_scope</text>
+  <text x="738" y="260" class="sans" font-size="15" fill="#ADB5B2">(incl. shell edits)</text>
+  <path d="M738 282H906" stroke="#28684A" stroke-width="1.5"/>
+  <text x="738" y="309" class="sans" font-size="15" font-weight="700" fill="#ECEEED">implemented · not_run</text>
+
+  <!-- 5 Verify -->
+  <rect x="944" y="124" width="200" height="206" fill="#121B17" stroke="#3DD68C" stroke-width="2.5"/>
+  <rect x="958" y="138" width="112" height="28" rx="14" fill="none" stroke="#BDEE63" stroke-width="2" stroke-dasharray="6 5"/>
+  <text x="1014.0" y="157" class="sans" font-size="14" font-weight="700" fill="#BDEE63" text-anchor="middle">5 Verify</text>
+  <text x="960" y="190" class="mono" font-size="18" font-weight="700" fill="#ECEEED">/.verify verdict</text>
+  <text x="960" y="218" class="sans" font-size="15" fill="#ADB5B2">verify-prepare + review</text>
+  <text x="960" y="239" class="sans" font-size="15" fill="#ADB5B2">Allowlisted tests</text>
+  <text x="960" y="260" class="sans" font-size="15" fill="#ADB5B2">Reuse via fingerprint</text>
+  <path d="M960 282H1128" stroke="#28684A" stroke-width="1.5"/>
+  <text x="960" y="309" class="sans" font-size="15" font-weight="700" fill="#ECEEED">pass | fail | incomplete</text>
+  <path d="M258 228 L276 228" fill="none" stroke="#3DD68C" stroke-width="2.4" marker-end="url(#runtime)"/>
+  <path d="M480 228 L498 228" fill="none" stroke="#3DD68C" stroke-width="2.4" marker-end="url(#runtime)"/>
+  <path d="M702 228 Q711.0 226.0 720 228" fill="none" stroke="#BDEE63" stroke-width="2.4" stroke-dasharray="6 5" stroke-linecap="round" marker-end="url(#llm)"/>
+  <path d="M924 228 L942 228" fill="none" stroke="#3DD68C" stroke-width="2.4" marker-end="url(#runtime)"/>
+
+  <!-- Boundary note -->
+  <rect x="56" y="354" width="1088" height="80" fill="#121B17" stroke="#FFC53D" stroke-width="2"/>
+  <text x="76" y="387" class="sans" font-size="15" fill="#ECEEED"><tspan font-weight="700" fill="#FFC53D">Boundary note:</tspan> Host write-scope hooks cover supported file-write tools only (enforcement varies by host).</text>
+  <text x="76" y="413" class="sans" font-size="15" fill="#ECEEED">Shell/script writes are detected via Git tree snapshots when Git is available; unavailable snapshots report unknown (<tspan class="mono">null</tspan>).</text>
+  <text x="56" y="472" class="sans" font-size="15" font-weight="700" fill="#FFC53D">Planned ≠ implemented ≠ verified</text>
+  <text x="1144" y="472" class="sans" font-size="14" fill="#ADB5B2" text-anchor="end">Source: core/runtime/execution.py · core/evidence/verify_tests.py</text>
+</svg>

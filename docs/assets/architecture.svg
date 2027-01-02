@@ -1,101 +1,81 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="712" viewBox="0 0 1200 712" role="img" aria-labelledby="t d">
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="790" viewBox="0 0 1200 790" role="img" aria-labelledby="t d">
   <title id="t">Exoma architecture</title>
   <desc id="d">The developer briefs the primary agent (Claude Code, Agy, Codex, or OpenCode) with an objective and constraints and receives the plan, verdict, and questions back. The primary agent delegates to the Exoma runtime, which handles job, session, and lock, routing, context, and prompt, then sends a bounded task to the secondary agent. The secondary agent reads, searches, and traces the repository and returns candidate evidence; its intended role is read-only, and enforcement varies by provider. The runtime redacts it, checks the contract, shapes a digest with file:line anchors for the primary agent, and reads and writes sessions, facts, evidence index, browser knowledge, usage, audit, and session logs in .workflow/data/ with source anchors and hashes. Evidence candidates are not ground truth.</desc>
+  <!-- Dark green, square, solid: runtime. Young green, round, dashed: LLM. Amber: a limit. Text color: a person. -->
   <defs>
     <style>
       .sans { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; }
       .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace; }
-      .flow { stroke: #4F6970; stroke-width: 2.4; fill: none; }
-      .lbl { font-size: 12px; font-weight: 700; fill: #3F5A60; }
     </style>
-    <marker id="a" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
-      <path d="M1 1 L8 5 L1 9" fill="none" stroke="#4F6970" stroke-width="1.8"/>
-    </marker>
+    <marker id="runtime" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto"><path d="M1 1 L8 5 L1 9" fill="none" stroke="#218358" stroke-width="1.8"/></marker>
+    <marker id="llm" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto"><path d="M1 1 L8 5 L1 9" fill="none" stroke="#5C7C2F" stroke-width="1.8"/></marker>
+    <marker id="text" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto"><path d="M1 1 L8 5 L1 9" fill="none" stroke="#193B2D" stroke-width="1.8"/></marker>
   </defs>
 
-  <rect width="1200" height="712" fill="#F5F1EA"/>
-  <g fill="none" stroke="#B9C2BF" stroke-width="1.5">
-    <path d="M28 54 V32 H52"/><path d="M1148 32 H1172 V54"/>
-    <path d="M28 684 V706 H52"/><path d="M1148 706 H1172 V684"/>
-  </g>
+  <rect width="1200" height="790" fill="#E6F6EB"/>
+  <text x="56" y="62" class="sans" font-size="30" font-weight="800" fill="#193B2D">Exoma architecture</text>
+  <text x="56" y="92" class="sans" font-size="16" fill="#5F6563">How Exoma works with the coding agent you already use</text>
 
-  <!-- header -->
-  <text x="56" y="56" class="mono" font-size="13" font-weight="700" letter-spacing="1.5" fill="#3F6F73">ENGINEERING MAP / EXOMA RUNTIME</text>
-  <text x="54" y="108" class="sans" font-size="46" font-weight="800" fill="#1F3A44">Exoma</text>
-  <text x="56" y="136" class="sans" font-size="17" fill="#5B6B70">How Exoma works with the coding agent you already use</text>
-  <rect x="902" y="66" width="242" height="30" rx="15" fill="#E6ECEA"/>
-  <text x="1023" y="86" class="mono" font-size="12" font-weight="700" fill="#2F4F55" text-anchor="middle">DELEGATE → EVIDENCE → DECIDE</text>
-  <line x1="56" y1="156" x2="1144" y2="156" stroke="#C9CFCB" stroke-width="1.5"/>
+  <!-- Developer and primary agent -->
+  <rect x="56" y="122" width="270" height="122" fill="#193B2D"/>
+  <text x="76" y="152" class="sans" font-size="15" font-weight="600" fill="#FFFFFF">Developer</text>
+  <text x="76" y="182" class="sans" font-size="19" font-weight="700" fill="#FFFFFF">Objective + constraints</text>
+  <text x="76" y="214" class="sans" font-size="14" fill="#FFFFFF">Receives plan · verdict · questions</text>
+  <rect x="424" y="122" width="402" height="122" rx="24" fill="#FFFFFF" stroke="#BDEE63" stroke-width="8"/>
+  <rect x="424" y="122" width="402" height="122" rx="24" fill="none" stroke="#5C7C2F" stroke-width="2.5" stroke-dasharray="8 6"/>
+  <text x="448" y="152" class="sans" font-size="15" font-weight="700" fill="#5C7C2F">Primary agent</text>
+  <text x="448" y="182" class="sans" font-size="19" font-weight="800" fill="#193B2D">Claude Code · Agy · Codex · OpenCode</text>
+  <text x="448" y="214" class="sans" font-size="15" fill="#5F6563">Reasons · writes code · makes final decision</text>
+  <path d="M334 164 L414 164" fill="none" stroke="#193B2D" stroke-width="2.4" marker-end="url(#text)"/>
+  <text x="375" y="153" class="sans" font-size="14" font-weight="600" fill="#5F6563" text-anchor="middle">brief</text>
+  <path d="M414 204 Q374.0 211.0 334 204" fill="none" stroke="#5C7C2F" stroke-width="2.4" stroke-dasharray="6 5" stroke-linecap="round" marker-end="url(#llm)"/>
+  <text x="375" y="230" class="sans" font-size="14" font-weight="600" fill="#5F6563" text-anchor="middle">feedback</text>
+  <path d="M530 252 Q537.0 288.0 530 324" fill="none" stroke="#5C7C2F" stroke-width="2.4" stroke-dasharray="6 5" stroke-linecap="round" marker-end="url(#llm)"/>
+  <text x="514" y="292" class="sans" font-size="14" font-weight="600" fill="#5F6563" text-anchor="end">delegate</text>
+  <path d="M690 324 L690 252" fill="none" stroke="#218358" stroke-width="2.4" marker-end="url(#runtime)"/>
+  <text x="704" y="292" class="sans" font-size="14" font-weight="600" fill="#5F6563">digest + file:line</text>
 
-  <!-- developer -->
-  <rect x="56" y="180" width="287" height="112" rx="8" fill="#FCFAF5" stroke="#C3CAC6" stroke-width="1.5"/>
-  <text x="75" y="206" class="mono" font-size="12" font-weight="700" fill="#4F6970">DEVELOPER</text>
-  <text x="75" y="234" class="sans" font-size="18" font-weight="700" fill="#1F3A44">Objective + constraints</text>
-  <text x="75" y="264" class="sans" font-size="12.5" fill="#5B6B70">Receives plan · verdict · questions</text>
+  <!-- Runtime; its right edge is the evidence boundary -->
+  <rect x="56" y="332" width="770" height="236" fill="#FFFFFF" stroke="#218358" stroke-width="2.5"/>
+  <rect x="820" y="318" width="10" height="264" fill="#218358"/>
+  <text x="80" y="366" class="mono" font-size="19" font-weight="700" fill="#218358">Exoma runtime / control plane</text>
+  <text x="80" y="392" class="sans" font-size="15" fill="#5F6563">Deterministic control · Python standard library</text>
+  <rect x="80" y="412" width="340" height="132" fill="#D6F1DF"/>
+  <text x="98" y="440" class="mono" font-size="15" font-weight="700" fill="#193B2D">Task &amp; policy</text>
+  <text x="98" y="470" class="sans" font-size="18" font-weight="700" fill="#193B2D">Job · session · lock</text>
+  <text x="98" y="496" class="sans" font-size="15" fill="#5F6563">Route · context · prompt</text>
+  <text x="98" y="522" class="sans" font-size="15" fill="#5F6563">Delegates bounded investigation</text>
+  <rect x="438" y="412" width="364" height="132" fill="#D6F1DF"/>
+  <text x="456" y="440" class="mono" font-size="15" font-weight="700" fill="#193B2D">Evidence gate &amp; return</text>
+  <text x="456" y="470" class="sans" font-size="18" font-weight="700" fill="#193B2D">Redact · check contract · shape</text>
+  <text x="456" y="496" class="sans" font-size="15" fill="#5F6563">Digest · file:line anchors</text>
+  <text x="456" y="522" class="sans" font-size="15" fill="#5F6563">Persist provenance · return result</text>
+  <text x="846" y="314" class="mono" font-size="15" font-weight="700" fill="#193B2D">Evidence boundary</text>
 
-  <!-- primary agent (widened to 481px, right-aligned with runtime box at x=912) -->
-  <rect x="431" y="180" width="481" height="112" rx="8" fill="#E7EFEE" stroke="#4F6F73" stroke-width="2"/>
-  <text x="452" y="206" class="mono" font-size="12" font-weight="700" fill="#3F6F73">PRIMARY AGENT</text>
-  <text x="452" y="239" class="sans" font-size="18" font-weight="800" fill="#1F3A44">Claude Code · Agy · Codex · OpenCode</text>
-  <text x="452" y="267" class="sans" font-size="13.5" fill="#4F6266">Reasons · writes code · makes final decision</text>
+  <!-- Secondary agent -->
+  <rect x="930" y="332" width="214" height="236" rx="24" fill="#FFFFFF" stroke="#BDEE63" stroke-width="8"/>
+  <rect x="930" y="332" width="214" height="236" rx="24" fill="none" stroke="#5C7C2F" stroke-width="2.5" stroke-dasharray="8 6"/>
+  <text x="950" y="366" class="sans" font-size="15" font-weight="700" fill="#5C7C2F">Secondary agent</text>
+  <text x="950" y="398" class="sans" font-size="22" font-weight="700" fill="#193B2D">Investigate</text>
+  <text x="950" y="426" class="sans" font-size="15" fill="#5F6563">Read · search · trace</text>
+  <text x="950" y="456" class="sans" font-size="15" fill="#5F6563">Returns candidate</text>
+  <text x="950" y="476" class="sans" font-size="15" fill="#5F6563">evidence</text>
+  <text x="950" y="506" class="sans" font-size="15" font-weight="700" fill="#AB6400">Intended role: read-only.</text>
+  <text x="950" y="527" class="sans" font-size="15" fill="#AB6400">Enforcement varies</text>
+  <text x="950" y="548" class="sans" font-size="15" fill="#AB6400">by provider.</text>
+  <path d="M838 420 L920 420" fill="none" stroke="#218358" stroke-width="2.4" marker-end="url(#runtime)"/>
+  <text x="878" y="409" class="sans" font-size="14" font-weight="600" fill="#5F6563" text-anchor="middle">task</text>
+  <path d="M920 490 Q879.0 497.0 838 490" fill="none" stroke="#5C7C2F" stroke-width="2.4" stroke-dasharray="6 5" stroke-linecap="round" marker-end="url(#llm)"/>
+  <text x="878" y="519" class="sans" font-size="14" font-weight="600" fill="#5F6563" text-anchor="middle">raw</text>
 
-  <path class="flow" d="M343 221 H427" marker-end="url(#a)"/>
-  <text x="387" y="212" class="mono lbl" text-anchor="middle">brief</text>
-  <path class="flow" d="M431 262 H347" marker-end="url(#a)"/>
-  <text x="387" y="281" class="mono lbl" text-anchor="middle">feedback</text>
-
-  <!-- runtime -->
-  <rect x="188" y="348" width="724" height="206" rx="8" fill="#FCFAF5" stroke="#4F6F73" stroke-width="2"/>
-  <rect x="188" y="345" width="724" height="6" rx="3" fill="#4A7A6E"/>
-  <text x="209" y="380" class="mono" font-size="16" font-weight="700" fill="#3F6F6A">EXOMA RUNTIME / CONTROL PLANE</text>
-  <text x="209" y="402" class="sans" font-size="14" fill="#5B6B70">Deterministic control · Python standard library</text>
-
-  <rect x="209" y="422" width="316" height="108" rx="7" fill="#F1F5F3" stroke="#C3CEC9" stroke-width="1.3"/>
-  <text x="228" y="446" class="mono" font-size="12" font-weight="700" fill="#4A7A6E">TASK &amp; POLICY</text>
-  <text x="228" y="471" class="sans" font-size="17" font-weight="700" fill="#1F3A44">Job · session · lock</text>
-  <text x="228" y="494" class="sans" font-size="14" fill="#4F6266">Route · context · prompt</text>
-  <text x="228" y="516" class="sans" font-size="12" fill="#6B787C">Delegates bounded investigation</text>
-
-  <rect x="543" y="422" width="347" height="108" rx="7" fill="#EFF4F5" stroke="#BFCDD2" stroke-width="1.3"/>
-  <text x="562" y="446" class="mono" font-size="12" font-weight="700" fill="#4A6F85">EVIDENCE GATE &amp; RETURN</text>
-  <text x="562" y="471" class="sans" font-size="16.5" font-weight="700" fill="#1F3A44">Redact · check contract · shape</text>
-  <text x="562" y="494" class="sans" font-size="14" fill="#4F6266">Digest · file:line anchors</text>
-  <text x="562" y="516" class="sans" font-size="12" fill="#6B787C">Persist provenance · return result</text>
-
-  <path class="flow" d="M541 292 V341" marker-end="url(#a)"/>
-  <text x="530" y="324" class="mono lbl" text-anchor="end">delegate</text>
-  <path class="flow" d="M694 345 V296" marker-end="url(#a)"/>
-  <text x="706" y="324" class="mono lbl">digest + file:line</text>
-
-  <!-- secondary agent -->
-  <text x="1047" y="314" class="mono" font-size="12" font-weight="700" fill="#8C6A43" text-anchor="middle">EVIDENCE BOUNDARY</text>
-  <rect x="948" y="324" width="201" height="240" rx="12" fill="none" stroke="#B08A5E" stroke-width="1.6" stroke-dasharray="7 6"/>
-  <rect x="958" y="348" width="181" height="204" rx="8" fill="#FCFAF5" stroke="#C4A57F" stroke-width="1.6"/>
-  <rect x="958" y="345" width="181" height="6" rx="3" fill="#B08A5E"/>
-  <text x="973" y="378" class="mono" font-size="12" font-weight="700" fill="#8C6A43">SECONDARY AGENT</text>
-  <text x="973" y="407" class="sans" font-size="21" font-weight="700" fill="#2F3436">Investigate</text>
-  <text x="973" y="434" class="sans" font-size="13" fill="#4F5658">Read · search · trace</text>
-  <text x="973" y="468" class="sans" font-size="12" font-weight="700" fill="#2F3436">Intended role: read-only</text>
-  <text x="973" y="500" class="sans" font-size="12" fill="#4F5658">Returns candidate evidence</text>
-  <text x="973" y="522" class="sans" font-size="12" fill="#5B6B70">Enforcement varies</text>
-  <text x="973" y="538" class="sans" font-size="12" fill="#5B6B70">by provider.</text>
-
-  <path class="flow" d="M912 432 H954" marker-end="url(#a)"/>
-  <text x="930" y="425" class="mono" font-size="12" font-weight="700" fill="#5B5040" text-anchor="middle">task</text>
-  <path class="flow" d="M958 492 H894" marker-end="url(#a)"/>
-  <text x="930" y="509" class="mono" font-size="12" font-weight="700" fill="#5B5040" text-anchor="middle">raw</text>
-
-  <!-- storage -->
-  <path class="flow" d="M506 554 V589" marker-end="url(#a)"/>
-  <path class="flow" d="M650 593 V558" marker-end="url(#a)"/>
-  <text x="578" y="578" class="mono lbl" text-anchor="middle">read / write</text>
-  <rect x="56" y="593" width="1088" height="68" rx="8" fill="#E8EEEA" stroke="#A9BDB4" stroke-width="1.6"/>
-  <text x="78" y="620" class="mono" font-size="15" font-weight="700" fill="#3F6F6A">PERSISTENT SUBSTRATE  .workflow/data/</text>
-  <text x="78" y="645" class="sans" font-size="14" fill="#2F3F44">Sessions · facts · evidence index · browser knowledge · usage · audit · session logs</text>
-  <text x="1124" y="645" class="sans" font-size="13" font-weight="700" fill="#4F6F6A" text-anchor="end">Source anchors + hashes</text>
-
-  <!-- footer -->
-  <line x1="56" y1="676" x2="1144" y2="676" stroke="#C9CFCB" stroke-width="1.2"/>
-  <text x="56" y="696" class="mono" font-size="12" font-weight="700" fill="#4F6970">EVIDENCE CANDIDATES ≠ GROUND TRUTH</text>
-  <text x="1144" y="696" class="sans" font-size="12" fill="#6B787C" text-anchor="end">Primary agent retains the final decision.</text>
+  <!-- Storage -->
+  <path d="M390 576 L390 628" fill="none" stroke="#218358" stroke-width="2.4" marker-end="url(#runtime)"/>
+  <path d="M520 628 L520 576" fill="none" stroke="#218358" stroke-width="2.4" marker-end="url(#runtime)"/>
+  <text x="455" y="608" class="sans" font-size="14" font-weight="600" fill="#5F6563" text-anchor="middle">read / write</text>
+  <rect x="56" y="636" width="1088" height="84" fill="#FFFFFF" stroke="#5BB98B" stroke-width="1.5"/>
+  <text x="80" y="668" class="mono" font-size="17" font-weight="700" fill="#193B2D">Persistent substrate  .workflow/data/</text>
+  <text x="80" y="698" class="sans" font-size="15" fill="#5F6563">Sessions · facts · evidence index · browser knowledge · usage · audit · session logs</text>
+  <text x="1120" y="698" class="sans" font-size="15" font-weight="700" fill="#193B2D" text-anchor="end">Source anchors + hashes</text>
+  <text x="56" y="762" class="sans" font-size="15" font-weight="700" fill="#193B2D">Evidence candidates ≠ ground truth</text>
+  <text x="1144" y="762" class="sans" font-size="14" fill="#5F6563" text-anchor="end">Primary agent retains the final decision.</text>
 </svg>

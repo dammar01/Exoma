@@ -1,65 +1,47 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1200" height="480" viewBox="0 0 1200 480" role="img" aria-labelledby="t d">
   <title id="t">Exoma: open-source infrastructure for AI coding workflows</title>
   <desc id="d">Exoma is designed to make AI coding workflows more effective through three connected capabilities. Persistent knowledge: reuse project facts and past evidence. Governed execution: approve the plan and scope before edits. Evidence-backed verification: see what was checked and what was not. You work with your coding agent, and Exoma sits between it and a second agent.</desc>
+  <!-- Dark green, square, solid: runtime. Young green, round, dashed: LLM. Amber: a limit. Text color: a person. -->
   <defs>
     <style>
       .sans { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; }
       .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace; }
-      .flow { stroke: #4F6970; stroke-width: 2.2; fill: none; }
     </style>
-    <marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
-      <path d="M1 1 L8 5 L1 9" fill="none" stroke="#4F6970" stroke-width="1.8"/>
-    </marker>
+    <marker id="runtime" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto"><path d="M1 1 L8 5 L1 9" fill="none" stroke="#218358" stroke-width="1.8"/></marker>
+    <marker id="llm" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto"><path d="M1 1 L8 5 L1 9" fill="none" stroke="#5C7C2F" stroke-width="1.8"/></marker>
+    <marker id="text" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto"><path d="M1 1 L8 5 L1 9" fill="none" stroke="#193B2D" stroke-width="1.8"/></marker>
   </defs>
 
-  <rect width="1200" height="480" fill="#F5F1EA"/>
-  <g fill="none" stroke="#B9C2BF" stroke-width="1.5">
-    <path d="M28 52 V28 H52"/><path d="M1148 28 H1172 V52"/>
-    <path d="M28 428 V452 H52"/><path d="M1148 452 H1172 V428"/>
-  </g>
-
-  <!-- Identity -->
-  <text x="60" y="76" class="mono" font-size="16" font-weight="700" letter-spacing="1.8" fill="#3F6F73">OPEN-SOURCE INFRASTRUCTURE</text>
-  <text x="57" y="152" class="sans" font-size="80" font-weight="800" fill="#1F3A44">Exoma</text>
-  <text x="60" y="196" class="sans" font-size="27" fill="#4F6266">Designed to make AI coding workflows more effective.</text>
-
-  <!-- Three connected capabilities -->
-  <g class="sans">
-    <g transform="translate(60 228)">
-      <rect width="344" height="132" rx="10" fill="#FCFAF5" stroke="#C3CAC6" stroke-width="1.5"/>
-      <rect width="344" height="6" rx="3" fill="#3F6F73"/>
-      <text x="20" y="44" font-size="20" font-weight="800" fill="#1F3A44">Persistent knowledge</text>
-      <text x="20" y="78" font-size="17" fill="#4F6266">Reuse project facts</text>
-      <text x="20" y="102" font-size="17" fill="#4F6266">and past evidence</text>
-    </g>
-    <g transform="translate(428 228)">
-      <rect width="344" height="132" rx="10" fill="#FCFAF5" stroke="#C3CAC6" stroke-width="1.5"/>
-      <rect width="344" height="6" rx="3" fill="#4A6F85"/>
-      <text x="20" y="44" font-size="20" font-weight="800" fill="#1F3A44">Governed execution</text>
-      <text x="20" y="78" font-size="17" fill="#4F6266">Approve the plan and scope</text>
-      <text x="20" y="102" font-size="17" fill="#4F6266">before edits</text>
-    </g>
-    <g transform="translate(796 228)">
-      <rect width="344" height="132" rx="10" fill="#FCFAF5" stroke="#C3CAC6" stroke-width="1.5"/>
-      <rect width="344" height="6" rx="3" fill="#B08A5E"/>
-      <text x="20" y="44" font-size="20" font-weight="800" fill="#1F3A44">Evidence-backed verification</text>
-      <text x="20" y="78" font-size="17" fill="#4F6266">See what was checked,</text>
-      <text x="20" y="102" font-size="17" fill="#4F6266">and what was not</text>
-    </g>
-  </g>
+  <rect width="1200" height="480" fill="#E6F6EB"/>
+  <text x="54" y="132" class="sans" font-size="96" font-weight="800" fill="#193B2D">Exoma</text>
+  <text x="60" y="182" class="sans" font-size="27" fill="#5F6563">Designed to make AI coding workflows more effective.</text>
 
   <!-- Where Exoma sits -->
-  <g class="sans" font-size="17" font-weight="700" text-anchor="middle">
-    <rect x="60" y="388" width="110" height="42" rx="21" fill="#FCFAF5" stroke="#C3CAC6" stroke-width="1.5"/>
-    <text x="115" y="415" fill="#1F3A44">You</text>
-    <rect x="310" y="388" width="220" height="42" rx="21" fill="#E7EFEE" stroke="#3F6F73" stroke-width="1.6"/>
-    <text x="420" y="415" fill="#1F3A44">Your coding agent</text>
-    <rect x="670" y="388" width="140" height="42" rx="21" fill="#1F3A44"/>
-    <text x="740" y="415" fill="#F5F1EA">Exoma</text>
-    <rect x="950" y="388" width="190" height="42" rx="21" fill="#FAF6EE" stroke="#B08A5E" stroke-width="1.5" stroke-dasharray="5 4"/>
-    <text x="1045" y="415" fill="#1F3A44">Second agent</text>
-  </g>
-  <path class="flow" d="M180 409 H300" marker-start="url(#arr)" marker-end="url(#arr)"/>
-  <path class="flow" d="M540 409 H660" marker-start="url(#arr)" marker-end="url(#arr)"/>
-  <path class="flow" d="M820 409 H940" marker-start="url(#arr)" marker-end="url(#arr)"/>
+  <rect x="60" y="226" width="130" height="72" fill="#193B2D"/>
+  <text x="125" y="270" class="sans" font-size="21" font-weight="700" fill="#FFFFFF" text-anchor="middle">You</text>
+  <rect x="290" y="226" width="230" height="72" rx="24" fill="#FFFFFF" stroke="#BDEE63" stroke-width="8"/>
+  <rect x="290" y="226" width="230" height="72" rx="24" fill="none" stroke="#5C7C2F" stroke-width="2.5" stroke-dasharray="8 6"/>
+  <text x="405" y="270" class="sans" font-size="21" font-weight="700" fill="#193B2D" text-anchor="middle">Your coding agent</text>
+  <rect x="640" y="212" width="160" height="100" fill="#218358"/>
+  <text x="720" y="270" class="mono" font-size="24" font-weight="700" fill="#FFFFFF" text-anchor="middle">Exoma</text>
+  <rect x="920" y="226" width="220" height="72" rx="24" fill="#FFFFFF" stroke="#BDEE63" stroke-width="8"/>
+  <rect x="920" y="226" width="220" height="72" rx="24" fill="none" stroke="#5C7C2F" stroke-width="2.5" stroke-dasharray="8 6"/>
+  <text x="1030" y="270" class="sans" font-size="21" font-weight="700" fill="#193B2D" text-anchor="middle">Second agent</text>
+  <path d="M198 250 L282 250" fill="none" stroke="#193B2D" stroke-width="2.4" marker-end="url(#text)"/>
+  <path d="M282 276 Q240.0 283.0 198 276" fill="none" stroke="#5C7C2F" stroke-width="2.4" stroke-dasharray="6 5" stroke-linecap="round" marker-end="url(#llm)"/>
+  <path d="M528 250 Q580.0 243.0 632 250" fill="none" stroke="#5C7C2F" stroke-width="2.4" stroke-dasharray="6 5" stroke-linecap="round" marker-end="url(#llm)"/>
+  <path d="M632 276 L528 276" fill="none" stroke="#218358" stroke-width="2.4" marker-end="url(#runtime)"/>
+  <path d="M808 250 L912 250" fill="none" stroke="#218358" stroke-width="2.4" marker-end="url(#runtime)"/>
+  <path d="M912 276 Q860.0 283.0 808 276" fill="none" stroke="#5C7C2F" stroke-width="2.4" stroke-dasharray="6 5" stroke-linecap="round" marker-end="url(#llm)"/>
+
+  <!-- Three connected capabilities -->
+  <text x="60" y="378" class="sans" font-size="23" font-weight="800" fill="#193B2D">Persistent knowledge</text>
+  <text x="60" y="408" class="sans" font-size="18" fill="#5F6563">Reuse project facts</text>
+  <text x="60" y="433" class="sans" font-size="18" fill="#5F6563">and past evidence</text>
+  <text x="430" y="378" class="sans" font-size="23" font-weight="800" fill="#193B2D">Governed execution</text>
+  <text x="430" y="408" class="sans" font-size="18" fill="#5F6563">Approve the plan and scope</text>
+  <text x="430" y="433" class="sans" font-size="18" fill="#5F6563">before edits</text>
+  <text x="800" y="378" class="sans" font-size="23" font-weight="800" fill="#193B2D">Evidence-backed verification</text>
+  <text x="800" y="408" class="sans" font-size="18" fill="#5F6563">See what was checked,</text>
+  <text x="800" y="433" class="sans" font-size="18" fill="#5F6563">and what was not</text>
 </svg>

@@ -1,6 +1,9 @@
 <div align="center">
 
-<img src="https://raw.githubusercontent.com/dammar01/Exoma/main/docs/assets/banner.svg" alt="Exoma: open-source infrastructure designed to make AI coding workflows more effective through persistent knowledge, governed execution, and evidence-backed verification. You work with your coding agent; Exoma sits between it and a second agent." width="900">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/dammar01/Exoma/main/docs/assets/banner-dark.svg">
+  <img src="https://raw.githubusercontent.com/dammar01/Exoma/main/docs/assets/banner.svg" alt="Exoma: open-source infrastructure designed to make AI coding workflows more effective through persistent knowledge, governed execution, and evidence-backed verification. You work with your coding agent; Exoma sits between it and a second agent." width="900">
+</picture>
 
 # Exoma
 
@@ -82,11 +85,11 @@ When you want a change, continue with:
 Use Exoma for unfamiliar code, cross-module changes, and work that needs review. For a small edit
 you can already point to, use your agent directly.
 
-In small paired runs on one repository, multi-turn work finished in about a third of the time, but
-total cost was usually higher. One-turn tasks were slower. On short requests Exoma also added fewer
-lines, which may explain part of the time difference. In one staged session where Exoma's questions
-went unanswered, only 1 of 3 runs was accepted, against 3 of 3 without Exoma. These are early
-results, not a general claim: see the [figures and limits](https://github.com/dammar01/Exoma/blob/main/docs/evaluation/metrics.md#companion-evidence-in-agent-workflow).
+In small paired runs on one repository, the main agent read less code itself, but total cost was
+usually higher. Longer runs ended sooner with Exoma because it leaves the full test suite to you;
+without test time it took longer. In one staged session where Exoma's questions went unanswered,
+only 1 of 3 runs was accepted, against 3 of 3 without Exoma. These are early results, not a general
+claim: see the [figures and limits](https://github.com/dammar01/Exoma/blob/main/docs/evaluation/metrics.md#context-cost-time-and-evidence).
 
 Exoma does not guarantee correct code. You keep the final review.
 

@@ -16,14 +16,21 @@
 <meta property="og:image:height" content="630">
 <meta property="og:image:alt" content="Exoma. Reported confidence: high. After the check: medium, because 2 of 135 cited lines could not be verified.">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="theme-color" content="#F5F1EA">
+<meta name="theme-color" content="#F4FBF6" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0E1512" media="(prefers-color-scheme: dark)">
 <link rel="icon" href="../assets/favicon.svg" type="image/svg+xml">
 <link rel="preload" href="../assets/fonts/schibsted-grotesk-latin.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="../assets/fonts/red-hat-mono-latin.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="../style.css">
+<script src="../theme.js"></script>
 <script src="../copy.js" defer></script>
+<script src="../scene.js" defer></script>
 </head>
 <body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4.5"/><path d="M12 2v2.5M12 19.5V22M2 12h2.5M19.5 12H22M4.9 4.9l1.8 1.8M17.3 17.3l1.8 1.8M19.1 4.9l-1.8 1.8M6.7 17.3l-1.8 1.8"/></symbol>
+  <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z"/></symbol>
+</svg>
 <a class="skip" href="#top">Skip to content</a>
 <header class="wrap masthead">
   <a class="name" href="../">Exoma</a>
@@ -35,6 +42,7 @@
       <li><a href="https://github.com/dammar01/Exoma">GitHub</a></li>
     </ul>
   </nav>
+  <button type="button" class="theme" hidden><svg class="icon sun" aria-hidden="true"><use href="#i-sun"/></svg><svg class="icon moon" aria-hidden="true"><use href="#i-moon"/></svg></button>
 </header>
 
 <main>
@@ -42,27 +50,36 @@
   <div class="wrap">
     <h1><span>An agent reads your code.</span> <span>You choose which one.</span></h1>
     <div class="start">
-      <p>What the second agent can open, change and run depends on your choice. Compare them here, before you install. If your project holds secrets, choose OpenCode. <a class="ref" data-cite="docs/security.md:161" data-quote="For projects holding secrets the second agent must not read, use `opencode`" href="https://github.com/dammar01/Exoma/blob/v1.4.4/docs/security.md?plain=1#L161"><span class="nb">security.md:161</span></a></p>
+      <p>What the second agent can open, change and run depends on your choice. Compare them here, before you install. In this release, no choice fully keeps secret files from the second agent.</p>
       <div class="actions">
         <a class="go" href="#choose">Find your setup</a>
       </div>
     </div>
 
     <div class="record">
+      <div class="lanes" data-lanes hidden>
+        <div class="choices" role="group" aria-label="Choose a second agent"></div>
+        <p class="ends" aria-hidden="true"><span>Second agent</span><span>Your project</span></p>
+        <p class="lane"><span class="what">Secret files</span><span class="track" aria-hidden="true"><i class="wall"></i></span><span class="result"></span></p>
+        <p class="lane"><span class="what">File changes</span><span class="track" aria-hidden="true"><i class="wall"></i></span><span class="result"></span></p>
+        <p class="lane"><span class="what">Shell commands</span><span class="track" aria-hidden="true"><i class="wall"></i></span><span class="result"></span></p>
+      </div>
+    <details class="extra"><summary>All four side by side</summary>
       <table class="providers">
         <thead>
           <tr><th scope="col">As the second agent</th><th scope="col">Secret files, such as <code>.env</code></th><th scope="col">Changing your files</th><th scope="col">Shell commands</th></tr>
         </thead>
         <tbody>
-          <tr><th scope="row">OpenCode</th><td data-label="Secret files"><span class="state yes"><i></i>Blocked</span></td><td data-label="File changes"><span class="state yes"><i></i>Blocked</span></td><td data-label="Shell commands"><span class="state yes"><i></i>Read-only Git only</span></td></tr>
+          <tr><th scope="row">OpenCode</th><td data-label="Secret files"><span class="state no"><i></i>Partly blocked</span></td><td data-label="File changes"><span class="state no"><i></i>Partly blocked</span></td><td data-label="Shell commands"><span class="state yes"><i></i>Git only</span></td></tr>
           <tr><th scope="row">Claude Code</th><td data-label="Secret files"><span class="state no"><i></i>Can read them</span></td><td data-label="File changes"><span class="state yes"><i></i>Blocked</span></td><td data-label="Shell commands"><span class="state yes"><i></i>Blocked</span></td></tr>
           <tr><th scope="row">Codex</th><td data-label="Secret files"><span class="state no"><i></i>Can read them</span></td><td data-label="File changes"><span class="state yes"><i></i>Blocked</span></td><td data-label="Shell commands"><span class="state no"><i></i>Can run them</span></td></tr>
           <tr><th scope="row">Agy</th><td data-label="Secret files"><span class="state no"><i></i>Can read them</span></td><td data-label="File changes"><span class="state no"><i></i>Can change them</span></td><td data-label="Shell commands"><span class="state no"><i></i>Can run them</span></td></tr>
         </tbody>
       </table>
-      <p class="legend">All four receive your full environment variables, OpenCode included.</p>
+    </details>
+      <p class="legend">Claude Code, Codex and Agy receive your full environment variables. OpenCode receives the values in your project's <code>.env</code>.</p>
     </div>
-    <p class="caption">Agy's changes are looked for after each call, not prevented. Source: <a class="ref" data-cite="docs/security.md:36" data-quote="Secret-file reads denied" href="https://github.com/dammar01/Exoma/blob/v1.4.4/docs/security.md?plain=1#L36"><span class="nb">security.md:36</span></a>, <a class="ref" data-cite="docs/security.md:37" data-quote="Environment passed to the CLI | Full | Full | Full | Full" href="https://github.com/dammar01/Exoma/blob/v1.4.4/docs/security.md?plain=1#L37"><span class="nb">37</span></a>, <a class="ref" data-cite="docs/security.md:38" data-quote="Writes and edits denied" href="https://github.com/dammar01/Exoma/blob/v1.4.4/docs/security.md?plain=1#L38"><span class="nb">38</span></a>, <a class="ref" data-cite="docs/security.md:39" data-quote="Shell commands restricted" href="https://github.com/dammar01/Exoma/blob/v1.4.4/docs/security.md?plain=1#L39"><span class="nb">39</span></a>, <a class="ref" data-cite="docs/security.md:40" data-quote="Detected after the call" href="https://github.com/dammar01/Exoma/blob/v1.4.4/docs/security.md?plain=1#L40"><span class="nb">40</span></a></p>
+    <p class="caption">The tagged security page calls OpenCode's two blocks complete. They are not: direct reads and edits are refused, but some allowed commands get around them. Agy's changes are looked for after each call, not prevented. Source: <a class="ref" data-cite="docs/security.md:36" data-quote="Secret-file reads denied" href="https://github.com/dammar01/Exoma/blob/v1.4.4/docs/security.md?plain=1#L36"><span class="nb">security.md:36</span></a>, <a class="ref" data-cite="docs/security.md:37" data-quote="Environment passed to the CLI | Full | Full | Full | Full" href="https://github.com/dammar01/Exoma/blob/v1.4.4/docs/security.md?plain=1#L37"><span class="nb">37</span></a>, <a class="ref" data-cite="docs/security.md:38" data-quote="Writes and edits denied" href="https://github.com/dammar01/Exoma/blob/v1.4.4/docs/security.md?plain=1#L38"><span class="nb">38</span></a>, <a class="ref" data-cite="docs/security.md:39" data-quote="Shell commands restricted" href="https://github.com/dammar01/Exoma/blob/v1.4.4/docs/security.md?plain=1#L39"><span class="nb">39</span></a>, <a class="ref" data-cite="docs/security.md:40" data-quote="Detected after the call" href="https://github.com/dammar01/Exoma/blob/v1.4.4/docs/security.md?plain=1#L40"><span class="nb">40</span></a></p>
   </div>
 </section>
 
@@ -77,7 +94,7 @@
       </article>
       <article class="claim">
         <h3>Your environment variables</h3>
-        <p>The agent's own program gets all of them. Before you start, take out any key it should not see.</p>
+        <p>The agent's own program gets them, except OpenCode, which gets your project's <code>.env</code> instead. Before you start, take out any key it should not see.</p>
         <div><a class="ref" data-cite="docs/security.md:14" data-quote="Passed to the provider CLI with the rest of the environment" href="https://github.com/dammar01/Exoma/blob/v1.4.4/docs/security.md?plain=1#L14"><span class="nb">security.md:14</span></a><br><a class="ref" data-cite="docs/security.md:74" data-quote="The full environment is passed through" href="https://github.com/dammar01/Exoma/blob/v1.4.4/docs/security.md?plain=1#L74"><span class="nb">security.md:74</span></a></div>
       </article>
       <article class="claim">
@@ -144,8 +161,8 @@
     <div class="fit">
       <div class="use">
         <h3>Your project holds secrets</h3>
-        <p>Choose <b>OpenCode</b>. It is the only one that is stopped from opening secret files. <a class="ref" data-cite="docs/security.md:161" data-quote="For projects holding secrets the second agent must not read, use `opencode`" href="https://github.com/dammar01/Exoma/blob/v1.4.4/docs/security.md?plain=1#L161"><span class="nb">security.md:161</span></a></p>
-        <p>Keep keys out of your environment variables, ordinary files and Git history too. The block on file changes comes from the settings <code>exoma install</code> adds, so let it finish. The block on secret files is an <code>opencode.json</code> that <code>/.init</code> adds to each project, so keep that file. <a class="ref" data-cite="docs/security.md:44" data-quote="The opencode write boundary lives in the global configuration" href="https://github.com/dammar01/Exoma/blob/v1.4.4/docs/security.md?plain=1#L44"><span class="nb">security.md:44</span></a>, <a class="ref" data-cite="docs/security.md:46" data-quote="covers secret-file *reads*" href="https://github.com/dammar01/Exoma/blob/v1.4.4/docs/security.md?plain=1#L46"><span class="nb">46</span></a></p>
+        <p>Keep them out of the project folder while a second agent works on it. <b>OpenCode</b> refuses to open secret files directly, but that block has gaps in this release.</p>
+        <p>Keep keys out of your environment variables, ordinary files and Git history too. OpenCode's block on file changes comes from the settings <code>exoma install</code> adds, so let it finish. The block on secret files is an <code>opencode.json</code> that <code>/.init</code> adds to each project, so keep that file. <a class="ref" data-cite="docs/security.md:44" data-quote="The opencode write boundary lives in the global configuration" href="https://github.com/dammar01/Exoma/blob/v1.4.4/docs/security.md?plain=1#L44"><span class="nb">security.md:44</span></a>, <a class="ref" data-cite="docs/security.md:46" data-quote="covers secret-file *reads*" href="https://github.com/dammar01/Exoma/blob/v1.4.4/docs/security.md?plain=1#L46"><span class="nb">46</span></a></p>
       </div>
       <div class="pass">
         <h3>It holds none, and you trust the provider</h3>

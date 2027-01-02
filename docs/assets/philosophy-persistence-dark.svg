@@ -1,0 +1,69 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="600" viewBox="0 0 1200 600" role="img" aria-labelledby="t d">
+  <title id="t">Exoma conceptual distinction between evidence, facts, knowledge, browser experience, and task state</title>
+  <desc id="d">Conceptual diagram distinguishing traceable Evidence index and session logs, auto-ingested Project Facts, manually promoted Git-tracked Project Knowledge, origin-scoped Bounded Browser Experience, and temporary Task State for operational continuity.</desc>
+  <!-- Dark green, square, solid: runtime. Young green, round, dashed: LLM. Amber: a limit. Text color: a person. -->
+  <defs>
+    <style>
+      .sans { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; }
+      .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace; }
+    </style>
+    <marker id="runtime" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto"><path d="M1 1 L8 5 L1 9" fill="none" stroke="#3DD68C" stroke-width="1.8"/></marker>
+    <marker id="text" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto"><path d="M1 1 L8 5 L1 9" fill="none" stroke="#ECEEED" stroke-width="1.8"/></marker>
+    <marker id="limit" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto"><path d="M1 1 L8 5 L1 9" fill="none" stroke="#FFC53D" stroke-width="1.8"/></marker>
+  </defs>
+
+  <rect width="1200" height="600" fill="#0E1512"/>
+  <text x="56" y="62" class="sans" font-size="30" font-weight="800" fill="#ECEEED">Evidence, Facts, Knowledge, Experience, and Task State</text>
+  <text x="56" y="92" class="sans" font-size="16" fill="#ADB5B2">Conceptual model</text>
+
+  <!-- Evidence, facts, knowledge -->
+  <rect x="56" y="124" width="256" height="176" fill="#121B17" stroke="#28684A" stroke-width="1.5"/>
+  <text x="76" y="156" class="mono" font-size="15" font-weight="700" fill="#ADB5B2">1 Evidence</text>
+  <text x="76" y="188" class="sans" font-size="18" font-weight="700" fill="#ECEEED">Traceable observations</text>
+  <text x="76" y="218" class="sans" font-size="15" fill="#ADB5B2">Index: evidence.jsonl</text>
+  <text x="76" y="239" class="sans" font-size="15" fill="#ADB5B2">in .workflow/data/</text>
+  <text x="76" y="260" class="sans" font-size="15" fill="#ADB5B2">Raw artifacts in session logs,</text>
+  <text x="76" y="281" class="sans" font-size="15" fill="#ADB5B2">exact anchors</text>
+  <rect x="472" y="124" width="256" height="176" fill="#121B17" stroke="#28684A" stroke-width="1.5"/>
+  <text x="492" y="156" class="mono" font-size="15" font-weight="700" fill="#ADB5B2">2 Project facts</text>
+  <text x="492" y="188" class="sans" font-size="18" font-weight="700" fill="#ECEEED">Evidence-derived leads</text>
+  <text x="492" y="218" class="sans" font-size="15" fill="#ADB5B2">.workflow/data/facts.jsonl</text>
+  <text x="492" y="239" class="sans" font-size="15" fill="#ADB5B2">(untracked)</text>
+  <text x="492" y="260" class="sans" font-size="15" fill="#ADB5B2">Freshness-checked at ingest</text>
+  <text x="492" y="281" class="sans" font-size="15" fill="#ADB5B2">&amp; retrieval</text>
+  <rect x="888" y="124" width="256" height="330" fill="#121B17" stroke="#ECEEED" stroke-width="2.5"/>
+  <text x="908" y="156" class="mono" font-size="15" font-weight="700" fill="#ECEEED">3 Project knowledge</text>
+  <text x="908" y="188" class="sans" font-size="18" font-weight="800" fill="#ECEEED">Reviewed &amp; Git-tracked</text>
+  <text x="908" y="218" class="sans" font-size="15" fill="#ECEEED">docs/project-knowledge/</text>
+  <text x="908" y="252" class="sans" font-size="15" fill="#ADB5B2">Written only via manual</text>
+  <text x="908" y="273" class="sans" font-size="15" fill="#ADB5B2">/.promote</text>
+  <text x="908" y="304" class="sans" font-size="15" fill="#ADB5B2">Branch-gated</text>
+  <text x="908" y="325" class="sans" font-size="15" fill="#ADB5B2">(production_branch)</text>
+  <text x="908" y="356" class="sans" font-size="15" fill="#ADB5B2">Checked for validity &amp; branch</text>
+  <text x="908" y="377" class="sans" font-size="15" fill="#ADB5B2">applicability before injection</text>
+  <text x="908" y="410" class="sans" font-size="15" font-weight="700" fill="#ECEEED">No auto-promotion</text>
+  <text x="908" y="431" class="sans" font-size="15" font-weight="700" fill="#ECEEED">from stores</text>
+  <path d="M320 210 L464 210" fill="none" stroke="#3DD68C" stroke-width="2.4" marker-end="url(#runtime)"/>
+  <text x="392" y="198" class="sans" font-size="14" font-weight="600" fill="#ECEEED" text-anchor="middle">recurs / durable</text>
+  <text x="392" y="234" class="sans" font-size="14" fill="#ADB5B2" text-anchor="middle">anchored claims</text>
+  <path d="M736 210 L880 210" fill="none" stroke="#ECEEED" stroke-width="2.4" marker-end="url(#text)"/>
+  <text x="808" y="198" class="sans" font-size="14" font-weight="600" fill="#ECEEED" text-anchor="middle">manual review</text>
+  <text x="808" y="234" class="mono" font-size="14" fill="#ADB5B2" text-anchor="middle">/.promote</text>
+
+  <!-- Browser experience -->
+  <rect x="56" y="324" width="672" height="130" fill="#121B17" stroke="#28684A" stroke-width="1.5"/>
+  <text x="76" y="356" class="mono" font-size="15" font-weight="700" fill="#ADB5B2">4 Bounded browser experience (domain-specific, not general memory)</text>
+  <text x="76" y="388" class="sans" font-size="18" font-weight="700" fill="#ECEEED">Origin-scoped browser observations</text>
+  <text x="76" y="414" class="sans" font-size="15" fill="#ADB5B2">.workflow/data/e2e-knowledge.jsonl</text>
+  <text x="76" y="437" class="sans" font-size="15" fill="#ADB5B2">Clean 1st-attempt proof · placeholders only (no credentials) · 2 fails retire · anchors pruned</text>
+  <path d="M736 389 L880 389" fill="none" stroke="#FFC53D" stroke-width="2.4" marker-end="url(#limit)"/>
+  <text x="808" y="377" class="sans" font-size="14" font-weight="600" fill="#FFC53D" text-anchor="middle">3 passes + anchor</text>
+  <text x="808" y="413" class="sans" font-size="14" fill="#FFC53D" text-anchor="middle">candidate</text>
+
+  <!-- Task state -->
+  <rect x="56" y="478" width="1088" height="70" fill="none" stroke="#28684A" stroke-width="1.5"/>
+  <text x="76" y="507" class="mono" font-size="15" font-weight="700" fill="#ADB5B2">5 Task state: temporary continuity (not permanent experience)</text>
+  <text x="76" y="533" class="sans" font-size="15" fill="#ADB5B2">Sessions · recorded plans · active execution scope · verify requests · async jobs: supports operational continuity, not permanent learning</text>
+  <text x="56" y="572" class="sans" font-size="15" font-weight="700" fill="#FFC53D">Persistence ≠ learning · task state ≠ experience</text>
+  <text x="1144" y="572" class="sans" font-size="14" fill="#ADB5B2" text-anchor="end">Conceptual categories; Exoma does not claim a general-purpose experience subsystem.</text>
+</svg>

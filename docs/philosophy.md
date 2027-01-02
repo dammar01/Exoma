@@ -104,7 +104,10 @@ consciousness, or human-equivalent memory.
 ## 6. Human, Agent, and Runtime Responsibilities
 
 <p align="center">
-<img src="assets/philosophy-authority.svg" alt="Conceptual responsibility and decision authority: Human owns problem intent and approval; Primary Agent owns semantic reasoning, evaluation, and edits; Exoma Runtime owns execution governance, contracts, scope, locks, and verification runs; Secondary Agent performs bounded read-only investigation and returns candidate evidence; Observable Evidence Sources (code, Git, tests, browser artifacts, config) are the authority for observed facts." width="900">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/philosophy-authority-dark.svg">
+  <img src="assets/philosophy-authority.svg" alt="Conceptual responsibility and decision authority: Human owns problem intent and approval; Primary Agent owns semantic reasoning, evaluation, and edits; Exoma Runtime owns execution governance, contracts, scope, locks, and verification runs; Secondary Agent performs bounded read-only investigation and returns candidate evidence; Observable Evidence Sources (code, Git, tests, browser artifacts, config) are the authority for observed facts." width="900">
+</picture>
 </p>
 <sub><strong>[Conceptual]</strong> Responsibility and decision flow. For the verified runtime implementation, see <a href="architecture/README.md">docs/architecture</a>.</sub>
 
@@ -144,7 +147,10 @@ Exoma deliberately avoids treating every persisted file as "memory" or "learning
 mechanisms serve different lifecycles and trust levels.
 
 <p align="center">
-<img src="assets/philosophy-persistence.svg" alt="Conceptual persistence spectrum: Evidence (.workflow/data/evidence.jsonl index plus immutable raw artifacts in session logs) feeds recurring or durable anchored Project Facts (.workflow/data/facts.jsonl), which only enter Git-tracked Project Knowledge (docs/project-knowledge/) via manual /.promote review; Bounded Browser Experience (.workflow/data/e2e-knowledge.jsonl) stores origin-scoped, placeholder-only browser observations; Task State (sessions, plans, executions, jobs) provides temporary operational continuity and is not permanent experience." width="900">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/philosophy-persistence-dark.svg">
+  <img src="assets/philosophy-persistence.svg" alt="Conceptual persistence spectrum: Evidence (.workflow/data/evidence.jsonl index plus immutable raw artifacts in session logs) feeds recurring or durable anchored Project Facts (.workflow/data/facts.jsonl), which only enter Git-tracked Project Knowledge (docs/project-knowledge/) via manual /.promote review; Bounded Browser Experience (.workflow/data/e2e-knowledge.jsonl) stores origin-scoped, placeholder-only browser observations; Task State (sessions, plans, executions, jobs) provides temporary operational continuity and is not permanent experience." width="900">
+</picture>
 </p>
 <sub><strong>[Conceptual]</strong> How Exoma distinguishes persisted artifacts. These conceptual categories do not imply an independent general-purpose subsystem for every category.</sub>
 
