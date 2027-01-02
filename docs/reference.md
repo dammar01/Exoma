@@ -2615,8 +2615,8 @@ Promoted knowledge is checked before injection: freshness per claim is separate 
 document applicability. Invalid documents and unsafe, secret-pattern, ignored, or
 out-of-project code sources are not used for automatic source reads.
 Missing/unlocatable code sources are omitted, and summaries are
-rebuilt from retained claims. Commit/blob shortcuts require a clean existing source;
-otherwise the current working-file anchor is checked. Git path output is read as bytes and
+rebuilt from retained claims. The anchor is always checked first; the commit/blob shortcuts
+then only raise the status of an intact anchor in a clean existing source. Git path output is read as bytes and
 decoded with the file system encoding, so a non-ASCII name is matched by its real spelling
 under any process locale; undecodable output is an unresolved comparison, not a clean tree.
 Index entries marked `assume-unchanged` or `skip-worktree` count as changed (the index is never

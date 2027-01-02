@@ -160,6 +160,13 @@ def _test_knowledge_retrieval() -> None:
             assert_true(retrieve.applicability(root, doc, branch=None, production_ref="main")["status"]
                         == retrieve.NEEDS_BRANCH_VERIFICATION, "unknown Git state is never applicable")
 
+        # A citation nobody can find is not fresh because its file did not change: a new claim
+        # is verified at HEAD, where the commit shortcut always applied.
+        invented = {**doc["claims"][0]["sources"][0], "lines": {"start": 9999, "end": 9999}, "anchor_hash": "deadbeef"}
+        for at in (git.head_commit(root), "0" * 40):
+            result = verify.verify_source(root, invented, head=git.head_commit(root), verified_commit=at)
+            assert_true(result["status"] == verify.NEEDS_VERIFICATION, f"an invented line is never fresh: {result}")
+
         # Automatic source verification must not widen the provider's read footprint.
         source = copy.deepcopy(doc["claims"][0]["sources"][0])
         with patch.object(Path, "open", side_effect=AssertionError("unexpected source read")):

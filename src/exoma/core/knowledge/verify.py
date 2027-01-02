@@ -121,15 +121,6 @@ def verify_source(
         and os.path.normcase(path) not in folded
         and os.path.normcase(target) not in folded
     )
-    if clean and head and verified_commit and head == verified_commit:
-        return {"status": FRESH_COMMIT, "reason": "HEAD is the verified commit and source is clean"}
-
-    recorded_blob = source.get("blob_oid")
-    if clean and recorded_blob:
-        current_blob = git.blob_oid(project_root, target)
-        if current_blob and current_blob == recorded_blob:
-            return {"status": FRESH_BLOB, "reason": f"{path} unchanged since promotion"}
-
     lines = source.get("lines") or {}
     start = lines.get("start") if isinstance(lines, dict) else None
     anchor = source.get("anchor_hash")
@@ -139,6 +130,16 @@ def verify_source(
             "status": NEEDS_VERIFICATION,
             "reason": f"anchor for {path}:{start} no longer locatable",
         }
+    # Only after the anchor: an unchanged file says nothing about a line it never had. A new
+    # claim is verified at HEAD, so the shortcut used to call an invented citation fresh.
+    if located == start:
+        if clean and head and verified_commit and head == verified_commit:
+            return {"status": FRESH_COMMIT, "reason": "HEAD is the verified commit and source is clean"}
+        recorded_blob = source.get("blob_oid")
+        if clean and recorded_blob:
+            current_blob = git.blob_oid(project_root, target)
+            if current_blob and current_blob == recorded_blob:
+                return {"status": FRESH_BLOB, "reason": f"{path} unchanged since promotion"}
     if located != start:
         return {
             "status": FRESH_ANCHOR,
