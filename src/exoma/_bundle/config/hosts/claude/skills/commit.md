@@ -15,7 +15,7 @@ description: Stage + commit message (Conventional Commits). Local.
    skip: `*.env` `*.env.*` `*id_rsa*` `*id_ed25519*` `*id_ecdsa*` `*.pem` `*.key` `*.p12`
    `*.pfx` `*.jks` `*.keystore` `*.ppk` `*.kdbx` `*.ssh/*` `*.aws/*` `*.gnupg/*` `*.kube/*`
    `*.docker/*` `*.npmrc` `*.netrc` `*.pgpass` `*.htpasswd` `*.tfvars` `*.git-credentials`
-   `*credentials.json` `*credentials.yml` `*credentials.yaml` `*service-account*.json`
+   `*credentials.json` `*credentials.yml` `*credentials.yaml` `*service-account*.json` `*.workflow/e2e/secrets.json`
    keep: `*.env.example` `*.env.sample` `*.env.template`
    <!-- /secret-patterns -->
 2. `git diff --cached` → type (feat|fix|refactor|chore|docs|test|perf|style|build|ci), scope,

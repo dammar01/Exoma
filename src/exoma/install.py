@@ -298,7 +298,7 @@ def _prompt_second_agent(
         command = provider_command_default(name, os.getenv)
         notes = ["on PATH" if shutil.which(command) else f"{command} not on PATH"]
         if provider_boundary(name)["reads"] == "unbounded":
-            notes.append("no enforced read boundary — trusted provider")
+            notes.append("secret files denied per call where its CLI can — trusted provider")
         print(f"    {index}) {name:<10} ({'; '.join(notes)})")
     keep = f"keep {previous['provider']}" if previous else "keep the example default"
     choice = _ask(f"  provider [1-{len(providers)}, blank = {keep}]: ")

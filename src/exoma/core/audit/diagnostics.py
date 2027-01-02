@@ -42,8 +42,8 @@ from exoma.core.audit.mcp_scan import (  # noqa: E402,F401
     _scan_mcp,
 )
 
-# Providers whose install reports `not_enforceable`: no read boundary holds, and the adapter
-# passes the full environment. Selecting one means trusting it; doctor says so every run.
+# Providers whose install reports `not_enforceable`: no installed file bounds reads, each call
+# reports its own (`secret_reads`), and the process is given no secret variable. Selecting one means trusting it; doctor says so every run.
 _UNBOUNDED_READ_PROVIDERS = tuple(
     name for name in _bundled_providers() if _provider_boundary(name)["reads"] == "unbounded"
 )
@@ -1190,10 +1190,10 @@ def run_doctor(
                 f"warning(s) — {'; '.join(provider_warnings)}"
             )
 
-        # The read boundary is opencode's alone: codex and agy report `not_enforceable` at
-        # install (adapters/install/{codex,agy}_install.py), and they inherit the full process
-        # environment. Choosing one is accepted as trusting it with every file and env var —
-        # a warning the user must see here, not a NOT_READY, because the choice is theirs.
+        # No installed file bounds what codex, agy or claude read: the deny rules ride each
+        # call, and whether they hold depends on the CLI and the machine, which that call's
+        # meta reports (`secret_reads`). Doctor makes no provider call, so it warns — not a
+        # NOT_READY, because the choice is the user's.
         active = str((resolved.get("config") or {}).get("provider") or "")
         if active in _UNBOUNDED_READ_PROVIDERS:
             # Name the files, not only the risk: a warning that reads the same in a repo
@@ -1201,7 +1201,8 @@ def run_doctor(
             # Names only — `find_secret_files` never opens a file.
             from exoma.core.policy.secret_patterns import find_secret_files
 
-            secrets = find_secret_files(project_root)
+            # Everywhere, as the deny rules are: a copy in a build folder is as readable.
+            secrets = find_secret_files(project_root, everywhere=True)
             checks["second_agent_read_boundary"] = {
                 "provider": active,
                 "status": "not_enforceable",
@@ -1223,13 +1224,13 @@ def run_doctor(
             else:
                 exposure = "although no file here matches the secret patterns"
             recommended_fixes.append(
-                f"WARNING: second_agent provider '{active}' can read every file in this project "
-                f"(`.env` and key files included), {exposure}, and receives the full "
-                "environment — it is treated as a trusted provider. Switch to opencode with "
-                f"{invoke('provider')} if the project's secrets must stay unreadable to the second agent"
+                f"WARNING: second_agent provider '{active}' can read every file in this project with "
+                "an ordinary name. Files named like secrets (`.env`, keys) are denied on each call "
+                f"where this machine's CLI can (`secret_reads` in the result), {exposure}. It is "
+                f"treated as a trusted provider; {invoke('provider')} selects another"
             )
         elif active:
-            checks["second_agent_read_boundary"] = {"provider": active, "status": "enforceable"}
+            checks["second_agent_read_boundary"] = {"provider": active, "status": "partial"}
         if active:
             # The write side, apart from the read side: codex reads everything but its
             # sandbox stops writes; agy stops neither, and `agy_guard` only reports a write

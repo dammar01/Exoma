@@ -80,5 +80,5 @@ Relay canonical `[VERIFICATION]` (`meta.command=verify`, `meta.invocation=verify
 ## Limits
 - `config.json` only sets defaults; no knob weakens origin/write policy. Real domains still require `allow_remote` + exact `allowed_origins` in `config.json`.
 - Known gaps: private hosts controlled by others on the same network, GET mutations, WebSockets, and service workers are outside the guard; resolver pinning is Chromium-only.
-- Credentials never pass through chat, request, prompts, or artifacts. When the second_agent provider is `codex`, warn that `secrets.json` read boundary is `NOT_ENFORCEABLE`.
+- Credentials never pass through chat, request, prompts, or artifacts. `secrets.json` is on the secret-file list: a delegated result with `secret_reads: not_enforced` means that call could have read it — say so. On `opencode` a text search can still print a line of it.
 - One session = one request; sessions share only `config.json` `e2e`. Metrics log `e2e_run` / `e2e_draft` rows in `.workflow/data/quality.jsonl`.

@@ -12,7 +12,7 @@ the package, `src/exoma/` in the repository.
 Two roles, strictly separated:
 
 - **main_agent** — the agent you use (Claude Code, Agy, Codex CLI, or OpenCode). Orchestrator, user interface, and the **only** one allowed to write files.
-- **second_agent** — the selected provider (OpenCode, Codex, Agy, or Claude Code), a **read-only** evidence gatherer by role. Not the final answer. How far that is enforced depends on the provider: OpenCode, Codex and Claude Code calls cannot write, Agy writes are only detected afterwards, and only OpenCode also denies secret-file reads. See [Security](security.md).
+- **second_agent** — the selected provider (OpenCode, Codex, Agy, or Claude Code), a **read-only** evidence gatherer by role. Not the final answer. How far that is enforced depends on the provider: OpenCode, Codex and Claude Code calls cannot write, Agy writes are only detected afterwards, and each denies files named like secrets as far as its CLI can, OpenCode only partly. See [Security](security.md).
 
 Terms: `main_agent` and `second_agent` are the identifiers the runtime, hooks, skills and
 JSON fields use. Prose elsewhere may say *primary agent* and *second agent* (or *secondary
@@ -1065,7 +1065,7 @@ execute or commit approval only when the explicit command begins the submitted p
 This is weaker provenance than Claude's source field. Codex hooks also require trust,
 may be disabled by the user, and do not cover every specialized tool path; the gate is a
 workflow guardrail, not an OS security boundary. Codex's write sandbox for the second
-agent remains independent of the host hooks, and its read boundary remains unenforceable.
+agent remains independent of the host hooks, and its secret-file denial depends on the machine's sandbox ([security](security.md)).
 See [OpenAI's hook documentation](https://learn.chatgpt.com/docs/hooks) for current event
 and tool coverage.
 
@@ -1089,7 +1089,7 @@ prefix does not guarantee approval. See [OpenAI's Auto-review documentation](htt
 
 Keep waiting on the same running session. When the runner itself is escalated, its children
 inherit that environment; provider-specific restrictions remain separate. The Codex second
-agent still uses `--sandbox read-only` and `approval_policy="never"`. Exoma does not change
+agent still runs in its own sandbox without write access and with `approval_policy="never"`. Exoma does not change
 the host's approval policy or write a network grant into its configuration.
 
 **Codex host on a `workspace-write` sandbox.** Every delegated call writes the global job
@@ -1663,11 +1663,11 @@ At `init`, its source is, first that exists, the seed of the host that ran it (`
 
 | | `opencode` | `codex` | `agy` | `claude` |
 | --- | --- | --- | --- | --- |
-| Secret-file read boundary | **enforced** via `<project_root>/opencode.json` | **none** | **none** | **none** |
-| Write sandbox | yes | yes (`--sandbox read-only` + `approval_policy="never"`) | **no** — writes in the working tree, and changes to files matching the secret patterns (ignored ones included), are only *detected* (`core/policy/agy_guard.py`), not prevented | yes — the session has only `Read`, `Grep` and `Glob` (`--tools`); no write, edit or shell tool exists |
+| Secret-file read boundary | **partial** via `<project_root>/opencode.json`: refused to the read tool; `grep` is matched by search text | permission profile on argv, where the sandbox can hold it | denied paths in a per-call settings file, `--sandbox` for the shell, where the release reads them | `Read(...)` deny rules in a per-call settings file, covering `Read`, `Grep`, `Glob` |
+| Write sandbox | yes | yes (`--sandbox read-only`, or the read-deny profile in its place, + `approval_policy="never"`) | **no** — writes in the working tree, and changes to files matching the secret patterns (ignored ones included), are only *detected* (`core/policy/agy_guard.py`), not prevented | yes — the session has only `Read`, `Grep` and `Glob` (`--tools`); no write, edit or shell tool exists |
 | Selection | no question | confirmed in the `/.provider` picker | confirmed in the `/.provider` picker | confirmed in the `/.provider` picker |
 | Project-root boundary config | file, refreshed on every `init`/`upgrade` | no such layer | no such layer | no such layer |
-| `boundary` (`config/providers.py`) | `reads: secrets_denied`, `writes: denied` | `reads: unbounded`, `writes: sandboxed` | `reads: unbounded`, `writes: unbounded` | `reads: unbounded`, `writes: denied` |
+| `boundary` (`config/providers.py`) | `reads: secrets_partial`, `writes: denied` | `reads: unbounded`, `writes: sandboxed` | `reads: unbounded`, `writes: unbounded` | `reads: unbounded`, `writes: denied` |
 | Second-agent instructions | `~/.config/opencode/AGENTS.md` block | `~/.codex/AGENTS.md` block | custom agent `~/.gemini/config/agents/exoma-second-agent/agent.md`, passed as `--agent` only while that file is installed (`provider_agent`, default `exoma-second-agent`, env `EXOMA_AGY_AGENT`) | `~/.claude/exoma/second-agent.md`, passed with `--append-system-prompt-file` while that file is installed |
 | Prompt transport | attached file (`-f`) | stdin | argv | stdin |
 
@@ -1685,7 +1685,7 @@ write tool, and nothing of the user's CLAUDE.md or SessionStart hooks was in con
 no model listing, so the picker offers the bundled list (aliases `opus`, `sonnet`, `haiku`, then
 pinned ids) and accepts any other id typed in.
 
-`codex`, `agy` and `claude` are reported by `doctor` as `not_enforceable` with `trusted: true`: each can read every project file and receive the full process environment — their boundary is the agent's obligation, not runtime enforcement. Choosing `codex`, `agy` or `claude` needs no variable or config key. The `/.provider` catalog gives each provider a `boundary_warning` (null for opencode) — `providers.provider_boundary_warning`, worded from the provider's `boundary`: codex "can read every file", agy "can read AND write every file" — and the picker quotes it in one confirmation question before applying. Every apply of such a provider, including direct mode (`/.provider <provider> ...`) and `exoma install --provider`, which ask nothing, returns the same text first in `meta.warnings` (the installer prints it as a plan warning). Nothing is refused: the acknowledgement is prompt-level, not runtime-enforced.
+`codex`, `agy` and `claude` are reported by `doctor` as `not_enforceable` with `trusted: true`: each can read every project file with an ordinary name, and whether secret files are denied is reported per call (`secret_reads`). OpenCode is reported as `partial`. Choosing `codex`, `agy` or `claude` needs no variable or config key. The `/.provider` catalog gives each provider a `boundary_warning` (null for opencode) — `providers.provider_boundary_warning`, worded from the provider's `boundary`: codex "can read every file in the project with an ordinary name", agy "can read AND write" — and the picker quotes it in one confirmation question before applying. Every apply of such a provider, including direct mode (`/.provider <provider> ...`) and `exoma install --provider`, which ask nothing, returns the same text first in `meta.warnings` (the installer prints it as a plan warning). Nothing is refused: the acknowledgement is prompt-level, not runtime-enforced.
 
 The write side is reported separately. `doctor` writes `checks.second_agent_write_boundary` (`{provider, writes}`) and, only for `writes: unbounded` (`agy`), one additional `WARNING: second_agent provider '<p>' can WRITE ...` in `recommended_fixes` — still not an issue. Every delegated result that reaches the provider stage (success or failure) carries `meta.provider_boundary` (`{reads, writes}`), and for `agy` also `meta.provider_write_warning`.
 
@@ -1702,7 +1702,7 @@ codex thread) and rerun; if a new thread also fails, update codex and run
 agent via `/.provider`. When what failed is a resume, the same error carries
 `meta.reason: resume_sandbox_failed` and a resume-specific `next_action`: the failing codex release,
 `/clear` (the old thread's context is not carried over), then pin codex to `stable_version` if every
-resume keeps failing. Resume sends the sandbox as `exec --sandbox read-only resume <id> …`
+resume keeps failing. Where the read-deny profile does not hold, resume sends the sandbox as `exec --sandbox read-only resume <id> …`
 (the `exec` flag before the subcommand), not `-c sandbox_mode=…`: that `-c` form, together with the
 deny-read profile, is what made resume get rejected on the codex releases listed in
 [Provider releases](#provider-releases); the flag form resumes on the releases tested
@@ -1712,13 +1712,13 @@ needs the `elevated` backend, and choosing a weaker one (`[windows] sandbox = "u
 process) is recorded in `meta.provider_version`, in the usage row (`provider_version`), and in
 `doctor` (`checks.provider_version`).
 
-Codex sends the same deny list as a `-c permissions.workflow.filesystem` flag on every call, but that flag stops nothing. Tested against codex-cli 0.147.0 in `exec` mode: denying `**` and `**/*` for `:workspace_roots` and then asking for a file in that root still returned its contents, exit 0. Codex reads by running a shell, and `--sandbox read-only` (together with `approval_policy="never"`, see above) restricts **writes**, not reads.
+Codex takes the same deny list as a `-c permissions.workflow.filesystem` profile. Beside `--sandbox read-only` that profile stops nothing, because the flag selects the legacy policy, which implies full read access (codex-cli 0.147.0). Without the flag, and with `:root` readable, the sandbox enforces it on shell commands: on 0.173.0 with the elevated Windows sandbox, new and resumed threads were refused `.env` and opened an ordinary file. The unelevated Windows sandbox refuses to start with such a profile. So the adapter runs `codex sandbox` once per process on a scratch `.env`; when it is refused, calls use the profile, otherwise they keep `--sandbox read-only`. `approval_policy="never"` and `shell_environment_policy.inherit="core"` ride both forms.
 
-This means a codex second_agent can read every file in the project you point it at, `.env` included. `init` reports this as `status: not_enforceable` with `permissions_enforced: 0`, and `src/exoma/_bundle/config/providers/codex/AGENTS.md` tells its agent that avoiding secret files is its own obligation — an instruction, not enforcement.
+Where the profile does not hold, a codex second_agent can read every file in the project you point it at, `.env` included, and the result says so (`secret_reads: not_enforced`, `provider_read_warning`). The guarantee depends on the machine, so `init` still reports this as `status: not_enforceable` with `permissions_enforced: 0`, and `src/exoma/_bundle/config/providers/codex/AGENTS.md` tells its agent that avoiding secret files is its own obligation — an instruction, not enforcement.
 
-Use `codex` when the project holds no secrets, or when you accept the risk. For a project whose secrets must stay unreadable to second_agent, use `opencode`.
+For a project whose secrets must stay unreadable to second_agent, use `claude`, or `codex` or `agy` once a result shows `secret_reads: denied`. `opencode` leaves the search gap above.
 
-Since agent-workflow 3.7.1 this position is explicit: `codex` and `agy` (and `claude` since Claude Code was added as a secondary provider) are treated as **trusted providers**. Besides having no read boundary, their adapters pass the full process environment to the provider CLI (credentials in env become visible). That is accepted as a risk, not fixed with an allowlist — an allowlist could break the provider CLI's auth, and a provider that can already read `.env` is protected by nothing through a trimmed env. Instead, the risk is always visible: `/.doctor` writes a `second_agent_read_boundary` check and one `WARNING` in `recommended_fixes` whenever the active provider is `codex`, `agy`, or `claude` (not an issue — readiness stays READY), and `/.provider` mentions it when selecting. The check carries `secret_files: {count, sample, truncated}` from `core/policy/secret_patterns.find_secret_files`: project files whose path matches the canonical secret patterns, ignored files included, skipping dependency and build directories (`node_modules`, `vendor`, `.venv`, `dist`, `build`, …) and `.git`/`.workflow`, at most 50,000 entries per scan (`truncated: true` past that). The warning names up to five of them. Files are matched by name only; contents are never opened. The threat model behind these choices: [security.md](security.md).
+Since agent-workflow 3.7.1 this position is explicit: `codex` and `agy` (and `claude` since Claude Code was added as a secondary provider) are treated as **trusted providers**. Every file with an ordinary name stays readable to them, in the project and outside it. Their adapters withhold secret environment variables ([provider environment](#provider-environment)). The remaining risk is always visible: `/.doctor` writes a `second_agent_read_boundary` check and one `WARNING` in `recommended_fixes` whenever the active provider is `codex`, `agy`, or `claude` (not an issue — readiness stays READY), and `/.provider` mentions it when selecting. The check carries `secret_files: {count, sample, truncated}` from `core/policy/secret_patterns.find_secret_files`: project files whose path matches the canonical secret patterns, ignored files included, skipping dependency and build directories (`node_modules`, `vendor`, `.venv`, `dist`, `build`, …) and `.git`/`.workflow`, at most 50,000 entries per scan (`truncated: true` past that). The warning names up to five of them. Files are matched by name only; contents are never opened. The threat model behind these choices: [security.md](security.md).
 
 #### `/.provider` model catalog
 
@@ -2327,7 +2327,7 @@ turn — reach no marker code and leave the flag in place.
 ## Provider releases
 
 Each provider in `config/providers.py` names the CLI release this workflow version was tested on
-(`stable_version`): opencode `1.19.6`, codex `0.173.0`, agy `1.5.23`, claude `2.1.336`. The runtime reads
+(`stable_version`): opencode `1.19.6`, codex `0.173.0`, agy `1.6.6`, claude `2.1.336`. The runtime reads
 `<cli> --version` (`core/provider/versions.py`; the first line containing a semver, from stdout
 then stderr) at most once per process and stores it per user (`%LOCALAPPDATA%` or
 `$XDG_CACHE_HOME`/`~/.cache`, file `exoma/provider-versions.json`), keyed by the executable's path,
@@ -2719,18 +2719,36 @@ outside the root, home-relative paths, and bare sensitive files such as `credent
 are rejected. OpenCode uses `external_directory: deny` at the root level of the project's `opencode.json`
 (applying to any agent, including the `EXOMA_OPENCODE_AGENT` override) and in
 `agent.plan`; file discovery must go through the built-in Read/Grep/Glob. Bash only allows
-the registered read-only Git commands.
+the registered Git commands, each spelled exactly, none of which prints file content. An argument of
+the model's own would reopen the files the read rules close (`git diff --no-index`, `git status -vv`)
+or print a variable (`git rev-parse $NAME`).
+
+#### Provider environment
 
 The OpenCode process environment (bootstrap, probe, run) no longer inherits `os.environ`.
 The child gets an allowlist of OS/network variables (`PATH`, temp, locale, proxy/CA,
-`HOME`/`USERPROFILE`/`APPDATA`/`XDG_*`, `OPENCODE_*`) plus the keys from `.env` in the active project
-root (`adapters/shared/child_env.py`). `opencode auth login` auth is still read from
+`HOME`/`USERPROFILE`/`APPDATA`/`XDG_*`, `OPENCODE_*`) plus, from the active project's `.env`, the keys
+OpenCode signs in with (`adapters/shared/child_env.py`): names its config refers to as `{env:NAME}`,
+the known model providers' `*_API_KEY`, and passthrough names. `opencode auth login` auth is still read from
 `~/.local/share/opencode/auth.json`; provider keys referenced in config as `{env:NAME}`
 must be in the project `.env`. Call meta records `env_policy`, `project_dotenv`,
-`project_dotenv_keys`, `parent_env_dropped` (counts, no values). Codex/agy are unchanged.
+`project_dotenv_keys`, `project_dotenv_withheld`, `parent_env_dropped` (counts, no values).
+
+Codex, Claude Code and Agy get the parent environment without the variables that hold a secret: a
+name with a word such as `TOKEN`, `SECRET`, `PASSWORD` or `_KEY` (joined ones like `PGPASSWORD` too), or a value with a credential's
+shape. Kept are proxy and CA variables and what the CLI signs in with: `OPENAI_*`, `CODEX_*`,
+`AZURE_OPENAI_*` and the `env_key` names in `config.toml` for Codex; `ANTHROPIC_*`, `CLAUDE_*` and,
+when `CLAUDE_CODE_USE_BEDROCK`, `_VERTEX` or `_FOUNDRY` is set, that cloud's variables for Claude
+Code; `GEMINI_*`, `ANTIGRAVITY_*`, `GOOGLE_API_KEY` and `GOOGLE_APPLICATION_CREDENTIALS` for Agy. Call
+meta records `env_policy: secrets_withheld` and `parent_env_withheld`.
+
+`EXOMA_AGENT_ENV_PASSTHROUGH` is a comma-separated list of names every provider gets as well. Use it
+when a login fails after an upgrade because it needs a variable withheld here.
 
 All adapter content and metadata, including errors, timeouts, bootstrap, probe, and
-`call.meta.json`, go through recursive redaction. Raw process arguments are not stored;
+`call.meta.json`, go through recursive redaction: credential shapes, whole private-key blocks, and the
+literal values of withheld variables and of secret-named keys in the project's `.env` files (8
+characters or more, not a plain word). Raw process arguments are not stored;
 telemetry only carries the count, length, and hash of argv.
 
 ### Inspect session retention
@@ -2938,7 +2956,7 @@ runtime takes its id from the CLI's own output and stores it, and later calls re
 | Provider | Where the id comes from | How a later call resumes |
 | --- | --- | --- |
 | `opencode` | `session.id=ses_...` in the log | `-s <id>` |
-| `codex` | the `thread.started` event | `codex exec --sandbox read-only resume <id>` |
+| `codex` | the `thread.started` event | `codex exec resume <id>` with the read-deny profile, or `codex exec --sandbox read-only resume <id>` |
 | `agy` | the `init` event, or agy's server log | `--conversation <id>` |
 | `claude` | the CLI's stream-json events | `--resume <id>` |
 

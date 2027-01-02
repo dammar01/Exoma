@@ -10,6 +10,7 @@ import sys
 import tempfile
 import threading
 import time
+import tomllib
 from pathlib import Path
 
 from exoma import check
@@ -985,7 +986,7 @@ def _test_doctor_read_boundary_warning() -> None:
         for provider, expected, writes in (
             ("codex", "not_enforceable", "sandboxed"),
             ("agy", "not_enforceable", "unbounded"),
-            ("opencode", "enforceable", "denied"),
+            ("opencode", "partial", "denied"),
         ):
             config = read_json_file(config_path)
             config["provider"] = provider
@@ -1172,6 +1173,7 @@ def _test_secret_files() -> None:
         scripts = (repo / "src" / "exoma" / "core" / "runtime" / "scripts.py").read_text(encoding="utf-8")
         read |= set(re.findall(r"EXOMA_([A-Z_]+):-", scripts))
         read.discard("HOME")
+        read.discard("AGENT_ENV_PASSTHROUGH")  # newer than the rename: it never had a legacy spelling
         assert_true(
             read == set(settings.LEGACY_ENV_NAMES),
             f"LEGACY_ENV_NAMES must match the EXOMA_ names read: missing {sorted(read - settings.LEGACY_ENV_NAMES)}, "
@@ -1927,6 +1929,34 @@ def _assert_codex_provider() -> None:
         f"a resumed call must not carry the sandbox through -c sandbox_mode: {resumed}",
     )
 
+    # The read boundary: enforced where the sandbox can, the old form plus a warning where not.
+    from exoma.adapters.providers import codex_adapter as codex_module
+    from exoma.core.policy.secret_patterns import codex_permission_args, codex_read_deny_args
+
+    with tempfile.TemporaryDirectory(prefix="exoma-codex-deny-") as tmp:
+        (Path(tmp) / ".env").write_text("x", encoding="utf-8")
+        for argv in (fresh, resumed):
+            key = (argv[0], "")
+            saved = dict(codex_module._READ_DENY_GAPS)
+            try:
+                codex_module._READ_DENY_GAPS[key] = None
+                bounded = adapter._enforce_read_deny(argv, {}, tmp)
+                start = bounded.index("default_permissions=\"workflow\"") - 1
+                assert_true("--sandbox" not in bounded and bounded[start:start + 4] == codex_read_deny_args()
+                            and adapter.read_meta == {"secret_reads": "denied"},
+                            f"the profile replaces the flag that overrides it: {bounded} {adapter.read_meta}")
+                codex_module._READ_DENY_GAPS[key] = "its sandbox could not run with read rules"
+                assert_true(adapter._enforce_read_deny(argv, {}, tmp) == argv
+                            and adapter.read_meta["secret_reads"] == "not_enforced"
+                            and "1 secret file" in adapter.read_meta["provider_read_warning"],
+                            f"an unable sandbox keeps the call and warns: {adapter.read_meta}")
+            finally:
+                codex_module._READ_DENY_GAPS.clear()
+                codex_module._READ_DENY_GAPS.update(saved)
+            assert_true('shell_environment_policy.inherit="core"' in argv, f"the model's shell gets core variables: {argv}")
+            assert_true(codex_permission_args()[3] in argv, "the declared form is what the swap looks for")
+    adapter.read_meta = {}
+
     # The seam that has not been fixed yet: config/settings.py defaults provider_command to
     # opencode's binary for every provider. Pointed at the wrong CLI, this adapter must
     # refuse rather than run it — a silent substitution would return evidence from a
@@ -2586,7 +2616,9 @@ def _assert_codex_provider() -> None:
         f"restate the overstatement this field was corrected to end: {boundary}",
     )
     assert_true(
-        any("does NOT enforce" in warning for warning in boundary["warnings"]),
+        any("does NOT enforce" in warning for warning in boundary["warnings"])
+        and not any("does NOT enforce" in warning for warning in boundary["workspace_warnings"])
+        and set(boundary["workspace_warnings"]) <= set(boundary["warnings"]),
         "the non-enforcement must be stated in the warnings a user actually reads, not only "
         f"encoded in a status string: {boundary['warnings']}",
     )
@@ -2629,6 +2661,45 @@ def _assert_codex_provider() -> None:
     # a file, `grep` prints its matching lines — so every such block carries the whole list.
     # Checking `read` alone let `grep` fall eight patterns behind: a keystore `read` refused,
     # `grep` would print.
+    from exoma.core.policy.secret_patterns import (
+        SECRET_SEARCH_PATTERNS, agy_deny_rules, claude_deny_rules, codex_read_deny_args,
+        find_secret_files, is_secret_path)
+
+    assert_true(is_secret_path("PROD.ENV") and is_secret_path(".workflow/e2e/secrets.json")
+                and not is_secret_path(".env.example"), "case and Exoma's own login store are covered")
+    plan = json.loads((project_json.parent / "opencode.template.json").read_text(encoding="utf-8"))["agent"]["plan"]["permission"]
+    assert_true(plan["bash"].pop("*") == "deny" and set(plan["bash"].values()) == {"allow"}
+                and not any("*" in command or "$" in command for command in plan["bash"]),
+                f"opencode's shell takes exact commands only, no argument of the model's: {plan['bash']}")
+    shows_content = [c for c in plan["bash"] if c.startswith(("git diff", "git show", "git blame", "git log -p"))
+                     and not any(flag in c for flag in ("--stat", "--name-only", "--name-status"))]
+    assert_true(not shows_content, f"no allowed command prints file content: {shows_content}")
+    assert_true(plan["grep"] == {p: "deny" for p in SECRET_SEARCH_PATTERNS}, "the search refusals match their one list")
+    claude_rules = claude_deny_rules()
+    assert_true({"Read(//**/.env)", "Read(//**/*.env)", "Read(//proc/**)"} <= set(claude_rules), f"{claude_rules}")
+    enforced = codex_read_deny_args()
+    tomllib.loads(enforced[3])
+    assert_true('":root"="read"' in enforced[3] and '"**/.env"="none"' in enforced[3], f"{enforced}")
+    with tempfile.TemporaryDirectory(prefix="exoma-agy-deny-") as tmp:
+        for folder in ("sub", ".next/standalone", "build", "node_modules/x", ".git", ".workflow/e2e"):
+            (Path(tmp) / folder).mkdir(parents=True)
+        denied = [".env", ".next/standalone/.env", ".workflow/e2e/secrets.json", "build/prod.env",
+                  "node_modules/x/.env", "sub/prod.env"]
+        for name in (*denied, "a.txt", ".env.example", ".git/x.env"):
+            (Path(tmp) / name).write_text("x", encoding="utf-8")
+        rules, complete = agy_deny_rules(tmp)
+        assert_true(complete and rules == ["write_file(*)", *(f"read_file({Path(tmp).as_posix()}/{n})" for n in denied)],
+                    f"every secret file is denied, build and dependency copies included: {rules}")
+        assert_true(find_secret_files(tmp)["files"] == [".env", ".workflow/e2e/secrets.json", "sub/prod.env"],
+                    "the doctor's report still leaves build and dependency folders out")
+        assert_true(find_secret_files(tmp, everywhere=True, max_entries=1)["truncated"], "a cut scan says so")
+    # Subagents do not take the plan agent's search refusals: each one that can grep has its own.
+    for agent in sorted((project_json.parent / "agents").glob("exm-*.md")):
+        front = agent.read_text(encoding="utf-8").split("---")[1]
+        refused = re.findall(r'^    "([^"]+)": deny$', front, re.M)
+        assert_true("\n  grep: deny\n" in front or tuple(refused) == SECRET_SEARCH_PATTERNS,
+                    f"{agent.name} can search for a credential: {refused}")
+
     permission = json.loads(project_json.read_text(encoding="utf-8"))["permission"]
     path_blocks = {name: block for name, block in permission.items() if isinstance(block, dict)}
     assert_true(

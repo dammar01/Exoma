@@ -47,6 +47,41 @@ def _test_key_pattern_needs_a_left_boundary() -> None:
     for text in (key, f"KEY={key}", f'"{key}"', f"Bearer-less {key}", f"API_KEY_{key}", f"/{key}"):
         clean, hits = redact_value(text)
         assert_true(key not in clean and hits, f"key survived redaction: {text!r} -> {clean!r}")
+    _check_private_key_body()
+    _check_named_assignments()
+
+
+def _check_private_key_body() -> None:
+    from exoma.utils.redact import redact
+
+    line = "MIIEowIBAAKCAQEA" + "x7Kq" * 12
+    for kind in ("RSA PRIVATE KEY", "OPENSSH PRIVATE KEY", "PRIVATE KEY", "PGP PRIVATE KEY BLOCK"):
+        head, end = f"-----BEGIN {kind}-----", f"-----END {kind}-----"
+        for text in (
+            f"a\n{head}\n{line}\n{line}\nshort==\n{end}\nb",
+            f"a {head}\\n{line}\\n{line}\\n{end} b",
+            f"a\n1\t{head}\n2\t{line}\n3\t{line}\n4\t{end}\nb",
+            f"a\n{head}\n{line}\n{line}\nb",
+        ):
+            clean, hits = redact(text)
+            assert_true("x7Kq" not in clean and hits == [{"kind": "private key", "count": 1}],
+                        f"the key body survived: {clean!r} {hits}")
+            assert_true(clean.startswith("a") and clean.endswith("b"), f"text around the key is kept: {clean!r}")
+    two = f"-----BEGIN PRIVATE KEY-----\n{line}\n-----END PRIVATE KEY-----"
+    assert_true(redact(f"{two}\nkept\n{two}")[0].count("kept") == 1, "text between two keys is kept")
+
+
+def _check_named_assignments() -> None:
+    from exoma.utils.redact import redact
+
+    for text in ("AWS_SECRET_ACCESS_KEY=wJalrXUtnFEMI/K7MDENG/bPxRfi", 'GITHUB_TOKEN: "abcd1234efgh5678ijkl"',
+                 "MY_ENCRYPTION_KEY=q1w2e3r4t5y6u7i8o9"):
+        clean, hits = redact(text)
+        assert_true(hits and "1234efgh" not in clean and "UtnFEMI" not in clean and "q1w2e3" not in clean,
+                    f"a named secret survived: {clean!r}")
+    for text in ('API_TOKEN = os.getenv("API_TOKEN")', "GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}",
+                 "uses API_TOKEN from the environment", "MAX_TOKENS=200000"):
+        assert_true(redact(text) == (text, []), f"naming a variable is not a secret: {redact(text)}")
 
 
 def _test_redaction_boundary() -> None:

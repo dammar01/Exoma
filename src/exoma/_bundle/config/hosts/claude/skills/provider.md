@@ -25,7 +25,7 @@ LOCAL. No second_agent, no job, no lock. The runtime writes the config — you N
     Every OS ({{SHELL_TOOL}}): bash '<work_dir>/.workflow/run.sh' provider{{MAIN_HOST_OPTION}} --session '<MAIN_SESSION_ID>'
 
 The reply carries `meta.providers[]` (`name`, `installed`, `detail`, `models[] {id, efforts, effort_in_id?}`,
-`newest`, `models_source`, `boundary_warning` (null when the provider keeps a read boundary)) plus
+`newest`, `models_source`, `boundary_warning` (null for opencode, whose project file denies secret files to its read tool)) plus
 `meta.current` (the active provider/model/effort, and `routes` = each route's current model),
 `meta.selectable_routes` (the routes that may be chosen) and `meta.source`.
 
@@ -37,9 +37,11 @@ The reply carries `meta.providers[]` (`name`, `installed`, `detail`, `models[] {
 1. **Provider** — options from `providers[]`. `installed:false` → still show it, say in the `description`
    that its CLI is not on PATH; do not make it the first option.
    A provider with a `boundary_warning` (e.g. codex, agy, claude) → its `description` MUST carry that warning's
-   substance: no read boundary (it can read every project file, `.env` included; agy can also
-   write) and it receives the full environment — treated as a trusted provider. The only
-   enforced read boundary is `opencode`'s. This is a warning, not a refusal of the menu: the
+   substance: it can read every project file with an ordinary name (agy can also write). Files
+   named like secrets are denied on each call where this machine's CLI can (`secret_reads` in the
+   result), and secret environment variables are withheld — treated as a trusted provider.
+   `opencode` has no warning but is not airtight: its read tool refuses secret files, a text
+   search can still print a matching line. This is a warning, not a refusal of the menu: the
    choice is the user's, confirmed in STEP 2c.
 2. **Model** — options from the chosen provider's `models[]` (at most 20, already newest first).
    The FIRST option = `newest`, label ending in " (Recommended)" — the newest model the provider's
@@ -73,11 +75,11 @@ drops it for a model that takes none.
 Follow the current user-input tool schema and limits.
 Do not add an "other" option yourself — "Other" is automatic.
 
-## STEP 2c — Confirm a provider without a read boundary (codex, agy, claude)
+## STEP 2c — Confirm a provider with a boundary warning (codex, agy, claude)
 The chosen provider has a `boundary_warning` → ONE {{QUESTION_TOOL}} before STEP 3, its
 `question` quoting that warning: "Use <provider> as the second agent?" with two options:
-**Use <provider>** (description: it can read every project file and the environment; agy can
-also write — accepted as a trusted provider) and **Pick another** (description: back to
+**Use <provider>** (description: it can read every project file with an ordinary name;
+secret files are denied where its CLI can; agy can also write — accepted as a trusted provider) and **Pick another** (description: back to
 question 1). Pick another → repeat STEP 2 from the provider question; nothing is written.
 This question is the whole acknowledgement: there is no variable or config key behind it.
 opencode, or any provider whose `boundary_warning` is null → skip this step.
@@ -113,7 +115,7 @@ config_hint: <updated true|false + reason>
 foreign_values: <meta.foreign_values, or "empty">  — NOT empty = the config names another provider
   in `provider_command`/`provider_agent`/model; show it in full, never summarize it away.
 warnings: <meta.warnings, or "none">
-read_boundary: <opencode → "enforced (opencode.json)" | any provider with boundary_warning (codex/agy/claude) → "NONE — the second_agent can read every file including `.env` and receives the full environment (trusted provider; agy can also write)">
+read_boundary: <opencode → "partial (opencode.json): secret files refused to its read tool, not to a text search" | any provider with boundary_warning (codex/agy/claude) → "per call: secret files denied where this CLI can (`secret_reads` in each result), every other file readable, secret environment variables withheld (trusted provider; agy can also write)">
 status: APPLIED | REFUSED
 
 REFUSED → name the reason + next_action; do not offer to continue with another command.

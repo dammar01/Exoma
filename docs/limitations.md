@@ -108,6 +108,13 @@ guarantees more than it does.
   gitlink lookup, an exhausted content-snapshot budget, or missing Git produce
   `checked: false`. Other processes can cause the observed changes. Per-provider details are
   in the [security page](security.md).
+- **OpenCode's search can print a secret line.** Its `grep` permission sees the search text, not
+  the file. Searches that name a credential are refused; one for an unrelated word is not. The
+  [security page](security.md) says which provider to use when that matters.
+- **OpenCode sees no diff.** Its shell takes a few exact git commands that print no file content,
+  so a comparison with the old version is reported as a supporting gap, as on Claude Code.
+- **Codex's secret-file denial depends on its sandbox**, and a call without it says so in
+  `provider_read_warning` instead of failing.
 - **The recursion guard trusts an environment variable.** A `second_agent` process is refused
   `recursion_refused` when it asks the runtime to delegate, queue a job or change execution
   state, recognised by `WORKFLOW_AGENT_ROLE=second_agent`. A child that can run commands (agy)

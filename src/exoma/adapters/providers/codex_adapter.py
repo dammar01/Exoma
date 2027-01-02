@@ -39,17 +39,20 @@ not a rename of it:
    `[permissions.<profile>.filesystem]`, passed on every call from `core/secret_patterns.py`
    — the same secret list opencode denies, in codex's dialect. It parses, and it stops
    nothing: probed against codex-cli 0.147.0, denying `**` and `**/*` for `:workspace_roots`
-   and then asking `codex exec` for a file in that root returns the file at exit 0. Codex
-   reads by spawning a shell, and no shell read is routed through the permission map.
+   and then asking `codex exec` for a file in that root returns the file at exit 0.
 
-   The flags still ship. They cost four argv elements, they are already correct for the day
-   codex gates shell reads, and codex has no project-scoped config layer to install them
-   into anyway (a `.codex/config.toml` in a project root is not loaded at all), so argv is
-   not merely the tidier route here, it is the only one. What must not happen again is
-   anyone reading their presence as protection: `adapters/install/codex_install.py` reports
-   `not_enforceable` with `permissions_enforced: 0`, and `_bundle/config/providers/codex/AGENTS.md` tells
-   the agent that avoiding secret files is its own obligation. A codex second_agent can read
-   every file in the project it is pointed at.
+   The reason was the flag beside it: `--sandbox read-only` is the legacy policy, which
+   implies full read access. Without the flag, and with `:root` readable, a sandbox that can
+   express the rules enforces them on shell commands. Probed on 0.173.0 with the Windows
+   elevated sandbox, new and resumed threads: `.env` is refused, an ordinary file opens. The
+   unelevated Windows sandbox will not start with such a profile. So the adapter asks the
+   installed sandbox first (`_read_deny_gap`), and where the answer is no it keeps the old
+   form and warns in the call's meta (`provider_read_warning`). `boundary` in
+   config/providers.py stays `unbounded`, because the guarantee depends on the machine.
+
+   The variables codex signs in with stay out of the model's shell (`_SHELL_ENV_ARGS`).
+   Argv is the only route for all of this: a `.codex/config.toml` in a project root is not
+   loaded at all.
 
 `--output-schema` is deliberately unused. It would force the final message into JSON, and
 the workflow's contract is the text blocks `[EVIDENCE]`/`[DIGEST]` — schema-forcing here
@@ -74,7 +77,8 @@ from exoma.config.settings import (
 from exoma.core.evidence.contract import has_grounded_evidence_anchor
 from exoma.core.evidence.contract import make_error as _contract_make_error
 from exoma.core.evidence.contract import make_ok as _contract_make_ok
-from exoma.core.policy.secret_patterns import codex_permission_args
+from exoma.adapters.shared.child_env import secret_read_meta, without_secrets
+from exoma.core.policy.secret_patterns import codex_permission_args, codex_read_deny_args
 from exoma.utils import osutil
 from exoma.utils.parser import ensure_text
 from exoma.utils.redact import redact, redact_value
@@ -336,6 +340,14 @@ from exoma.adapters.shared.redaction import (  # noqa: E402
 _APPROVAL_ARGS = ("-c", 'approval_policy="never"')
 
 
+# The shell codex gives the model gets the core variables only (PATH, home, temp), never the
+# ones codex itself signs in with. Probed on 0.173.0 under both sandbox forms.
+_SHELL_ENV_ARGS = ("-c", 'shell_environment_policy.inherit="core"')
+
+# {(executable, CODEX_HOME): reason} for `CodexAdapter._read_deny_gap`; None = enforced.
+_READ_DENY_GAPS: dict[tuple, str | None] = {}
+
+
 class CodexAdapter:
     adapter = "codex"
 
@@ -356,6 +368,8 @@ class CodexAdapter:
         self.effort: str | None = None
         self.sandbox = sandbox
         self.last_call_meta: dict = {}
+        # Whether the last call refused secret files (adapters/shared/child_env.secret_read_meta).
+        self.read_meta: dict = {}
         self.on_session_created = None
 
     # ---------------------------------------------------------------- public
@@ -542,6 +556,7 @@ class CodexAdapter:
             "sandbox": self.sandbox,
             "stderr": ensure_text(outcome["stderr"]).strip(),
             "provider_version": codex_version(self.command),
+            **self.read_meta,
         }
         # A resumed call that reports a different thread id opened a new thread instead:
         # the session silently lost its state. Copied onto last_call_meta as well, which is
@@ -855,10 +870,10 @@ class CodexAdapter:
     ) -> list[str]:
         """argv for one call. `-` puts the prompt on stdin, so argv stays short.
 
-        Both branches carry the declared read boundary — declared, not enforced; see the
-        module docstring. Kept symmetric anyway: the flags are what turn into a real boundary
-        if codex ever gates shell reads, and a resumed thread that skipped them would then be
-        a hole opening only on the second call of a session, the hardest kind to notice.
+        Both branches carry the declared read boundary; `_enforce_read_deny` turns it into the
+        enforced form just before the spawn, where the sandbox can hold it. Kept symmetric: a
+        resumed thread that skipped it would be a hole opening only on the second call of a
+        session, the hardest kind to notice.
         """
         command = osutil.resolve_exe(self.command)
         boundary = codex_permission_args()
@@ -894,6 +909,7 @@ class CodexAdapter:
                 "--json",
                 "--skip-git-repo-check",
                 *_APPROVAL_ARGS,
+                *_SHELL_ENV_ARGS,
                 *boundary,
             ]
         else:
@@ -908,6 +924,7 @@ class CodexAdapter:
                 "--sandbox",
                 self.sandbox,
                 *_APPROVAL_ARGS,
+                *_SHELL_ENV_ARGS,
                 *boundary,
             ]
             if cwd:
@@ -923,6 +940,64 @@ class CodexAdapter:
 
         args.extend(effort_args("codex", self.effort))
         return args
+
+    def _read_deny_gap(self, exe: str, env: dict) -> str | None:
+        """Why this machine's codex sandbox cannot refuse secret files; None when it does.
+
+        Asked of the real sandbox, with no model call: `codex sandbox` runs one command under
+        the same profile in a scratch folder, which must print the plain file and not the
+        `.env`. Once per executable and codex home in a process.
+        """
+        key = (exe, env.get("CODEX_HOME") or "")
+        if key in _READ_DENY_GAPS:
+            return _READ_DENY_GAPS[key]
+        gap: str | None
+        try:
+            with tempfile.TemporaryDirectory(prefix="exoma-codex-") as scratch:
+                (Path(scratch) / "plain.txt").write_text("exoma-plain", encoding="utf-8")
+                (Path(scratch) / ".env").write_text("exoma-closed", encoding="utf-8")
+                show = (["cmd", "/c", "type plain.txt & type .env"] if osutil.IS_WINDOWS
+                        else ["sh", "-c", "cat plain.txt; cat .env"])
+                _code, out, err = osutil.run_bounded(
+                    [exe, "sandbox", *codex_read_deny_args(), *show], 20, cwd=scratch, env=env
+                )
+            if "exoma-closed" in out:
+                gap = "its sandbox ignores the read rules"
+            elif "exoma-plain" in out:
+                gap = None
+            elif "elevated" in err:
+                gap = 'its Windows sandbox needs `[windows] sandbox = "elevated"` in ~/.codex/config.toml'
+            else:
+                gap = "its sandbox could not run with read rules"
+        except Exception as exc:  # noqa: BLE001 — a probe that fails is a boundary not proven
+            gap = f"its sandbox could not be checked ({type(exc).__name__})"
+        _READ_DENY_GAPS[key] = gap
+        return gap
+
+    def _enforce_read_deny(self, args: list[str], env: dict, cwd: str | None) -> list[str]:
+        """`args` with the enforced read boundary where the sandbox can hold it.
+
+        `--sandbox read-only` and the profile exclude each other, so the flag goes when the
+        profile holds. Where it does not, the call keeps the old form (writes stopped, reads
+        open) and its meta says so.
+        """
+        if self.adapter != "codex" or "exec" not in args:
+            return args
+        declared = codex_permission_args()
+        start = next((i for i in range(len(args)) if args[i:i + len(declared)] == declared), None)
+        flag = args.index("--sandbox") if "--sandbox" in args else None
+        if start is None or flag is None:
+            return args
+        if args[flag + 1] != "read-only":
+            gap = f"CODEX_SANDBOX is {args[flag + 1]!r}"
+        else:
+            gap = self._read_deny_gap(args[0], env)
+        self.read_meta = secret_read_meta(self.adapter, cwd, gap)
+        if gap is not None:
+            return args
+        bounded = [*args[:start], *codex_read_deny_args(), *args[start + len(declared):]]
+        flag = bounded.index("--sandbox")
+        return [*bounded[:flag], *bounded[flag + 2:]]
 
     def _popen_capture(
         self,
@@ -940,7 +1015,7 @@ class CodexAdapter:
         needs handling.
         """
         started = time.monotonic()
-        env = os.environ.copy()
+        env, env_meta = without_secrets(self.adapter, cwd)
         # The same Codex CLI may be the user's host; its global host hooks must not
         # gate a delegated, read-only second-agent process.
         env["WORKFLOW_AGENT_ROLE"] = "second_agent"
@@ -954,6 +1029,7 @@ class CodexAdapter:
                 env["PATH"] = pwsh_status["filtered_path"]
                 pwsh_filtered = True
 
+        args = self._enforce_read_deny(args, env, cwd)
         call_meta = {"phase": phase, **_argv_meta(args), "cwd": cwd, "timeout_seconds": timeout}
         if pwsh_filtered:
             call_meta["windowsapps_path_filtered"] = True
@@ -1120,6 +1196,8 @@ class CodexAdapter:
                 # message, and the usage events are not in it.
                 "provider_usage": self.extract_usage(outcome["stdout"]),
                 **({"windowsapps_path_filtered": True} if pwsh_filtered else {}),
+                **env_meta,
+                **self.read_meta,
             }
         )
         return outcome

@@ -60,6 +60,6 @@ The secondary agent's instructions apply only to delegated calls Exoma makes; us
 
 ## Which secondary agent
 
-If unsure, choose `opencode`: it is the only provider kept from reading the project's secret
-files. The others are trusted with everything in the project. What each one can read and write
+If unsure, choose `claude`: it has no shell, cannot write, and is refused files named like
+secrets. Every provider can read the project's other files. What each one can read and write
 is in [security](../security.md); check it before you choose `agy`.

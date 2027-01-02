@@ -16,12 +16,12 @@ So the patterns live here in one canonical form, and each provider gets a transl
   is simply not loaded), so its boundary cannot be installed once; it rides on the argv of
   each call. See `codex_filesystem_permissions()`.
 
-  READ THIS BEFORE TRUSTING THE CODEX HALF: as of codex-cli 0.147.0 those permissions stop
-  nothing. Denying `**` and `**/*` for `:workspace_roots` and then asking `codex exec` for a
-  file returns that file at exit 0 — codex reads by spawning a shell, and `--sandbox
-  read-only` bounds writes rather than reads. The flags stay because they are four argv
-  elements and become real the day codex gates shell reads, but the enforced boundary today
-  is opencode's alone. `adapters/install/codex_install.py` reports this as `not_enforceable`.
+  READ THIS BEFORE TRUSTING THE CODEX HALF: it depends on the machine. Beside `--sandbox
+  read-only` those permissions stop nothing (probed on 0.147.0). Without that flag, a sandbox
+  that can express them enforces them (`codex_read_deny_args`, proven on 0.173.0); one that
+  cannot refuses to start. The adapter tests which it is and warns when it is the latter.
+* Claude Code takes them as `permissions.deny` rules (`claude_deny_rules`) and Agy as denied
+  paths (`agy_deny_rules`), both through a settings file passed on each call.
 
 Verified against codex-cli 0.147.0: `[permissions.<profile>.filesystem]` is a real config
 section, an access value of `"none"` is accepted, `"read-write"` is not (the enum rejects
@@ -33,7 +33,7 @@ dot. The distinction is the whole boundary for the files that matter most: if it
 `.netrc`, `.pgpass` and `.git-credentials`. So `codex_secret_globs()` ships BOTH spellings
 of every pattern rather than betting on the permissive reading. The duplicate costs one
 extra map entry each; the bet would have cost the secret.
-A third consumer reads the same list without translating it: `find_secret_files()` names
+Another consumer reads the same list without translating it: `find_secret_files()` names
 the files in a project that the patterns match, for the providers that cannot deny them.
 `doctor` reports those names, and `agy_guard` watches their size and mtime around each
 call, because `git status` never shows a `.gitignore`d `.env`. Neither reads a file's
@@ -86,6 +86,24 @@ SECRET_READ_PATTERNS: tuple[str, ...] = (
     "*credentials.yml",
     "*credentials.yaml",
     "*service-account*.json",
+    # Exoma's own browser-login store (core/workspace/workspace_paths.py): real credentials,
+    # under a name no generic pattern covers.
+    "*.workflow/e2e/secrets.json",
+)
+
+# Searches OpenCode refuses by their TEXT. Its grep permission is matched against the regular
+# expression, never the file, so the file patterns above cannot guard it; these refuse the
+# searches that go looking for a credential. A refusal is that one tool call's error, the run
+# goes on. Underscored on purpose: `password` alone is an ordinary word in code. A search for
+# an unrelated word still prints a matching line of a secret file (docs/security.md).
+SECRET_SEARCH_PATTERNS: tuple[str, ...] = (
+    "*API_KEY*",
+    "*ACCESS_KEY*",
+    "*PRIVATE*KEY*",
+    "*_SECRET*",
+    "*SECRET_*",
+    "*_TOKEN*",
+    "*_PASSWORD*",
 )
 
 # Files that LOOK like secrets and exist to be read. opencode carves them back out with an
@@ -108,6 +126,8 @@ _SCAN_SKIP_DIRS = frozenset({
 # Upper bound on entries visited per scan. Reaching it is reported (`truncated: True`), so a
 # huge tree degrades to "these were found, the scan stopped" rather than to silence.
 _SCAN_MAX_ENTRIES = 50_000
+# The same bound for a scan of everything, build and dependency folders included.
+_FULL_SCAN_MAX_ENTRIES = 300_000
 
 
 def is_secret_path(relative_path: str) -> bool:
@@ -115,28 +135,39 @@ def is_secret_path(relative_path: str) -> bool:
 
     Matched in opencode's dialect: `fnmatch` lets `*` cross `/` and match nothing, which is
     the reading opencode gives the same patterns (`*.env` covers `.env` and `api/.env`).
-    The allowlist wins, as it does in opencode.
+    The allowlist wins, as it does in opencode. Case is ignored: `PROD.ENV` is the same
+    secret, and on Windows and macOS the same file.
     """
-    path = relative_path.replace("\\", "/")
+    path = relative_path.replace("\\", "/").lower()
     if any(fnmatch.fnmatchcase(path, allowed) for allowed in SECRET_READ_ALLOWLIST):
         return False
     return any(fnmatch.fnmatchcase(path, pattern) for pattern in SECRET_READ_PATTERNS)
 
 
-def find_secret_files(project_root, *, max_entries: int = _SCAN_MAX_ENTRIES) -> dict:
+def find_secret_files(project_root, *, max_entries: int | None = None, everywhere: bool = False) -> dict:
     """Files under `project_root` whose path matches the deny-list: `{files, truncated}`.
 
     `files` are project-relative, `/`-separated and sorted. Ignored files are included on
     purpose — they are the ones `git status` cannot see. Symlinked directories are not
     followed, so the scan stays inside the project. Contents are never opened.
+
+    `everywhere` also enters the skipped directories, all but `.git`. A report may leave them
+    out; a list of what to DENY may not, since `.next/standalone/.env` is a copy of the real
+    one and a provider opens it like any other file.
     """
+    if max_entries is None:
+        max_entries = _FULL_SCAN_MAX_ENTRIES if everywhere else _SCAN_MAX_ENTRIES
+    skipped = {".git"} if everywhere else _SCAN_SKIP_DIRS
     root = Path(project_root) if project_root else None
     if root is None or not root.is_dir():
         return {"files": [], "truncated": False}
     found: list[str] = []
+    # The one secret file inside a skipped directory.
+    if not everywhere and (root / ".workflow" / "e2e" / "secrets.json").is_file():
+        found.append(".workflow/e2e/secrets.json")
     visited = 0
     for current, dirs, files in os.walk(root, followlinks=False):
-        dirs[:] = [d for d in dirs if d not in _SCAN_SKIP_DIRS]
+        dirs[:] = [d for d in dirs if d not in skipped]
         base = Path(current).relative_to(root)
         for name in files:
             visited += 1
@@ -245,9 +276,53 @@ def _toml_inline_table(mapping: dict[str, str]) -> str:
     return "{" + ",".join(parts) + "}"
 
 
-def codex_permission_args() -> list[str]:
-    """The `-c` pairs that DECLARE the read boundary on a single codex call.
+def codex_read_deny_args() -> list[str]:
+    """The `-c` pairs that ENFORCE the read boundary, where codex's sandbox can.
 
+    Differs from `codex_permission_args` in what it must not travel with: `--sandbox
+    read-only` selects the legacy policy, which implies full read access and overrides the
+    profile. Without it, and with read access to `:root` granted so commands can start, the
+    sandbox refuses the denied files to any shell command, and nothing is writable. Proven on
+    codex-cli 0.173.0 with the Windows elevated sandbox, on new and resumed threads. The
+    unelevated Windows sandbox refuses to start with this profile, so the adapter tries it
+    first (`CodexAdapter._enforce_read_deny`).
+    """
+    table = _toml_inline_table({".": "read", **codex_filesystem_permissions()})
+    return [
+        "-c",
+        f'default_permissions="{CODEX_PERMISSION_PROFILE}"',
+        "-c",
+        f"permissions.{CODEX_PERMISSION_PROFILE}.filesystem="
+        f'{{":root"="read","{CODEX_FILESYSTEM_SCOPE}"={table}}}',
+    ]
+
+
+def claude_deny_rules() -> list[str]:
+    """`permissions.deny` rules for Claude Code: `Read(...)` covers Read, Grep and Glob.
+
+    `//` anchors at the filesystem root, so a secret file outside the project is refused too.
+    `/proc` holds every process's environment on Linux. Like codex's map, this does not carve
+    the sample files back out: a deny rule has no exception.
+    """
+    return [*(f"Read(//{glob})" for glob in codex_secret_globs()), "Read(//proc/**)"]
+
+
+def agy_deny_rules(project_root) -> tuple[list[str], bool]:
+    """(`permissions.deny` rules for Agy, whether the scan saw the whole project).
+
+    Agy's `read_file` takes paths, not globs, so the files are named one by one from a scan
+    made just before the call. With its terminal sandbox on, the same rules bind shell
+    commands. Files outside the project are not covered.
+    """
+    found = find_secret_files(project_root, everywhere=True)
+    paths = [(Path(project_root) / name).as_posix() for name in found["files"]] if project_root else []
+    return ["write_file(*)", *(f"read_file({path})" for path in paths)], not found["truncated"]
+
+
+def codex_permission_args() -> list[str]:
+    """The `-c` pairs that DECLARE the read boundary on a codex call that cannot enforce it.
+
+    The fallback beside `--sandbox read-only`; `codex_read_deny_args` is the enforced form.
     Declare, not enforce — see the module docstring. Codex accepts and ignores them for the
     shell reads it actually performs. They ship anyway: the cost is four argv elements, and
     the alternative is having nothing in place when codex closes the gap.

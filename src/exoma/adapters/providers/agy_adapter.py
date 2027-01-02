@@ -41,6 +41,12 @@ flag names suggest.
    is detection, not prevention. An agy second_agent CAN write to the project it is
    pointed at, and the only thing asking it not to is the prompt.
 
+   Reads of secret files are another matter since `--settings` takes permission rules: a
+   denied path stays denied under `--dangerously-skip-permissions`, and under `--sandbox`
+   the rule binds shell commands too. `_popen_capture` names the project's secret files that
+   way on every call. Agy's own sign-in variable, when one is set, is still visible to its
+   shell; signing in with `agy login` avoids that.
+
 `--disable-slash-commands` rides every call. agy expands slash commands and skills in
 print mode, and the workflow's own prompts are full of `/.explore`-shaped text that must
 reach the model as characters rather than as an instruction to agy's CLI.
@@ -55,12 +61,14 @@ import threading
 import time
 from pathlib import Path
 
+from exoma.adapters.shared.child_env import secret_read_meta, settings_file, without_secrets
 from exoma.config.providers import effort_args
 from exoma.config.settings import (
     DEFAULT_POLL_INTERVAL_SECONDS,
     DEFAULT_TIMEOUT_SECONDS,
 )
 from exoma.core.policy import agy_guard
+from exoma.core.policy.secret_patterns import agy_deny_rules
 from exoma.core.evidence.contract import make_error as _contract_make_error
 from exoma.core.evidence.contract import make_ok as _contract_make_ok
 from exoma.utils import osutil
@@ -156,8 +164,15 @@ from exoma.adapters.shared.redaction import (  # noqa: E402
 )
 
 
+# The first release known to read `--settings` permission rules; older ones get neither flag,
+# since an unknown flag fails the call.
+_SETTINGS_SINCE = (1, 5, 24)
+
+
 class AgyAdapter:
     adapter = "agy"
+    # Whether the last call refused secret files (adapters/shared/child_env.secret_read_meta).
+    read_meta: dict = {}
 
     def __init__(
         self,
@@ -408,6 +423,7 @@ class AgyAdapter:
             # Never silent: a guard that could not run says so here, and a guard that
             # found a write says that. Both are louder than a missing key.
             "workspace_guard": guard,
+            **self.read_meta,
             "stderr": stderr[-2000:],
         }
         if guard.get("mutated"):
@@ -618,6 +634,37 @@ class AgyAdapter:
         phase: str,
         on_session,
     ) -> dict:
+        """One spawn with the secret files of `cwd` denied, where this release can deny them.
+
+        The rules name each file and ride a settings file for this call only. `--sandbox` is
+        what makes them bind shell commands as well as Agy's own file tool. Probed on 1.6.6,
+        Windows: `cat .env`, a recursive search, `git diff --no-index` and a Python one-liner
+        were all refused, and an ordinary file opened.
+        """
+        from exoma.core.provider.versions import read_version
+
+        found = re.search(r"(\d+)\.(\d+)\.(\d+)", read_version(self.command) or "")
+        if not found or tuple(map(int, found.groups())) < _SETTINGS_SINCE:
+            needed = ".".join(map(str, _SETTINGS_SINCE))
+            self.read_meta = secret_read_meta(self.adapter, cwd, f"it needs agy {needed} or later")
+            return self._spawn_capture(args, cwd, timeout, phase, on_session)
+        rules, complete = agy_deny_rules(cwd)
+        self.read_meta = secret_read_meta(
+            self.adapter, cwd, None if complete else "the project is too large to list every secret file"
+        )
+        with settings_file({"permissions": {"deny": rules}}) as settings:
+            return self._spawn_capture(
+                [*args, "--sandbox", "--settings", settings], cwd, timeout, phase, on_session
+            )
+
+    def _spawn_capture(
+        self,
+        args: list[str],
+        cwd: str | None,
+        timeout: int | None,
+        phase: str,
+        on_session,
+    ) -> dict:
         """Run `args`, draining both streams on threads.
 
         Threaded draining is what makes the heartbeat and the timeout kill possible:
@@ -630,7 +677,7 @@ class AgyAdapter:
         immediately is what tells it there is nothing coming.
         """
         started = time.monotonic()
-        env = os.environ.copy()
+        env, env_meta = without_secrets(self.adapter, cwd)
         env["PYTHONUTF8"] = "1"
         env["PYTHONIOENCODING"] = "utf-8"
         # Agy loads the same ~/.gemini hooks and GEMINI.md as a second agent as it does as the
@@ -762,6 +809,8 @@ class AgyAdapter:
                 **tracker.snapshot(),
                 "idle_seconds": outcome["idle_seconds"],
                 "stderr_tail": outcome["stderr"][-2000:],
+                **env_meta,
+                **self.read_meta,
             }
         )
         return outcome

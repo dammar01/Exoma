@@ -18,7 +18,7 @@ exoma               : <version> (`exoma --version`) | NOT INSTALLED
 graphify-out/       : EXISTS | MISSING
 bundle ({{HOST_CONFIG}})  : READY | DRIFTED | not_checked — `exoma install --check` (skills/CLAUDE.md/AGENTS.md vs the shipped bundle; DRIFTED → `exoma install`)
 second_agent MCP    : SAFE | RISK (<server>) | REVIEW (<server>) | NONE — scans the MCP config of the ACTIVE provider, not always opencode (context7=safe read-only; write/exec/fs/db/browser=risk)
-read boundary       : ENFORCED (opencode) | NOT_ENFORCEABLE (codex|agy|claude) — codex, agy, and claude do not enforce a read boundary (runtime: `checks.second_agent_read_boundary` status `not_enforceable`, `trusted: true`, `secret_files` = the project files matching the secret patterns); their second_agent can read every project file, `.env` included, and receives the full process environment (agy can also write). This is a WARNING about the user's choice, not NOT_READY
+read boundary       : PARTIAL (opencode) | NOT_ENFORCEABLE (codex|agy|claude) — no installed file bounds what codex, agy or claude read (runtime: `checks.second_agent_read_boundary` status `not_enforceable`, `trusted: true`, `secret_files` = the project files matching the secret patterns). Files named like secrets are denied on each call where this machine's CLI can, which the result of that call reports as `meta.secret_reads` (`denied` | `not_enforced`); every other file stays readable, and secret environment variables are withheld (agy can also write). opencode denies secret files to its read tool, but a text search can still print a matching line. This is a WARNING about the user's choice, not NOT_READY
 legacy env          : NONE | <AI_PROXY_* names> — still read; recommend renaming to EXOMA_*
 hosts               : <host>: OK | MISSING <files> per host the install chose (runtime `checks.hosts`; each selected host is listed). MISSING → `exoma install <host>`
 
@@ -27,7 +27,7 @@ hosts               : <host>: OK | MISSING <files> per host the install chose (r
 source: runtime (local) | claude (fallback)
 checks: <every STEP 2 item + status>
 mcp_second_agent: <verdict + server list + classification> — RISK/REVIEW = the second_agent goes beyond read-only, MUST be shown + reason
-read_boundary: <ENFORCED|NOT_ENFORCEABLE + provider + secret files found> — NOT_ENFORCEABLE MUST be shown, never summarized away
+read_boundary: <PARTIAL|NOT_ENFORCEABLE + provider + secret files found> — NOT_ENFORCEABLE MUST be shown, never summarized away
 status: READY | NEEDS_UPGRADE | NOT_READY
 actions: <a fix per MISSING/NOT SET item + disable/confirm a risky MCP> (empty → "none — all OK")
 `checks.workspace_layout.layout_version` 1 → the workspace still has the 3.6 layout; relay the `{{CMD:upgrade}}` recommendation (migrates to `.workflow/data/`, backs up first). `stray_at_root` → name the unknown files at the `.workflow` root, do not delete them yourself.

@@ -8,7 +8,7 @@ Security fixes apply to the latest released minor version of `exoma` on PyPI and
 
 Exoma is a local runtime around third-party coding agent CLIs. Before filing a report, please review [docs/security.md](docs/security.md) and [docs/limitations.md](docs/limitations.md) to distinguish accepted provider boundaries from unintended vulnerabilities:
 
-- **Trusted vs. confined secondary providers:** `opencode` enforces project secret-file read restrictions; `codex`, `agy`, and `claude` can read project files and the inherited environment (`agy` also allows writes and relies on post-call detection).
+- **Trusted vs. confined secondary providers:** `claude`, `agy` and, where its sandbox allows, `codex` are denied files named like secrets; `opencode` denies them to its read tool only, and a text search can still print a matching line. Every other project file is readable, and secret environment variables are withheld (`agy` also allows writes and relies on post-call detection). Each result reports `secret_reads`.
 - **Host hook boundaries:** Supported file-write tools are gated per host (`claude`, `agy`, `codex`, `opencode`); shell/script writes are detected via Git tree snapshots rather than intercepted pre-execution.
 - **Redaction & credential handling:** Prompt/log redaction (`utils/redact.py`) and browser credential placeholder scrubbing (`core/evidence/e2e/redact.py`) are enforced boundaries; bypasses or credential leaks in logs, exports, or bundles are treated as security issues.
 

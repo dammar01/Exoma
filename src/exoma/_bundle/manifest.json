@@ -28,15 +28,15 @@
     },
     {
       "path": "hosts/claude/skills/commit.md",
-      "sha256": "3a93f651088597062e108d76a19e76199ae90dda956a37d392e0f3688e1fcce3",
-      "bytes": 2247,
+      "sha256": "400cc6261f6b0ec53d15da8503529470258225746ab1dc0200937ff824aa5056",
+      "bytes": 2277,
       "merge": "replace",
       "component": "prompt_bundle"
     },
     {
       "path": "hosts/claude/skills/doctor.md",
-      "sha256": "81b695423e84776dc2dddce8b6258472ba85ed94a35322ab62389652cf538e64",
-      "bytes": 3250,
+      "sha256": "36dd028bdc0fd88255bc92f758cf99b7b98e78203e3a545c87f8e9d724537c63",
+      "bytes": 3489,
       "merge": "replace",
       "component": "prompt_bundle"
     },
@@ -105,8 +105,8 @@
     },
     {
       "path": "hosts/claude/skills/provider.md",
-      "sha256": "1221978896c8dbf24bed16478607dc4d04b4bd7fb6397ccbd823f94677558313",
-      "bytes": 8405,
+      "sha256": "ed63e3d77d4bc83b593b0330c2395774147bd724dc65058656488c19772974c8",
+      "bytes": 8784,
       "merge": "replace",
       "component": "prompt_bundle"
     },
@@ -126,8 +126,8 @@
     },
     {
       "path": "hosts/claude/skills/verify-browser.md",
-      "sha256": "a0880760c76d02b557fe1574d2c0a1e64004519905c74de3fa997e25a400de1d",
-      "bytes": 10821,
+      "sha256": "9c8790beda0e9e6551f180c0d648114ce00604f3fea61533d51578fde8a73fa9",
+      "bytes": 10918,
       "merge": "replace",
       "component": "prompt_bundle"
     },
@@ -434,8 +434,8 @@
     },
     {
       "path": "providers/opencode/AGENTS.md",
-      "sha256": "2490415708e529f050ef751cafffa3bb9f10ebf3ef6e599344c4b131170f1b3e",
-      "bytes": 21801,
+      "sha256": "44e76daea1e8894a997720d1dc8473d2ffc3ff632d6f648e6330d4881f214469",
+      "bytes": 22252,
       "merge": "merge",
       "component": "prompt_bundle"
     },
@@ -455,43 +455,43 @@
     },
     {
       "path": "providers/opencode/agents/exm-map.md",
-      "sha256": "fba74e6e395a5c5a985c14cc3d7a1a8396fb1cad4eb8af299aa823ea2f8b0f7f",
-      "bytes": 1058,
+      "sha256": "6b426e31fb24d3915e9a7d94a4927fe9ab69e45696dae2ab256e692111d9f50e",
+      "bytes": 1228,
       "merge": "replace",
       "component": "prompt_bundle"
     },
     {
       "path": "providers/opencode/agents/exm-slice.md",
-      "sha256": "cae4a999cec60bdaee8d0c15d0a1a01c2d57d08c530c47f34f345ae2ad266f98",
-      "bytes": 958,
+      "sha256": "48337dc0f09275f402d91be62c31cc6e9c15cc6bf3130b17a16480f0544f62b9",
+      "bytes": 1128,
       "merge": "replace",
       "component": "prompt_bundle"
     },
     {
       "path": "providers/opencode/agents/exm-trace.md",
-      "sha256": "6e46182e8b093eb2886e00007df1d397168d0600aa54b0acb8d696c143d1188a",
-      "bytes": 1084,
+      "sha256": "f4faeb998f5b1ee9b5f5aa9b2693008ead27fbed801682a359f9b90cae12ccf1",
+      "bytes": 1254,
       "merge": "replace",
       "component": "prompt_bundle"
     },
     {
       "path": "providers/codex/AGENTS.md",
-      "sha256": "124df0d4616e0148da66b727071712a809906b86118e5c1da7f92dca77d747de",
-      "bytes": 19220,
+      "sha256": "bd9b8392fd24ac2ff5fbb4d84b5ac85a659dada1ff5e5e036e8b4f35473d670e",
+      "bytes": 19364,
       "merge": "merge",
       "component": "prompt_bundle"
     },
     {
       "path": "providers/agy/agent.md",
-      "sha256": "5fc3c574cc815c7b7dd15365681e46858596b8456731c2e3f5b858cf4a314bc6",
-      "bytes": 20981,
+      "sha256": "45a413a6202923292e43d53977e76ab04c0f6decdbcae6e3a47c12684e0291ed",
+      "bytes": 21183,
       "merge": "merge",
       "component": "prompt_bundle"
     },
     {
       "path": "providers/claude/second-agent.md",
-      "sha256": "291378546af9a36387bcb0321dc7b13c7f3a1279834af2d7fb0c401df29f2f69",
-      "bytes": 15495,
+      "sha256": "5f30de175370d0e9c220b989ce68b4f85a7f25ceb6125bd77de2b0257452bf27",
+      "bytes": 15614,
       "merge": "merge",
       "component": "prompt_bundle"
     },
@@ -581,15 +581,15 @@
     },
     {
       "path": "providers/opencode/opencode.template.json",
-      "sha256": "2c12ae9088cb7b559876a501a17eca23e4eab54cb5e8c24dab2574d7f18992ff",
-      "bytes": 2090,
+      "sha256": "7028fbdf883754ec9b9f89cdf0cc10020dadb83f928f266ec4ab348c47e3cd93",
+      "bytes": 1208,
       "merge": "merge",
       "component": "runtime"
     },
     {
       "path": "providers/opencode/opencode.project.json",
-      "sha256": "fbdae70edfb0df1cceed165b30a689562bb3b5d5d1e0855aa9f1510a63e8e3e4",
-      "bytes": 1863,
+      "sha256": "22019ead6af7460a423ae09b40be7459aa342a1b5da05526c169f315a50a65c8",
+      "bytes": 1953,
       "merge": "merge",
       "component": "runtime"
     }

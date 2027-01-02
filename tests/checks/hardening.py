@@ -517,6 +517,50 @@ def _check_telemetry_failure_keeps_the_result() -> None:
 # -------------------------------------------------------------------------- boundary
 
 
+def _check_provider_env_withholds_secrets() -> None:
+    """Codex, Claude Code and Agy get the parent environment without the values that are secrets."""
+    from exoma.adapters.shared.child_env import without_secrets
+    from exoma.utils import redact
+
+    root = Path(tempfile.mkdtemp(prefix="aw-env-secrets-"))
+    try:
+        (root / ".env").write_text("STRIPE_SECRET=stripe-value-42\nDB_PASSWORD=password\nNAME=app-name-123\n",
+                                   encoding="utf-8")
+        codex_home = root / "codex"
+        codex_home.mkdir()
+        (codex_home / "config.toml").write_text('[model_providers.x]\nenv_key = "MY_GATEWAY_KEY"\n', encoding="utf-8")
+        parent = {
+            "PATH": "/bin", "PWD": "/work", "SSH_AUTH_SOCK": "/tmp/agent", "EDITOR": "vim", "TOKENIZER": "fast",
+            "GITHUB_TOKEN": "gh-value-123", "AWS_SECRET_ACCESS_KEY": "aws-value-123", "LARAVEL_APP_KEY": "app-value-1",
+            "PGPASSWORD": "pg-value-123", "CLIENTSECRET": "cs-value-123", "MYAPITOKEN": "mt-value-123", "COMPASS": "north",
+            "SSHPASS": "sp-value-123", "DJANGO_SECRETKEY": "dj-value-123", "DB_PASSWORD2": "d2-value-123", "PATH2": "/b",
+            "DATABASE_URL": "postgres://u:pw-value-9@db/x", "CODEX_HOME": str(codex_home),
+            "OPENAI_API_KEY": "openai-1", "ANTHROPIC_API_KEY": "anthropic-1", "GEMINI_API_KEY": "gemini-1",
+            "MY_GATEWAY_KEY": "gateway-1", "CUSTOM_TOKEN": "custom-1", "HTTPS_PROXY": "http://u:p@proxy:1",
+            "EXOMA_AGENT_ENV_PASSTHROUGH": " custom_token ,",
+        }
+        for provider, own in (("codex", "OPENAI_API_KEY"), ("claude", "ANTHROPIC_API_KEY"), ("agy", "GEMINI_API_KEY")):
+            env, meta = without_secrets(provider, root, parent)
+            keys = {"OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GEMINI_API_KEY"} & set(env)
+            assert_true(keys == {own}, f"{provider} keeps its own sign-in variable only: {keys}")
+            assert_true({"PATH", "PWD", "SSH_AUTH_SOCK", "EDITOR", "TOKENIZER", "COMPASS", "PATH2", "HTTPS_PROXY", "CUSTOM_TOKEN"} <= set(env),
+                        f"{provider}: ordinary, proxy and passed-on variables stay: {sorted(env)}")
+            assert_true(not {"GITHUB_TOKEN", "AWS_SECRET_ACCESS_KEY", "LARAVEL_APP_KEY", "DATABASE_URL",
+                             "PGPASSWORD", "CLIENTSECRET", "MYAPITOKEN", "SSHPASS", "DJANGO_SECRETKEY", "DB_PASSWORD2"} & set(env),
+                        f"{provider}: a secret reached the child: {sorted(env)}")
+            assert_true(("MY_GATEWAY_KEY" in env) == (provider == "codex"), f"{provider}: config-named key: {sorted(env)}")
+            assert_true("value-123" not in json.dumps(meta) and meta["parent_env_withheld"] >= 12, f"counts only: {meta}")
+        bedrock, _ = without_secrets("claude", root, {**parent, "CLAUDE_CODE_USE_BEDROCK": "1"})
+        assert_true("AWS_SECRET_ACCESS_KEY" in bedrock, "Bedrock signs in with the AWS variables")
+        text = redact.redact("x gh-value-123 pg-value-123 stripe-value-42 password app-name-123")[0]
+        assert_true("gh-value-123" not in text and "pg-value-123" not in text and "stripe-value-42" not in text
+                    and "password" in text and "app-name-123" in text,
+                    f"withheld and .env secret values are scrubbed, ordinary words are not: {text}")
+    finally:
+        redact.forget_secret_values()
+        shutil.rmtree(root, ignore_errors=True)
+
+
 def _check_opencode_env_is_project_scoped() -> None:
     from exoma.adapters.providers.opencode_adapter import OpenCodeAdapter
     from exoma.adapters.shared.child_env import parse_dotenv, project_scoped_env
@@ -525,9 +569,11 @@ def _check_opencode_env_is_project_scoped() -> None:
     try:
         (root / ".git").mkdir()
         (root / ".env").write_text(
-            "# project keys\nexport ANTHROPIC_API_KEY=\"proj-key\"\nDB_URL='x'\nBAD LINE\nPORT=8000 # dev\n",
+            "# project keys\nexport ANTHROPIC_API_KEY=\"proj-key\"\nDB_URL='x'\nBAD LINE\nPORT=8000 # dev\n"
+            "CUSTOM_LLM_KEY=custom-1\nDB_PASSWORD=db-pass-77\nPASSED_ON=yes\n",
             encoding="utf-8",
         )
+        (root / "opencode.json").write_text('{"k": "{env:CUSTOM_LLM_KEY}"}', encoding="utf-8")
         parent = {
             "PATH": "/bin",
             "HOME": "/home/u",
@@ -535,6 +581,7 @@ def _check_opencode_env_is_project_scoped() -> None:
             "OPENCODE_CONFIG": "/cfg.json",
             "AWS_SECRET_ACCESS_KEY": "parent-secret",
             "GITHUB_TOKEN": "parent-token",
+            "EXOMA_AGENT_ENV_PASSTHROUGH": "PASSED_ON",
         }
         env, meta = project_scoped_env(root, parent)
         assert_true(
@@ -546,11 +593,16 @@ def _check_opencode_env_is_project_scoped() -> None:
             "HOME/XDG/OPENCODE_* must pass: that is how opencode finds auth.json and its config",
         )
         assert_true(
-            env.get("ANTHROPIC_API_KEY") == "proj-key" and env.get("PORT") == "8000",
-            f"the active project's .env keys must reach the child: {sorted(env)}",
+            env.get("ANTHROPIC_API_KEY") == "proj-key" and env.get("CUSTOM_LLM_KEY") == "custom-1"
+            and env.get("PASSED_ON") == "yes",
+            f"the .env keys OpenCode signs in with must reach the child: {sorted(env)}",
         )
         assert_true(
-            meta.get("project_dotenv") == "loaded" and meta.get("parent_env_dropped") == 2
+            not {"DB_PASSWORD", "DB_URL", "PORT"} & set(env) and meta.get("project_dotenv_withheld") == 3,
+            f"the rest of .env stays out of the child: {sorted(env)} {meta}",
+        )
+        assert_true(
+            meta.get("project_dotenv") == "loaded" and meta.get("parent_env_dropped") == 3
             and "proj-key" not in json.dumps(meta),
             f"meta counts what was dropped and loaded, never a value: {meta}",
         )
@@ -786,5 +838,6 @@ def _test_hardening() -> None:
     _check_reap_when_job_storage_fails()
     _check_telemetry_failure_keeps_the_result()
     _check_opencode_env_is_project_scoped()
+    _check_provider_env_withholds_secrets()
     _check_browser_read_refuses_metadata_addresses()
     _check_argv_and_redaction_shapes()

@@ -4,6 +4,14 @@ mode: subagent
 temperature: 0.1
 steps: 12
 permission:
+  grep:
+    "*API_KEY*": deny
+    "*ACCESS_KEY*": deny
+    "*PRIVATE*KEY*": deny
+    "*_SECRET*": deny
+    "*SECRET_*": deny
+    "*_TOKEN*": deny
+    "*_PASSWORD*": deny
   edit: deny
   write: deny
   bash: deny

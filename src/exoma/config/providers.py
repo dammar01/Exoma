@@ -105,9 +105,10 @@ PROVIDER_BUNDLES: dict[str, dict] = {
         # its own business.
         "install_module": "exoma.adapters.install.opencode_install",
         # What this provider's second_agent can touch, as enforced — not as intended. See
-        # `provider_boundary` below. opencode's permission map denies write/edit/bash and the
-        # secret-file reads (_bundle/config/providers/opencode/opencode.template.json).
-        "boundary": {"reads": "secrets_denied", "writes": "denied"},
+        # `provider_boundary` below. opencode's permission map denies write/edit, all but a few
+        # exact git commands, and the secret files to its read tool. Partial: its grep rule
+        # sees the search text, not the file (docs/security.md).
+        "boundary": {"reads": "secrets_partial", "writes": "denied"},
     },
     "codex": {
         "home_dir": ".codex",
@@ -126,8 +127,8 @@ PROVIDER_BUNDLES: dict[str, dict] = {
         # A placeholder, and knowingly so. Codex loads NO project-root config layer — an
         # unknown key planted in a project's `.codex/config.toml` passes `--strict-config`
         # untouched, which is only possible if the file is never read. So there is no
-        # project boundary file to ship here. The effective read boundary is unbounded:
-        # argv permission declarations do not deny shell reads (see boundary below).
+        # project boundary file to ship here. Secret files are denied per
+        # call instead, where the machine's sandbox can (see boundary below).
         #
         # The names stay because `installer/check.py` indexes this key positionally for
         # every bundle, and it guards the FILE with .exists() rather than the key. Dropping
@@ -182,9 +183,9 @@ PROVIDER_BUNDLES: dict[str, dict] = {
             {"id": "gpt-5.4-mini", "efforts": ("low", "medium", "high", "xhigh")},
         ),
         "install_module": "exoma.adapters.install.codex_install",
-        # `--sandbox read-only` on every call, resumed calls included, stops writes. The
-        # secret-file deny passed alongside parses and stops nothing: codex reads through a
-        # shell the permission map never sees (adapters/providers/codex_adapter.py).
+        # The sandbox stops writes on every call, resumed calls included. It refuses secret
+        # files too where the machine's sandbox can, which each call's meta reports as
+        # `secret_reads`; declared unbounded because that is not every machine.
         "boundary": {"reads": "unbounded", "writes": "sandboxed"},
     },
     "agy": {
@@ -218,8 +219,8 @@ PROVIDER_BUNDLES: dict[str, dict] = {
         # Advisory: a different release still runs, and doctor and every call's meta mark it
         # `untested` (core/provider/versions.py). Provider releases have broken the workflow
         # before (CASE-015); this is the release to pin back to when one does. Host hooks were
-        # calibrated on 1.4.7; baseline updated to 1.5.23 (pending live second-agent re-probe).
-        "stable_version": "1.5.23",
+        # calibrated on 1.4.7; second-agent calls and their secret-file denial were probed on 1.6.6.
+        "stable_version": "1.6.6",
         # The custom agent the install ships (`instructions` above). The adapter passes
         # `--agent` only while its file is installed: a stock `agy agents` lists none, and
         # selecting one that does not exist would fail the call.
@@ -261,8 +262,9 @@ PROVIDER_BUNDLES: dict[str, dict] = {
             {"id": "gpt-oss-120b-medium", "efforts": ()},
         ),
         "install_module": "exoma.adapters.install.agy_install",
-        # Neither side is bounded (see the read-boundary note above). `agy_guard` diffs the
-        # working tree around each call, which DETECTS a write; nothing prevents one.
+        # Secret files are denied by name per call (`secret_reads` in the meta); every other
+        # file stays readable. `agy_guard` diffs the working tree around each call, which
+        # DETECTS a write; nothing is relied on to prevent one.
         "boundary": {"reads": "unbounded", "writes": "unbounded"},
     },
     "claude": {
@@ -305,8 +307,8 @@ PROVIDER_BUNDLES: dict[str, dict] = {
             {"id": "claude-fable-5-1", "efforts": ("low", "medium", "high", "xhigh", "max")},
         ),
         "install_module": "exoma.adapters.providers.claude_adapter",
-        # Writes: no write tool exists in the session (`--tools Read,Grep,Glob`). Reads: Read
-        # opens anything the process can.
+        # Writes: no write tool exists in the session (`--tools Read,Grep,Glob`). Reads:
+        # secret files are denied by rule; Read opens anything else the process can.
         "boundary": {"reads": "unbounded", "writes": "denied"},
     },
 }
@@ -360,9 +362,10 @@ def provider_boundary_warning(provider: str) -> str | None:
         return None
     reach = "read AND write" if boundary["writes"] == "unbounded" else "read"
     return (
-        f"{provider} enforces no read-only boundary: its second_agent can {reach} every file in "
-        "the project (`.env` and key files included) and receives the full environment. It is "
-        "treated as a trusted provider; use opencode if the project's secrets must stay unreadable."
+        f"{provider} enforces no read-only boundary that holds on every machine: its second_agent can "
+        f"{reach} every file in the project with an ordinary name. Files named like secrets (`.env`, "
+        "keys) are denied on each call where this machine's CLI can (`secret_reads` in the result), "
+        "and secret environment variables are withheld. It is treated as a trusted provider."
     )
 
 
@@ -493,7 +496,8 @@ def bundle_for(provider: str) -> dict:
 def provider_boundary(provider: str | None) -> dict:
     """What `provider`'s second_agent is actually kept from, as `{"reads", "writes"}`.
 
-    reads:  `secrets_denied` (secret files refused) | `unbounded` (every project file).
+    reads:  `secrets_partial` (secret files refused to the read tool, with a known gap) |
+            `unbounded` (no boundary that holds on every machine; each call reports its own).
     writes: `denied` (permission map) | `sandboxed` (OS sandbox per call) | `unbounded`.
 
     Declared per bundle so doctor and every delegated result read one statement of it. An

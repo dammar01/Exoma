@@ -11,7 +11,7 @@ and what remains open, so a reader can tell a decision from a limitation.
 | Asset | Threat | Why it matters |
 | --- | --- | --- |
 | Secret files in the project (`.env`, private keys, cloud credentials) | The second agent reads them and sends their contents to its provider | The provider is a third party; a secret it has seen cannot be taken back |
-| Credentials in the process environment | Passed to the provider CLI with the rest of the environment | Same exposure as a secret file, without a file to notice |
+| Credentials in the process environment | A provider CLI or its shell prints one into the conversation | Same exposure as a secret file, without a file to notice |
 | The working tree | The second agent edits, creates or reverts files during a read-only call | A delegated call is meant to gather evidence, not change code; an unattributed change ends up in a later commit |
 | The primary agent's decisions | Evidence that cites files or lines that do not exist | A plan built on a fabricated anchor looks grounded and is not |
 
@@ -33,26 +33,37 @@ own rules (execution scope, project root, commit approval) on top, as far as eac
 
 | | `opencode` | `codex` | `agy` | `claude` |
 | --- | --- | --- | --- | --- |
-| Secret-file reads denied | **Yes** (`opencode.json`) | No — declared, not enforced | No | No |
-| Environment passed to the CLI | Full | Full | Full | Full |
-| Writes and edits denied | **Yes** | **Yes** (`--sandbox read-only` + `approval_policy="never"`) | No | **Yes** (only `Read`, `Grep`, `Glob` exist in the session) |
-| Shell commands restricted | **Yes**, read-only git allowlist | No (the sandbox blocks writes only) | No | **Yes** (no shell tool) |
+| Secret-file reads denied | **Partial**: its read tool refuses them; a text search can print a matching line | **Yes** where its sandbox can hold read rules, else no, with a warning | **Yes** from 1.5.24, in the file tool and the sandboxed shell | **Yes**, in `Read`, `Grep` and `Glob` (best effort by Claude Code) |
+| Environment passed to the CLI | Allowlist, plus the `.env` keys it signs in with | Without secret variables | Without secret variables | Without secret variables |
+| Writes and edits denied | **Yes** | **Yes** (a sandbox without write access: `--sandbox read-only`, or the read-deny profile in its place, + `approval_policy="never"`) | No | **Yes** (only `Read`, `Grep`, `Glob` exist in the session) |
+| Shell commands restricted | **Yes**, a few exact git commands that print no file content | No (the sandbox blocks writes only) | No | **Yes** (no shell tool) |
 | Working-tree changes | Prevented | Prevented | Detected after the call | Prevented |
 | User hooks, settings and MCP servers loaded | — | — | — | No (`--setting-sources ''`, `--strict-mcp-config`) |
 | Selection confirmed in `/.provider` | No | **Yes** | **Yes** | **Yes** |
 
 1. **The opencode write boundary lives in the global configuration** installed by
    `exoma install` ([installation](installation.md)). The project-local `opencode.json`
-   covers secret-file *reads*.
-2. **`codex` reads through a shell its permission flags never see.** Its sandbox stops
-   writes; nothing stops reads. Its Windows sandbox also depends on the codex release
-   ([provider releases](reference.md#provider-releases)).
+   covers secret-file *reads* by the read tool. Its `grep` rules are matched against the
+   search text, never the file: OpenCode refuses the second agent and its subagents a search
+   for `API_KEY` or `_TOKEN`, and still prints a line of `.env` that matches an unrelated word when the search reaches that file.
+   Searches skip ignored hidden files unless the model names them; a tracked secret file is
+   always in reach.
+2. **`codex` depends on the machine.** Before its first call, Exoma asks the installed sandbox
+   to refuse a test `.env`. Where it does, secret files are denied to every shell command.
+   Where it cannot (the unelevated Windows sandbox, an older release, a `CODEX_SANDBOX`
+   override), the call runs with reads open and its result carries `provider_read_warning`.
+   Proven on 0.173.0 with the elevated Windows sandbox; other systems are decided by that test.
 3. **`agy` runs with permissions skipped.** A guard compares `git status` and fingerprints
    non-secret dirty/untracked file contents before and after each call, including another
    edit whose status entry stays the same. Secret-pattern files, including an ignored
    `.env`, are checked only by size and modification time; their contents are never opened
    or hashed. Incomplete snapshots report `checked: false`. This detects changes during an
    interval; it neither prevents writes nor identifies the writer when other tools run.
+   Secret files are denied by path, from a scan of the whole project made just before the call
+   (build and dependency folders included; past 300,000 files the result says
+   `secret_reads: not_enforced`), and `--sandbox`
+   extends that to shell commands. Probed on 1.6.6 under Windows only. If Agy signs in with a
+   variable (`GEMINI_API_KEY`), its own shell can print it; `agy login` avoids that.
 4. **Recursion is refused, not prevented.** Every adapter marks its child
    `WORKFLOW_AGENT_ROLE=second_agent`, and the runtime refuses a marked process that asks to
    delegate again (`recursion_refused`). That covers a child that inherits the marker, which is
@@ -65,15 +76,18 @@ own rules (execution scope, project root, commit approval) on top, as far as eac
 These are choices, not gaps waiting for a fix:
 
 - **`codex`, `agy` and `claude` are trusted providers.** Selecting one means accepting that the
-  second agent can read every project file and the full environment (agy can also write).
+  second agent can read every file with an ordinary name, in the project and outside it (agy
+  can also write).
   The acknowledgement happens where the choice is made: the `/.provider` picker shows the
   provider's boundary and asks for confirmation before it writes the selection. No variable or
   config key stands behind it, so it is not enforced by the runtime: `/.provider <provider> ...`
   with arguments and `exoma install --provider` select without asking, and their result
   carries the same warning instead.
-- **The full environment is passed through.** An allowlist could break the provider CLI's
-  authentication, and a provider that can already read `.env` gains nothing from a trimmed
-  environment.
+- **Variables may be named, never shown.** A provider CLI gets no variable whose name or value
+  says it is a secret, except the ones it signs in with itself. A login that needs another one
+  names it in `EXOMA_AGENT_ENV_PASSTHROUGH` ([reference](reference.md#provider-environment)).
+- **A refusal is not a failure.** A denied read, search or command is one tool call's error; the
+  second agent goes on with other evidence.
 - **Warnings, not refusals, after selection.** `doctor` reports the read boundary on every
   run and lists the files that match the secret patterns. It never turns this into an
   issue, because the provider choice is the user's.
@@ -89,14 +103,18 @@ These remain open, and nothing on this page should be read as covering them:
   conversions can erase a byte-level difference, and a failed snapshot reports unknown.
   Concurrent writers cannot be distinguished. Shell and script writes bypass the hooks'
   file-path checks even though snapshot comparison can detect their resulting changes.
-- **Reads are not confined for `codex`, `agy` or `claude`.** The confirmation records that the risk was
-  accepted; it does not reduce it. Running the second agent on a filtered copy of the
+- **Only secret files are denied; every other read is open for `codex`, `agy` and `claude`.** The
+  confirmation records that the risk was accepted; it does not reduce it. Running the second agent on a filtered copy of the
   project or inside an operating-system sandbox would, and is not implemented: a filtered
   copy alone does not stop reads by absolute path, and an OS sandbox needs per-platform
   mechanisms outside the standard library.
 - **Secret detection is by file name.** A secret in a file whose name matches no pattern
   (a credential in `config.py`) is not found, and a harmless file with a matching name is
-  reported.
+  denied: Codex and Claude Code refuse `.env.example` too. Git history is not covered where a
+  shell exists (`git show` on Codex and Agy).
+- **Redaction works on what comes back.** Exoma removes known credential shapes, and the
+  values of secret-named keys in the project's `.env` files, from results, logs and archives. It cannot undo what a
+  provider's model already read.
 - **The agy second-agent guard has gaps:** ignored files that match no secret pattern,
   changes to a symlink's target without changing the link itself, and writes fully restored
   within one call can be missed. Tracked submodules use exact stage-0 gitlink metadata from
@@ -158,7 +176,9 @@ document. Legacy/unbound tokens cannot open an execution; the user must approve 
 current plan. Token claiming is single-use. These checks protect the runtime protocol;
 they do not make the prompt-based workflow an OS security boundary.
 
-For projects holding secrets the second agent must not read, use `opencode`.
+For a project holding secrets the second agent must not read, use `claude`, or `codex` or `agy`
+once a result shows `secret_reads: denied`. `opencode` is not enough there while its search gap
+stands. No provider finds a secret kept under an ordinary file name.
 
 ## Provider CLI updates
 

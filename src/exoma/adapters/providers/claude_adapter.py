@@ -21,8 +21,14 @@ write tool and no file appeared, and nothing from ~/.claude/CLAUDE.md or the Ses
 hook was in context. `--bare` would isolate further but accepts only ANTHROPIC_API_KEY,
 which would lock out every subscription user, so it is not used.
 
-Reads are NOT bounded: Read can open any file the process can, `.env` included, which is
-what `boundary` in config/providers.py records. WORKFLOW_AGENT_ROLE=second_agent rides the
+    --settings <file>          `permissions.deny` rules for the secret files
+                               (core/policy/secret_patterns.py `claude_deny_rules`).
+
+Secret files are refused to Read, Grep and Glob: probed on 2.1.358, `.env`, a nested
+`prod.env` and an upper-case `KAPITAL.ENV` stayed closed to all three while ordinary files
+opened. Claude Code calls this best effort. Any other file the process can read stays
+readable, outside the project too. The session has no shell, so a variable in its environment
+has no way into the conversation. WORKFLOW_AGENT_ROLE=second_agent rides the
 environment (CodexAdapter._popen_capture) for any hook that still loads.
 
 The final answer is the `result` field of the stream's closing `{"type":"result"}` event;
@@ -35,8 +41,10 @@ import os
 from pathlib import Path
 
 from exoma.adapters.providers.codex_adapter import CodexAdapter, make_error
+from exoma.adapters.shared.child_env import secret_read_meta, settings_file
 from exoma.adapters.shared.usage import merge_usage, normalize_usage
 from exoma.config.settings import DEFAULT_TIMEOUT_SECONDS
+from exoma.core.policy.secret_patterns import claude_deny_rules
 from exoma.utils import osutil
 from exoma.utils.parser import ensure_text
 
@@ -165,13 +173,18 @@ class ClaudeAdapter(CodexAdapter):
     stream_provider = "claude"
 
     def _popen_capture(self, args, prompt, cwd, timeout, phase, on_session):
-        outcome = super()._popen_capture(args, prompt, cwd, timeout, phase, on_session)
+        with settings_file({"permissions": {"deny": claude_deny_rules()}}) as settings:
+            outcome = super()._popen_capture(
+                [*args, "--settings", settings], prompt, cwd, timeout, phase, on_session
+            )
+        self.read_meta = secret_read_meta(self.adapter, cwd, None)
         self._last_is_error = any(
             event.get("type") == "result" and event.get("is_error") is True
             for event in _events(outcome.get("stdout") or "")
         )
         if isinstance(self.last_call_meta, dict):
             self.last_call_meta["provider_version"] = claude_version(self.command)
+            self.last_call_meta.update(self.read_meta)
         return outcome
 
     def _command_guard(self, work_dir):
@@ -250,7 +263,7 @@ def merge_policy(current: dict, incoming: dict, warn) -> tuple[dict, int, int]:
 
 
 def install_project_config(project_root) -> dict:
-    """No project file: writes are bounded per call by the tool list, reads are not."""
+    """No project file: the tool list and the secret-file rules both ride each call."""
     return {
         "path": None,
         "status": "not_enforceable",
@@ -259,8 +272,7 @@ def install_project_config(project_root) -> dict:
         "permissions_declared": 0,
         "warnings": [
             "claude's second_agent runs with only Read, Grep and Glob (`--tools`), so it "
-            "cannot write; it CAN read every file the process can, `.env` included",
-            "opencode is the provider whose read boundary is enforced; switch to it for a "
-            "project whose secrets must stay unreadable by the second agent",
+            "cannot write; files named like secrets are denied to those tools on each call, and "
+            "any other file the process can read stays readable",
         ],
     }

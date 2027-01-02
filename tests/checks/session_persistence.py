@@ -173,7 +173,7 @@ def _test_result_names_the_provider_boundary() -> None:
         ensure_workflow_workspace(root, os.getenv("AGENT_PATH"))
         store = SessionManager(data_dir(root) / "boundary-sessions")
         expected = {
-            "opencode": {"reads": "secrets_denied", "writes": "denied"},
+            "opencode": {"reads": "secrets_partial", "writes": "denied"},
             "codex": {"reads": "unbounded", "writes": "sandboxed"},
             "agy": {"reads": "unbounded", "writes": "unbounded"},
         }

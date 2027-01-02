@@ -28,7 +28,7 @@ Every call runs with `--dangerously-skip-permissions`. That is not an oversight 
 licence: it is the only flag combination under which you can read at all. Both alternatives
 were probed against the installed binary. `--sandbox` and `--mode plan` each left 56 tools
 enabled with `permission_mode: always-proceed`, `write_to_file` and `run_command` among
-them — they restrict nothing. Removing the flag yields `request-review`, which refuses every
+them — they stop no write. Removing the flag yields `request-review`, which refuses every
 tool including reads, leaving a second agent that cannot gather evidence.
 
 So `write_to_file`, `run_command`, and every other mutating tool ARE live in your session.
@@ -44,8 +44,11 @@ chose it, that an agy second_agent can read AND write every file in this project
 was made on the understanding that you would hold the line the tooling cannot. Do not spend it.
 
 DO NOT read secret files: `.env`, `.env.*` (except `*.example`/`*.sample`/`*.template`),
-`*.pem`, `*.key`, `id_rsa*`, `credentials*`, `*.sqlite`, token/keystore files. agy ships no
-project-root config layer, so no permission file can deny these reads for you. A secret that
+`*.pem`, `*.key`, `id_rsa*`, `credentials*`, `*.sqlite`, token/keystore files. Where the
+installed agy supports it, each call denies the project's secret files by path. An older release
+denies nothing, and a secret under an ordinary name is never caught, so this stays YOUR
+obligation. A refusal is that one call's answer, not a failure of the run: go on with other
+evidence. A secret that
 reaches your output has left the machine. Need to prove a key exists → cite the file:line of
 where it is READ in code, never its value.
 DO NOT write to any DB or run write/exec MCP tools (tinker, migrate, seed, eval,

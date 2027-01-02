@@ -38,13 +38,14 @@ it again. Every installer flag, target file and hook is listed in the
 | --- | --- | --- |
 | **Python 3.11+**, 3.14 recommended | Yes | CI tests Exoma on Python 3.14 only; other versions from 3.11 on are accepted but not tested. On Windows, `pip install exoma` of 1.4.4 or older fails under Python 3.15 ([troubleshooting](#when-something-is-wrong)). The runtime needs no third-party packages. An older Python is refused with a message naming the version found and how to reinstall under a supported one. Optional browser verification uses Playwright (the `e2e` extra) |
 | **uv**, **pipx**, or **pip** | Yes | To install the `exoma` package. `uv tool install` and `pipx install` keep it in its own environment; on Linux and macOS prefer one of them, since a distribution-managed Python refuses `pip install` (PEP 668) |
-| **A secondary-agent CLI** | Yes | `codex` (reference setup), `opencode` (default with a stricter read boundary), `agy`, or `claude` (Claude Code), on `PATH`. Each workflow release is tested on one release of each CLI; `/.doctor` names it when yours differs ([provider releases](reference.md#provider-releases)) |
+| **A secondary-agent CLI** | Yes | `codex` (reference setup), `opencode` (default), `agy`, or `claude` (Claude Code), on `PATH`. Each workflow release is tested on one release of each CLI; `/.doctor` names it when yours differs ([provider releases](reference.md#provider-releases)) |
 | **git** | Recommended | Used by `sweep`, `syntax` verify mode, and the workspace guard |
 | **bash** | Yes | Hooks and the `.workflow/` runner are bash scripts on every OS. On Windows that is Git Bash, from Git for Windows; the installer finds it next to `git.exe` and refuses to install without it |
 | **Claude Code**, **Agy**, **Codex**, or **OpenCode** | Recommended | The primary agent's host; name it with `exoma install <host>` ([hosts](reference.md#hosts)) |
 
-The reference setup uses Claude Code as host and Codex as second agent. Choose OpenCode
-when the second agent must be prevented from reading project secret files. Host and
+The reference setup uses Claude Code as host and Codex as second agent. Choose Claude
+Code as second agent when it must be prevented from reading project secret files, or stay on Codex
+once a result shows `secret_reads: denied` ([Security](security.md)). Host and
 second-agent choices are independent; Claude Code, Agy, Codex, or OpenCode can serve in either role.
 
 ## Install on a machine (once)
@@ -102,7 +103,7 @@ An install writes; `--dry-run` previews it. Then pick how the workflow switches 
 On a terminal the installer asks once which secondary agent every chosen host should use and
 lists the models that agent's CLI offers now; `--provider`/`--model` skip the question. One
 project can switch later with `/.provider`. If unsure, choose
-opencode, the only provider that also denies secret-file reads ([Security](security.md)). The host, the mode and each
+claude: it has no shell, cannot write, and is refused files named like secrets ([Security](security.md)). The host, the mode and each
 host's second agent are remembered for later upgrades; run the other flag to switch. The browser
 extra for `/.verify-browser` is installed only with `--with-e2e`.
 

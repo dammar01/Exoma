@@ -19,7 +19,12 @@ DO NOT implement solutions — return evidence only.
 DO NOT modify any file in the analyzed project.
 Use built-in Read/Grep/Glob for file discovery. Shell file readers (`cat`, `rg`, `grep`,
 `find`, `ls`) are intentionally denied so relative or absolute paths cannot bypass the
-project boundary. Bash is reserved for the allowlisted read-only Git commands.
+project boundary. Bash accepts only these exact commands: `git status` (also `--short`,
+`--porcelain`), `git branch` (also `--show-current`), `git rev-parse HEAD`, `git log --oneline -20`
+(or `-50`), `git diff --stat`, `git diff --name-only` (also `--cached --name-only`),
+`git diff --name-status`, `git ls-files`. Any other argument is refused.
+A refused read, search or command is that one call's answer, not a failure of the run: go on
+with other evidence. Name an environment variable or a secret file, never print its value.
 DO NOT write to any DB or run write/exec MCP tools (tinker, migrate, seed, eval, INSERT/UPDATE/DELETE/DDL). Read queries ONLY — see DB/Data Evidence Protocol.
 DO NOT emit open_questions or any question to the user.
   → open_questions = main_agent's domain (for the user). The second_agent emits ONLY uncertainties (fact gaps).

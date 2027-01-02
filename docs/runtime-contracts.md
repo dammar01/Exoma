@@ -1405,31 +1405,40 @@ Selectable routes are `explore plan analyze verify e2e_spec`. An opencode call w
 resolves no model is refused as `model_unset`: without `-m`, opencode answers with the model
 it used last on the machine. `/.doctor` names `-free` models as a recommended fix.
 
-Only opencode's read boundary is enforced (`<project_root>/opencode.json`, whose root
-`permission` carries `external_directory: deny` next to the secret `read`/`grep` denials).
-Its child process gets an allowlisted environment plus the active project's `.env`, not the
+Secret files (`core/policy/secret_patterns.py`) are denied per provider. opencode:
+`<project_root>/opencode.json`, whose root `permission` carries `external_directory: deny` next
+to the secret `read`/`grep` denials; partial, since its `grep` rules see the search text. codex:
+a permission profile on argv in place of `--sandbox read-only`, used when `codex sandbox` proves
+it on a scratch file (`CodexAdapter._read_deny_gap`). claude and agy: `permissions.deny` in a
+settings file that exists for one call. codex, claude and agy report `meta.secret_reads`
+(`denied` | `not_enforced`), with `secret_reads_reason` and, when the project has secret files,
+`provider_read_warning` in the second case. A missing boundary never fails the call.
+
+opencode's child process gets an allowlisted environment plus the `.env` keys it signs in with, not the
 parent's (`adapters/shared/child_env.py`; counts, never values, land in the call meta as
-`env_policy`/`project_dotenv`/`parent_env_dropped`); that environment also carries
+`env_policy`/`project_dotenv`/`project_dotenv_withheld`/`parent_env_dropped`); that environment also carries
 `WORKFLOW_AGENT_ROLE=second_agent`, so Exoma's OpenCode host plugin registers no hooks in a
 delegated call. `codex`, `agy` and `claude`
-install as `not_enforceable`, and their adapters pass the full process environment to the
-provider CLI, `WORKFLOW_AGENT_ROLE=second_agent` included. A process carrying that marker is refused
+install as `not_enforceable` (no installed file bounds them), and their adapters pass the process
+environment without its secret variables (`env_policy: secrets_withheld`, `parent_env_withheld`),
+`WORKFLOW_AGENT_ROLE=second_agent` included. A process carrying that marker is refused
 `recursion_refused` by the CLI when it asks to delegate, queue or run a job, or change execution
 state (`cli._recursion_refusal`, checked in `cli.main`, `run()` and `job_lifecycle.submit()`; the
 stalled-job probe in `check_stalled_job` is skipped for a marked caller, which keeps waiting;
 see [reference](reference.md#error_type)); this stops a
-same-CLI child from recursing, it bounds nothing a child that can unset the variable. All three are treated as trusted providers — an accepted risk, not a defect waiting
-for an env allowlist: an allowlist can break the CLI's own auth, and it protects nothing from
-a provider that can already read `.env`. What the runtime guarantees instead is visibility:
+same-CLI child from recursing, it bounds nothing a child that can unset the variable. All three are treated as trusted providers: every file with an ordinary name stays readable to
+them. The variables a CLI signs in with are kept, and `EXOMA_AGENT_ENV_PASSTHROUGH` adds names.
+What the runtime guarantees beyond that is visibility:
 `/.doctor` reports `checks.second_agent_read_boundary` (`not_enforceable` + `trusted: true`,
-or `enforceable` for opencode) and one `WARNING: second_agent provider ...` entry in
+or `partial` for opencode) and one `WARNING: second_agent provider ...` entry in
 `recommended_fixes` — never an issue, so readiness is unaffected.
 
 Writes are a separate axis, declared per bundle as `boundary.writes` in `config/providers.py`
 and read through `provider_boundary()`: opencode `denied` (permission map), codex `sandboxed`,
 agy `unbounded`, claude `denied` (the call's tool list is `--tools Read,Grep,Glob`, so no write,
 edit or shell tool exists; `--setting-sources ''` and `--strict-mcp-config` keep the user's
-hooks, permission rules and MCP servers out, on fresh and resumed calls alike). codex's `sandboxed` takes TWO flags on every call, resumed ones included:
+hooks, permission rules and MCP servers out, on fresh and resumed calls alike). codex's `sandboxed` takes TWO settings on every call, resumed ones included: a sandbox without
+write access, which is the read-deny profile where it holds and otherwise
 `--sandbox read-only` (an `exec` option, so `exec --sandbox read-only resume <id>` on a resumed
 call; `-c sandbox_mode=` there made codex 0.155+ refuse every resume on Windows)
 confines shell commands, and

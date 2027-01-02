@@ -16,8 +16,9 @@ uninstalling, and [installation.md](installation.md) helps you choose a mode. In
 4. Run `/.doctor` and check that it reports `READY`.
 
 The reference setup pairs Claude Code as host with Codex as second agent. If the second
-agent must be prevented from reading project secrets, choose `opencode`. See
-[security](../security.md) for each provider's boundary.
+agent must be prevented from reading project secrets, choose `claude`, or stay on Codex once
+a result shows `secret_reads: denied`. See [security](../security.md) for each provider's
+boundary.
 
 ## Day to day
 
