@@ -1102,6 +1102,9 @@ def run_worker(job_id: str) -> dict:
 def _spawn_worker(job_id: str, work_dir: str | None = None) -> dict:
     args = [
         sys.executable,
+        # The cwd is the project: without -P a `secrets.py` in its root is imported in place
+        # of the standard library's, and a read-only analysis runs the project's code.
+        "-P",
         "-m",
         "exoma",
         "--command",
@@ -1110,11 +1113,13 @@ def _spawn_worker(job_id: str, work_dir: str | None = None) -> dict:
         job_id,
     ]
     # `-m exoma` must resolve to this very package, installed or a source checkout's
-    # src/, whatever the child's cwd (the project) happens to contain.
+    # src/, whatever the child's cwd (the project) happens to contain. An empty or relative
+    # PYTHONPATH entry means the cwd as well, so only absolute ones are passed on.
     env = os.environ.copy()
     env["WORKFLOW_JOB_WORKER"] = job_id
     env["PYTHONPATH"] = os.pathsep.join(
-        part for part in (str(PACKAGE_PARENT), env.get("PYTHONPATH", "")) if part
+        [str(PACKAGE_PARENT),
+         *(part for part in env.get("PYTHONPATH", "").split(os.pathsep) if os.path.isabs(part))]
     )
     log_path = _main().JOB_MANAGER.log_path(job_id)
     log_handle = _main().subprocess.DEVNULL

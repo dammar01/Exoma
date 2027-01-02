@@ -1430,7 +1430,7 @@ def run(
             }
         )
         return run_player(
-            [sys.executable, "-m", "exoma.core.evidence.e2e.player"],
+            [sys.executable, "-P", "-m", "exoma.core.evidence.e2e.player"],
             stdin_payload=payload,
             env=_child_env(str(_AGENT_ROOT)),
             cwd=str(_AGENT_ROOT),

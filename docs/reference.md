@@ -1301,7 +1301,7 @@ exoma init --work-dir /path/to/target-app --pretty
 
 - `.workflow/config.json` — `runtime.python` (the interpreter) and `runtime.package_root` (the directory holding the `exoma` package), so the runner reaches this build without any environment variable
 - `.workflow/second_agent.json` — a project-local copy, which you may edit
-- runner scripts `run.sh` `inspect.sh` `check.sh` — bash on all OSes (Git Bash on Windows) that put `package_root` first on `PYTHONPATH` and exec `<python> -m exoma`; there is no `.ps1` any more
+- runner scripts `run.sh` `inspect.sh` `check.sh` — bash on all OSes (Git Bash on Windows) that put `package_root` first on `PYTHONPATH` and exec `<python> -P -m exoma` (`-P`: a module in the project root never shadows the standard library); there is no `.ps1` any more
 - an empty `.workflow/data/sessions/` — per-session state is created lazily on the first delegated call. All internal files (streams, store, cache, sessions, reports) are in `.workflow/data/`; the `.workflow/` root holds only the files you edit, the scripts, and `current/`
 - a `.workflow/` entry is added to the project root `.gitignore`
 

@@ -326,8 +326,10 @@ try:
         flags["creationflags"] = 0x00000200 | 0x08000000
     else:
         flags["start_new_session"] = True
+    # -P: the cwd is the project, whose own `json.py` must not be imported (Python 3.11+).
+    isolated = ["-P"] if sys.version_info >= (3, 11) else []
     worker = subprocess.Popen(
-        [sys.executable, "-c", WORKER, root, str(hook_ms()), str(scan_ms), str(visited), str(skipped), token,
+        [sys.executable, *isolated, "-c", WORKER, root, str(hook_ms()), str(scan_ms), str(visited), str(skipped), token,
          str(beat_interval()), "1" if takes_rows(root) else "0"],
         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
         close_fds=True, **flags,

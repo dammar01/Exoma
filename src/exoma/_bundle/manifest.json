@@ -301,8 +301,8 @@
     },
     {
       "path": "hosts/claude/hooks/graph-refresh.py",
-      "sha256": "2886963a963299f30111f628578ad4c6173f722f9c32ed251b201b2b3afe3a7f",
-      "bytes": 13821,
+      "sha256": "07514b754f06a67256f03aa1b2c6cbbf39a610c26094f9cedb49d410a4c63944",
+      "bytes": 13984,
       "merge": "replace",
       "component": "runtime"
     },

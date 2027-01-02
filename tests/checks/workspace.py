@@ -606,7 +606,7 @@ def _test_init_upgrade_and_session_guard() -> None:
         )
         run_sh = (workflow_paths(root)["workflow_dir"] / "run.sh").read_text(encoding="utf-8")
         assert_true(
-            "-m exoma" in run_sh and "main.py" not in run_sh,
+            "-P -m exoma" in run_sh and "(-m exoma" not in run_sh and "main.py" not in run_sh,
             "the regenerated runner calls `-m exoma`, never a checkout's main.py",
         )
         # A release can change generated content without changing the version stamps.

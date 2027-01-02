@@ -271,7 +271,7 @@ def maybe_spawn_refresh(
     head_sha = git.head_commit(root)
     try:
         worker = subprocess.Popen(
-            [sys.executable, "-c", _WORKER, str(root), trigger, token, str(beat_s)],
+            [sys.executable, "-P", "-c", _WORKER, str(root), trigger, token, str(beat_s)],
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
