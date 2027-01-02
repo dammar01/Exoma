@@ -296,6 +296,19 @@ def _sidecar_block(
     return lines
 
 
+def _attachment_block(paths: list[str] | None) -> list[str]:
+    """How to treat the binary files a task names: only their paths travel with the call."""
+    if not paths:
+        return []
+    return [
+        "[ATTACHMENTS — binary files named in the task; only the path is passed]",
+        *(f"- {path}" for path in paths),
+        "- open an image or PDF with your own file or image tool. No such tool, a refusal or another file type"
+        " → go on from the path alone and state that its content was not read; never guess what it holds",
+        "",
+    ]
+
+
 def build_prompt(
     *,
     role: str,
@@ -316,6 +329,8 @@ def build_prompt(
     e2e_evidence: str | None = None,
     has_e2e_knowledge: bool = False,
     followup_file: str | None = None,
+    # Binary files the task names (result_prep.find_unreadable_attachments).
+    attachments: list[str] | None = None,
     _changed_block: list[str] | None = None,
 ) -> str:
     if role not in VALID_ROLES:
@@ -351,6 +366,7 @@ def build_prompt(
             has_e2e_knowledge=has_e2e_knowledge,
             _changed_block=changed_block,
             followup_file=followup_file,
+            attachments=attachments,
         )
         cap, cap_info = _transport_cap(transport, probe, task)
         if meta_sink is not None:
@@ -382,6 +398,7 @@ def build_prompt(
             else []
         ),
         "",
+        *_attachment_block(attachments),
     ]
 
     sidecar_block = _sidecar_block(

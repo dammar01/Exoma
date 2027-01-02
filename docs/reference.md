@@ -99,7 +99,7 @@ its confidence is capped at `low`.
 | Job, session, workspace | `job_already_running`, `job_submit_error`, `worker_capacity`, `runtime_lock`, `session_state_error`, `routing_error`, `recursion_refused`, `workflow_init_error`, `workflow_upgrade_error`, `sweep_git_error`, `budget_exceeded` |
 | Promote and knowledge | `promote_input_missing`, `promote_input_unreadable`, `promote_existing_unreadable`, `promote_not_on_branch`, `promote_not_production_branch`, `promote_write_rejected`, `invalid_knowledge`, `secret_shaped_content`, `ignored_source`, `ignored_destination` |
 | Project tests (`test`) | `test_input_invalid`, `test_not_configured`, `tests_failed` |
-| Task attachments | `unreadable_attachment`, `main_agent_read_required` |
+| Task attachments | `main_agent_read_required` |
 | Other | `unknown` |
 
 Task attachments are checked before any provider call for `explore`, `plan`, `analyze` and
@@ -107,9 +107,12 @@ Task attachments are checked before any provider call for `explore`, `plan`, `an
 in Windows drive (`C:\...`), UNC (`\\server\share\...`) and POSIX (`/...`) form on every host. A
 path followed by `.`, `?` or `!` is matched as written first and, when that names nothing, without
 the trailing punctuation. Only an existing file counts:
-a path that names nothing, or a glob, is prose and passes. `unreadable_attachment`: a binary or
-PDF file the read-only text second agent cannot read; extract the text first. `main_agent_read_required`:
-an existing file outside the project root, which the second agent must not see. It is not a
+a path that names nothing, or a glob, is prose and passes. A binary file inside the project (PDF,
+image, Office file, archive) never blocks the call: the prompt names its path and tells the second
+agent to open an image or PDF with its own file or image tool, and otherwise to work from the path
+and say the content was not read. Such files are listed in `meta.attachments` (`reason:
+binary_attachment`), and the call never reuses stored evidence, which does not track their content.
+`main_agent_read_required`: an existing file of any type outside the project root, which the second agent must not see. It is not a
 proxy failure: acknowledge the receipt, read the paths in `meta.attachments` as the main agent,
 and re-dispatch with those paths removed and only the needed facts stated in the task.
 
@@ -2714,9 +2717,8 @@ runs and still does its own search.
 `--fresh-session` turns the pool off for that call. Verify, sweep and `verify-browser` neither
 feed nor read it.
 
-Before delegation, relative paths are resolved against the project root; traversal, absolute paths
-outside the root, home-relative paths, and bare sensitive files such as `credentials.json`
-are rejected. OpenCode uses `external_directory: deny` at the root level of the project's `opencode.json`
+Before delegation, a task that names an existing file outside the project root is
+refused; a binary file inside it is passed by path. A secret file named in the task is not: the provider's own boundary answers for it. OpenCode uses `external_directory: deny` at the root level of the project's `opencode.json`
 (applying to any agent, including the `EXOMA_OPENCODE_AGENT` override) and in
 `agent.plan`; file discovery must go through the built-in Read/Grep/Glob. Bash only allows
 the registered Git commands, each spelled exactly, none of which prints file content. An argument of

@@ -176,14 +176,14 @@ def _existing_attachment(root: Path, token: str) -> tuple[Path, str] | None:
 
 
 def find_unreadable_attachments(project_root: Path, task: str) -> list[dict]:
-    """Existing files named in `task` that the second agent must not be handed.
+    """Existing files named in `task` that need more than the task text to be read.
 
-    `binary_attachment`: a binary/PDF file, anywhere; the read-only text agent cannot read
-    it. `outside_project_root`: a file outside the project; the second agent must not see
-    it, so the main agent reads it itself (executor: `main_agent_read_required`). A path
-    that does not exist, or a glob, names nothing to hand over and is ignored. A path
-    followed by sentence punctuation is matched without it when the exact spelling names
-    nothing (`_path_spellings`).
+    `outside_project_root`: a file of any type outside the project; the second agent must not
+    see it, so the main agent reads it itself (executor: `main_agent_read_required`).
+    `binary_attachment`: a binary/PDF file inside it; the call goes on and the prompt says how
+    to treat it. A path that does not exist, or a glob, names nothing to hand over and is
+    ignored. A path followed by sentence punctuation is matched without it when the exact
+    spelling names nothing (`_path_spellings`).
     """
     root = Path(project_root).resolve()
     issues: list[dict] = []
@@ -200,22 +200,15 @@ def find_unreadable_attachments(project_root: Path, task: str) -> list[dict]:
         key = str(candidate)
         if key in seen:
             continue
-        if ext in _BINARY_ATTACHMENT_EXTS:
-            seen.add(key)
-            issues.append({
-                "path": token,
-                "reason": "binary_attachment",
-                "inside_root": inside,
-                "exists": True,
-            })
-        elif not inside:
-            seen.add(key)
-            issues.append({
-                "path": token,
-                "reason": "outside_project_root",
-                "inside_root": False,
-                "exists": True,
-            })
+        if inside and ext not in _BINARY_ATTACHMENT_EXTS:
+            continue
+        seen.add(key)
+        issues.append({
+            "path": token,
+            "reason": "binary_attachment" if inside else "outside_project_root",
+            "inside_root": inside,
+            "exists": True,
+        })
     return issues
 
 def _attach_redactions(meta: dict, hits: list[dict]) -> None:

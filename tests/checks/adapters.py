@@ -365,6 +365,38 @@ def _check_codex_names_its_own_failure() -> None:
     assert_true(len(cut["content"]) <= codex_adapter.MAX_FAILURE_MESSAGE_CHARS, "the message stays short")
 
 
+def _check_attachment_dispatch(root: Path, outside: Path) -> None:
+    """A binary file in the project travels as a path; one outside never reaches the provider."""
+    from exoma.core.provider.executor import Executor
+    from exoma.core.runtime.state import ensure_workflow_workspace
+    from tests.checks.continuation import _EVIDENCE, _ScriptedAdapter, _session
+
+    ensure_workflow_workspace(root)
+    (root / "id_rsa.zip").write_bytes(b"PK")
+    adapter = _ScriptedAdapter([_EVIDENCE])
+    for call in (1, 2):
+        result = Executor(adapter=adapter).execute("analyze", "Summarise docs/uat.pdf and id_rsa.zip", _session(), str(root))
+        assert_true(
+            result["ok"] and len(adapter.calls) == call
+            and [(i["path"], i["reason"]) for i in result["meta"]["attachments"]]
+            == [("docs/uat.pdf", "binary_attachment"), ("id_rsa.zip", "binary_attachment")],
+            f"an in-root binary is dispatched, reported, and never answered from stored evidence: {result['meta']}",
+        )
+    block = adapter.calls[0]["prompt"].partition("[ATTACHMENTS")[2].partition("\n\n")[0]
+    assert_true("- docs/uat.pdf" in block and "id_rsa.zip" not in block and "was not read" in block,
+                f"the prompt says how to treat the file and points at no secret one: {block!r}")
+    plain = Executor(adapter=adapter).execute("analyze", "Explain app/main.py", _session(), str(root))
+    assert_true("attachments" not in plain["meta"] and "[ATTACHMENTS" not in adapter.calls[-1]["prompt"],
+                "a task without a binary file carries no attachment text")
+    sent = len(adapter.calls)
+    refused = Executor(adapter=adapter).execute("analyze", f"Compare docs/uat.pdf with {outside}", _session(), str(root))
+    assert_true(
+        refused["meta"]["error_type"] == "main_agent_read_required" and len(adapter.calls) == sent
+        and [i["path"] for i in refused["meta"]["attachments"]] == [str(outside)],
+        f"a binary outside the root is the main agent's to read, and only it is listed: {refused}",
+    )
+
+
 def _test_error_types_are_registered() -> None:
     """Every literal error_type handed to make_error is in the closed set.
 
@@ -458,7 +490,7 @@ def _test_error_types_are_registered() -> None:
         # reported path may keep it; either way it names the same file.
         assert_true(
             [(i["path"].rstrip("."), i["reason"]) for i in ended] == [(str(config), "outside_project_root")]
-            and [(i["path"], i["reason"]) for i in asked] == [(str(outside), "binary_attachment")],
+            and [(i["path"], i["reason"]) for i in asked] == [(str(outside), "outside_project_root")],
             f"sentence punctuation after an existing path must not hide it: {ended} {asked}",
         )
         # An in-root binary keeps its type behind a period: on Windows `uat.pdf.` resolves to
@@ -468,6 +500,7 @@ def _test_error_types_are_registered() -> None:
             [(i["path"].rstrip("."), i["reason"]) for i in in_root] == [("./docs/uat.pdf", "binary_attachment")],
             f"an in-root binary named at the end of a sentence is still a binary attachment: {in_root}",
         )
+        _check_attachment_dispatch(root, outside)
         if os.name != "nt":  # Win32 strips a trailing dot from a filename, so none can exist there.
             dotted = Path(tmp) / "notes."
             dotted.write_text("x", encoding="utf-8")

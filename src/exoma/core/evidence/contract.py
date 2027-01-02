@@ -122,7 +122,6 @@ ERROR_TYPES = {
     "test_input_invalid",
     "test_not_configured",
     "tests_failed",
-    "unreadable_attachment",
     # A task naming an existing file outside the project root: refused before dispatch so
     # the second agent never sees it; the main agent reads it itself (provider/executor.py).
     "main_agent_read_required",

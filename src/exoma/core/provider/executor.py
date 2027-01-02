@@ -34,6 +34,7 @@ from exoma.core.evidence.contracts import (
 )
 from exoma.adapters.shared.usage import token_source_for
 from exoma.core.policy.governance import budget_limit, budget_state, tools_for
+from exoma.core.policy.secret_patterns import is_secret_path
 from exoma.core.audit import task_telemetry, telemetry
 from exoma.core.evidence import fact_store, verify_followup, verify_tests
 from exoma.core.runtime import execution
@@ -2168,6 +2169,7 @@ class Executor:
         fanout: bool = False,
         e2e_evidence: str | None = None,
         has_e2e_knowledge: bool = False,
+        attachments: list[str] | None = None,
     ) -> tuple[str, dict]:
         """The prompt for one delegated call, sized to the provider's transport.
 
@@ -2232,6 +2234,7 @@ class Executor:
             e2e_evidence=e2e_evidence,
             has_e2e_knowledge=has_e2e_knowledge,
             declared_tools=declared_tools,
+            attachments=attachments,
             meta_sink=prompt_meta,
             # Sized from the transport, not from one constant shared by every provider.
             # The adapter is still bound late (below), but the provider NAME is settled
@@ -2309,35 +2312,23 @@ class Executor:
         self._graph_ms = None
 
     @staticmethod
-    def _attachment_refusal(project_root: Path, normalized_command: str, task: str) -> dict | None:
-        """The error for a task naming a file the second agent cannot or must not read."""
-        bad_attachments = find_unreadable_attachments(project_root, task)
-        binary = [item for item in bad_attachments if item["reason"] == "binary_attachment"]
-        if binary:
-            names = ", ".join(item["path"] for item in binary[:3])
-            return make_error(
-                "unreadable_attachment",
-                f"task references binary/PDF file(s) that the read-only text second_agent cannot inspect: {names}",
-                next_action=(
-                    "Extract text from the PDF/binary or copy needed text excerpts inside the project workspace, then retry without the binary file."
-                ),
-                meta={"command": normalized_command, "attachments": bad_attachments},
-            )
-        if bad_attachments:
-            # Refused before any provider call: the second agent never receives the path.
-            # Not a proxy failure — the main agent reads these itself once the delegation
-            # is acknowledged, then re-dispatches with only the facts it needs.
-            names = ", ".join(item["path"] for item in bad_attachments[:3])
-            return make_error(
-                "main_agent_read_required",
-                f"task names file(s) outside the project root that the second_agent must not see: {names}",
-                next_action=(
-                    "Acknowledge this result, read the listed file(s) yourself as the main agent, then re-dispatch "
-                    "with the path removed and only the facts the second agent needs stated in the task."
-                ),
-                meta={"command": normalized_command, "attachments": bad_attachments},
-            )
-        return None
+    def _attachment_refusal(normalized_command: str, outside: list[dict]) -> dict:
+        """The error for a task naming files the second agent must not see.
+
+        Refused before any provider call: the second agent never receives the path. Not a
+        proxy failure — the main agent reads these itself once the delegation is
+        acknowledged, then re-dispatches with only the facts it needs.
+        """
+        names = ", ".join(item["path"] for item in outside[:3])
+        return make_error(
+            "main_agent_read_required",
+            f"task names file(s) outside the project root that the second_agent must not see: {names}",
+            next_action=(
+                "Acknowledge this result, read the listed file(s) yourself as the main agent, then re-dispatch "
+                "with the path removed and only the facts the second agent needs stated in the task."
+            ),
+            meta={"command": normalized_command, "attachments": outside},
+        )
 
     def _execute_browser(
         self,
@@ -2901,6 +2892,7 @@ class Executor:
         # The boundary now sits where it can be enforced: opencode `permission.read`/`grep`
         # deny rules, shipped in the project's opencode.json, which act on the actual tool
         # call. See _bundle/config/providers/opencode/opencode.project.json.
+        attachments: list[dict] = []
         mode = verify_mode(project_root) if normalized_command == "verify" else None
         if mode == "syntax":
             result = quick_verify.run(project_root, session_id)
@@ -2909,9 +2901,10 @@ class Executor:
             return _sanitize_result(result)[0]
 
         if normalized_command in ("explore", "plan", "analyze", "verify"):
-            refusal = self._attachment_refusal(project_root, normalized_command, task)
-            if refusal is not None:
-                return refusal
+            attachments = find_unreadable_attachments(project_root, task)
+            outside = [item for item in attachments if not item["inside_root"]]
+            if outside:
+                return self._attachment_refusal(normalized_command, outside)
 
         if _resolved_route is None:
             refusal = self._provider_config_refusal(project_root, normalized_command)
@@ -3038,6 +3031,8 @@ class Executor:
             has_leads=bool(context.graph_leads and context.graph_leads.get("files")),
             has_prior=bool(context.prior_evidence),
             fanout=context.fanout,
+            # A secret one is left to the provider's own boundary, never pointed at.
+            attachments=[item["path"] for item in attachments if not is_secret_path(item["path"])],
         )
 
         # A cut instruction is answered in full confidence, so the only place it can be
@@ -3060,6 +3055,8 @@ class Executor:
                 )
 
         bound = bind_session(project_root, session_id)
+        # Stored evidence does not track what a binary file holds, so it cannot vouch for one.
+        allow_reuse = allow_reuse and not attachments
         if not allow_reuse:
             self._reuse_outcome = "disabled"
         elif route["role"] not in ("exploration", "reasoning"):
@@ -3104,6 +3101,8 @@ class Executor:
             prompt_meta=prompt_meta,
             lock_claim=_runtime_lock,
         )
+        if attachments:
+            result.setdefault("meta", {})["attachments"] = attachments
         if not result.get("ok"):
             return result
         state_changed, unvouched = self._code_moved(route, result, project_root, context)
