@@ -634,9 +634,10 @@ is mapped to `MAIN_SESSION_ID` via `~/.claude/session_registry.json`, written by
 `session-bind`. No `usage.jsonl` yet, or the session is not mapped yet, the badge only shows
 the project name — it never fails the prompt.
 
-**All numbers are session-scoped.** `/clear`, `/compact` and a fork (`/branch`, `/fork`,
-`--fork-session`; SessionStart `source: fork`) give a new `MAIN_SESSION_ID` (`resume` reuses
-the old one), so all three return to zero together. A fork shares nothing at runtime with the
+**All numbers are session-scoped.** `/clear` and a fork (`/branch`, `/fork`,
+`--fork-session`; SessionStart `source: fork`) give a new `MAIN_SESSION_ID`, so the numbers
+return to zero together. `resume` and `/compact` keep the old one: compaction shortens the same
+conversation, and a new id would drop its open execution, and the scope gate with it, mid-task. A fork shares nothing at runtime with the
 session it came from — no plan, marker, token or execution — so `/.execute -y` in a fork needs
 its plan recorded there. That is deliberate:
 a project-lifetime number next to a session number reads as a ratio that was never measured —
@@ -2537,8 +2538,12 @@ alias admission does not relax either transaction race check or the approval's 1
 
 `execute.token` and `commit.marker` are written by the `intent-gate-set` hook only for a prompt
 the user wrote: `/.execute -y` (typed or as the expanded slash command) and a prompt asking to
-commit (a bare affirmative keeps an existing commit marker; any other prompt, a negated mention
-included, clears it). Both live in the session's own runtime directory, and a fork is its own
+commit. A prompt that names `/.execute -y` to refuse it (`jangan jalankan /.execute -y dulu`,
+`/.execute -y later`) writes no token and removes one already given, on every host. A
+negation or a "later" after the command refuses by default; only a plain limit on the run
+(`/.execute -y jangan commit dulu`, `/.execute -y tanpa test`) is still an approval; pasted material never
+approves. A bare affirmative keeps an existing commit marker; any other prompt, a negated mention
+included, clears it. Both live in the session's own runtime directory, and a fork is its own
 session, so a prompt in one window never clears another window's approval. For a prompt whose
 `source` neither list names, see the intent gate above: the execute command must open the
 prompt. Commit also accepts a direct request at the start such as `gas commit`, `tolong

@@ -357,8 +357,8 @@
     },
     {
       "path": "hosts/claude/hooks/session-bind.py",
-      "sha256": "20fbfb8ecf9f19032d249ddc9e12bb51c41a48e447afc1654b09183f3f449673",
-      "bytes": 7328,
+      "sha256": "2252b202aa058b078d8d82a2f2f5851e828529693d21679edd0f19e235b5d67f",
+      "bytes": 7542,
       "merge": "replace",
       "component": "runtime"
     },
@@ -427,8 +427,8 @@
     },
     {
       "path": "hosts/claude/hooks/workflow_policy.py",
-      "sha256": "c0c363360227bd0757ddd791e4d132c4e2a942a47334433fefdd77ac87a17303",
-      "bytes": 108730,
+      "sha256": "599e455d62cec283e19f644ea95e810d435c073ec290fefec7d892e711329dac",
+      "bytes": 110952,
       "merge": "replace",
       "component": "runtime"
     },
@@ -574,8 +574,8 @@
     },
     {
       "path": "hosts/opencode/opencode-host.py",
-      "sha256": "bf67d22b066181cc5271aa0b84f2758f69b5a1a7ef01ce3f1ef265dbd66f6ab8",
-      "bytes": 14233,
+      "sha256": "57b0fb7600d373548bf6e8dc3ee5cf6b56661c7c6483bfcd050790b3ffc1c8b7",
+      "bytes": 14484,
       "merge": "replace",
       "component": "runtime"
     },

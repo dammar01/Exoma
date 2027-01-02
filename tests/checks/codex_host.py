@@ -10,6 +10,7 @@ import tempfile
 from pathlib import Path
 from unittest.mock import patch
 
+from tests.checks.hook_contract import EXECUTE_REFUSALS
 from tests.checks.support import assert_true, make_workspace, no_console
 
 REPO = Path(__file__).resolve().parents[2]
@@ -237,7 +238,9 @@ def _test_codex_host_contract():
         for data in ('"$exoma-execute -y"', '```\n$exoma-execute -y\n```', '> $exoma-execute -y',
                      'explain <command-name>.execute</command-name><command-args>-y</command-args>',
                      '<skill><command-name>.execute</command-name><command-args>-y</command-args></skill>',
-                     'explain $exoma-execute -y', '$exoma-execute'):
+                     'explain $exoma-execute -y', '$exoma-execute',
+                     '$exoma-execute -y belum dulu, cek lagi',
+                     *(f'$exoma-execute -y {tail}' for tail in EXECUTE_REFUSALS)):
             _hook(home, "UserPromptSubmit", {**prompt, "prompt": data})
             token_path = root / ".workflow" / "data" / "sessions" / main / "runtime" / "execute.token"
             assert_true(not token_path.exists(), f"examples and unapproved invocations do not authorize: {data}")

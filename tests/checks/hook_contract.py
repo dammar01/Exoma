@@ -118,6 +118,16 @@ def _silent(ws: _Workspace, out: str, hook: str) -> None:
     assert_true(not ws.last_stderr.strip(), f"{hook} prints nothing on stderr: {ws.last_stderr[:200]!r}")
 
 
+# After `/.execute -y`: a no or a not-yet in any wording refuses, a limit on the run does not.
+EXECUTE_REFUSALS = (
+    "belum dulu ya", "nanti aja", "later please", "not yet please", "don't run this yet",
+    "tapi jangan sekarang", "jangan ubah apa-apa dulu", "tunggu saya cek",
+)
+EXECUTE_LIMITS = ("jangan commit dulu", "tanpa test", "don't run the tests", "jangan lupa test", "jangan ubah README")
+_SLASH_EXECUTE = ("<command-message>.execute</command-message>\n<command-name>/.execute</command-name>\n"
+                  "<command-args>-y %s</command-args>\nRead the skill and follow it. Arguments: -y")
+
+
 def _case_gate_set(ws: _Workspace, run) -> None:
     ws.marker.unlink(missing_ok=True)
     code, out, _ = run({"session_id": "c1", "cwd": str(ws.project), "hook_event_name": "UserPromptSubmit", "prompt": "/.plan add a feature"})
@@ -139,6 +149,16 @@ def _case_gate_set(ws: _Workspace, run) -> None:
         ("kerjakan", False),
         ("/.execute", False),
         ("/.execute -y", True),
+        ("ok, plan bagus. /.execute -y", True),
+        ("Do not run /.execute -y yet", False),
+        ("jangan jalankan /.execute -y dulu", False),
+        ("/.execute -y belum dulu, cek lagi", False),
+        ("/.execute -y not yet", False),
+        *((f"/.execute -y {tail}", False) for tail in EXECUTE_REFUSALS),
+        *((f"/.execute -y {tail}", True) for tail in EXECUTE_LIMITS),
+        *((_SLASH_EXECUTE % tail, False) for tail in EXECUTE_REFUSALS),
+        *((_SLASH_EXECUTE % tail, True) for tail in EXECUTE_LIMITS),
+        ("<pasted_content id=\"x\">/.execute -y</pasted_content> apa ini?", False),
         ("<command-message>.execute</command-message>\n<command-name>/.execute</command-name>\n<command-args>-y</command-args>", True),
     ):
         token.unlink(missing_ok=True)
@@ -148,6 +168,10 @@ def _case_gate_set(ws: _Workspace, run) -> None:
             saved_token = json.loads(token.read_text(encoding="utf-8"))
             assert_true(saved_token.get("plan_binding") == execution_runtime.approval_binding(ws.project, ws.main_id),
                         "standalone hook and runtime bind the same plan revision and scope")
+    assert_true(token.is_file(), "the last approval above still stands")
+    run({"session_id": "c1", "cwd": str(ws.project), "hook_event_name": "UserPromptSubmit",
+         "prompt": "stop, jangan /.execute -y"})
+    assert_true(not token.exists(), "a refusal naming the command takes an earlier approval back")
     run({"session_id": "c1", "cwd": str(ws.project), "hook_event_name": "UserPromptSubmit", "prompt": "tolong commit perubahan ini"})
     assert_true(commit.is_file(), "a prompt asking to commit writes commit.marker")
     run({"session_id": "c1", "cwd": str(ws.project), "hook_event_name": "UserPromptSubmit", "prompt": "yes"})
@@ -160,7 +184,7 @@ def _case_gate_set(ws: _Workspace, run) -> None:
              "hook_event_name": "UserPromptSubmit", "prompt": prompt})
         assert_true(commit.is_file() and not token.exists(),
                     "a direct commit request under an unknown source never authorizes execute: " + prompt)
-    for prompt in ("/.execute", "gas /.execute -y", "<skill>commit changes</skill>",
+    for prompt in ("/.execute", "gas /.execute -y", "/.execute -y belum dulu, cek lagi", "<skill>commit changes</skill>",
                    "```text\ncommit changes\n```", '"commit changes"', "jangan commit"):
         run({"source": "future_host_source", "session_id": "c1", "cwd": str(ws.project),
              "hook_event_name": "UserPromptSubmit", "prompt": prompt})
@@ -793,6 +817,13 @@ def _check_fork_execution_approval() -> None:
                 "open_questions": [], "files": ["core/a.py"],
                 "options": [{"name": "scoped", "minus": "requires approval", "recommended": True}],
             }
+
+        # Compaction goes on with the same conversation: same id, so an open execution keeps
+        # its scope gate. Clearing starts another one.
+        original = start("startup", "compact-me")
+        assert_true(start("compact", "compact-me") == original, "compaction keeps the main session")
+        assert_true(start("resume", "compact-me") == original, "so does a resume after it")
+        assert_true(start("clear", "compact-me") != original, "clear starts a new main session")
 
         def begin(session: str) -> dict:
             return execution_runtime.begin_execution(ws.project, session)

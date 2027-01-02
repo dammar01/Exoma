@@ -2054,6 +2054,26 @@ _EXECUTE_YES = re.compile(
     r"(?:^|\s)/\.execute\s+-y\b|<command-name>/?\.execute</command-name>\s*<command-args>\s*-y\b",
     re.IGNORECASE,
 )
+# "jangan jalankan /.execute -y", "/.execute -y belum dulu": naming the act is not approving
+# it. Before the command, a negation counts within its own clause. After it, a negation or a
+# "later" refuses by default, because the ways to say no are open-ended; only one that plainly
+# limits the run (`jangan commit dulu`, `tanpa test`) leaves the approval standing. A wrong
+# refusal costs retyping the command, a wrong approval runs the plan.
+_NEGATION = (r"(?:jangan|tanpa|belum|tidak|bukan|nggak|ngga|enggak|gak|ga|batal(?:kan)?|stop|cancel|don['\u2019]?t"
+             r"|do\s+not|not|no|never|without)")
+_EXECUTE_NEGATED = re.compile(r"\b" + _NEGATION + r"\b[^.,;:!?\n]{0,40}/\.execute\s+-y\b", re.IGNORECASE)
+# What follows `-y`, on its line: as typed, or as the arguments of the slash-command payload.
+_EXECUTE_TAIL = re.compile(
+    r"(?:/\.execute|<command-name>/?\.execute</command-name>\s*<command-args>)\s*-y\b([^\n<]*)", re.IGNORECASE)
+_TAIL_LATER = re.compile(
+    r"^\W*(?:(?:tapi|eh|but|ok|oke)\W+)*(?:nanti|later|tunggu|tahan|wait|hold)\b", re.IGNORECASE)
+_TAIL_LIMIT = (
+    r"(?!\s+(?:(?:perlu|usah|run|jalankan|need(?:\s+to)?)\s+)?(?:the\s+|any\s+)?(?:"
+    r"(?:commit|push|deploy|merge|release)\w*|rilis|tests?|tes|testing|verify|verifikasi|lupa|forget"
+    r"|(?:ubah|ganti|sentuh|hapus|edit|change|touch|delete)\s+(?!(?:dulu|yet|now|apa|any|semua|all|it|kode|code|files?)\b)\w"
+    r")(?:\b|(?<=\w)))"
+)
+_TAIL_NEGATED = re.compile(r"\b" + _NEGATION + r"\b" + _TAIL_LIMIT, re.IGNORECASE)
 _COMMIT = re.compile(r"(?:^|\s)/\.commit\b|\bcommit\w*\b", re.IGNORECASE)
 _COMMIT_QUOTED = re.compile(r"""`[^`\n]*`|"[^"\n]*"|(?<!\w)'[^'\n]*'(?!\w)""")
 # "jangan commit", "don't commit", "tanpa commit": naming the act is not asking for it.
@@ -2089,9 +2109,23 @@ _COMMAND_TAG = re.compile(r"<command-name>/?\.(%s)</command-name>" % _DELEGATED,
 
 
 def execute_approved(prompt, anchored=False):
+    text = user_text(prompt)
     if anchored:
-        return bool(_EXECUTE_AT_START.match(prompt or "") or _EXECUTE_TAG.search(prompt or ""))
-    return bool(_EXECUTE_YES.search(prompt or ""))
+        named = _EXECUTE_AT_START.match(prompt or "") or _EXECUTE_TAG.search(text)
+    else:
+        named = _EXECUTE_YES.search(text)
+    return bool(named) and not execute_refused(text)
+
+
+def execute_refused(prompt):
+    """The user named `/.execute -y` to say no to it, or not yet."""
+    text = user_text(prompt)
+    if _EXECUTE_NEGATED.search(text):
+        return True
+    return any(
+        _TAIL_LATER.search(clause) or _TAIL_NEGATED.search(clause)
+        for tail in _EXECUTE_TAIL.findall(text) for clause in re.split(r"[.,;:!?]", tail)
+    )
 
 
 def commit_requested(prompt, anchored=False):
@@ -2329,6 +2363,12 @@ def _record_approvals_locked(text, rt_dir, anchored, provenance):
                 continue
             with open(path, "w", encoding="utf-8") as f:
                 f.write(json.dumps(payload))
+        elif name == "execute.token" and os.path.isfile(path) and execute_refused(text):
+            # "jangan jalankan /.execute -y" after an approval takes that approval back.
+            try:
+                os.remove(path)
+            except OSError:
+                pass
         elif name == "commit.marker" and os.path.isfile(path):
             # A commit is approved for the turn the user asked for it, not for the rest of
             # the session. The execute token is consumed by execute-begin instead, and

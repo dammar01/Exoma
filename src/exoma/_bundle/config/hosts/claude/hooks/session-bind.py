@@ -1,9 +1,11 @@
 # session-bind.py - SessionStart hook
 # Maps Claude Code session lifecycle -> second_agent (opencode) MAIN_SESSION_ID.
-#   startup | clear | compact  -> NEW  MAIN_SESSION_ID
+#   startup | clear            -> NEW  MAIN_SESSION_ID
 #   fork                       -> NEW  MAIN_SESSION_ID (/branch, /fork, --fork-session: a new
 #                                 conversation id with its own runtime state)
-#   resume                     -> REUSE MAIN_SESSION_ID
+#   resume | compact           -> REUSE MAIN_SESSION_ID (compaction shortens the same
+#                                 conversation: a new id would drop its open execution and
+#                                 plan, and with them the scope gate, mid-task)
 # Registry: $HOME/.claude/session_registry.json (key = claude session_id)
 # Output: JSON hookSpecificOutput.additionalContext -> injects MAIN_SESSION_ID.
 # Never blocks session start (always exit 0). JSON via python.
@@ -126,7 +128,7 @@ try:
 
     reuse = False
     main_id = None
-    if source == "resume" and claude_sid and claude_sid in registry:
+    if source in ("resume", "compact") and claude_sid and claude_sid in registry:
         main_id = registry[claude_sid].get("main_session_id")
         reuse = True
     if not main_id:

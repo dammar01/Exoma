@@ -133,6 +133,10 @@ def _test_agy_host_contract() -> None:
         assert_true(out == {"decision": "allow"}, f"PreToolUse names its decision: {out}")
 
         # The user's approval: `/.execute -y` leaves execute.token for execute-begin.
+        _run(home, "PreInvocation", _payload(root, cid, "jangan jalankan /.execute -y dulu", invocationNum=0))
+        assert_true(not (rt / "execute.token").exists(), "a refusal that names /.execute -y approves nothing")
+        _run(home, "PreInvocation", _payload(root, cid, "/.execute -y nanti aja", invocationNum=0))
+        assert_true(not (rt / "execute.token").exists(), "nor does one that follows the command")
         _run(home, "PreInvocation", _payload(root, cid, "/.execute -y", invocationNum=0))
         assert_true((rt / "execute.token").is_file(), "/.execute -y records execute.token")
 

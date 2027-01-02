@@ -132,7 +132,10 @@ def _unwrap(prompt):
 
 
 def _normalize_skill_mentions(prompt):
-    return _SKILL.sub(lambda m: "/." + m.group(1).lower(), wp.user_text(_unwrap(prompt)))
+    # OpenCode expands a command to `$exoma-<name>`, never to Claude Code's XML payload: that
+    # one is a transcript somebody pasted, and approves nothing.
+    text = re.sub(r"<command-name>.*?(?:</command-name>|\Z)", " ", wp.user_text(_unwrap(prompt)), flags=re.I | re.S)
+    return _SKILL.sub(lambda m: "/." + m.group(1).lower(), text)
 
 
 def user_prompt_submit(payload):
