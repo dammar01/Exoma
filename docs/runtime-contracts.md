@@ -20,7 +20,7 @@ drift checks and dry runs keep their existing dependency behavior. The explicit
 
 Launch exit **3 means accepted/running, not complete**, with an operation ID and
 `completed:false`. This replaces both Windows acceptance-0 and POSIX synchronous update.
-Use the printed `observer_argv` with its external runtime and copied snapshot to wait
+Use `observer_argv` from the JSON output with its external runtime and copied snapshot to wait
 for completion without reopening the target executable. `cancel_argv` records an explicit
 cancellation request; interrupting observation merely stops observing. Terminal observer
 codes are 0 succeeded, 1 failed, 4 unknown, and 130 confirmed cancellation; arguments use 2.

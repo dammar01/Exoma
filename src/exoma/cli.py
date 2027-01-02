@@ -1302,6 +1302,10 @@ def main(argv: list[str] | None = None) -> None:
     if (args.command == "doctor" and not args.pretty and sys.stdout.isatty()
             and "recommended_fixes" in (shown_result.get("meta") or {})):
         print(doctor_text(shown_result), end="")
+    elif args.command == "upgrade" and not args.pretty and sys.stdout.isatty():
+        from exoma.core.runtime.upgrade import upgrade_text
+
+        print(upgrade_text(shown_result), end="")
     else:
         print(json.dumps(shown_result, indent=2) if args.pretty else json.dumps(shown_result))
     exit_command = args.command

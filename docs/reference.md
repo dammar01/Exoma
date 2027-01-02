@@ -205,21 +205,30 @@ exoma update                              # update package, global config, and c
 exoma update --timeout 1800               # allow up to 1800 seconds for each child step
 exoma update --check                      # read-only installed/latest public metadata
 exoma update --status                     # last admitted update result and last refusal, offline
+exoma update --status --json              # the same as JSON, in a terminal too
 ```
 
 `exoma update` detects the manager of the environment Exoma runs in: a uv tool installation
 (`uv tool upgrade exoma`), then a pipx environment, recognised by the `pipx_metadata.json` pipx
 writes into it (`pipx upgrade exoma`; refused with a message when pipx is not on PATH), otherwise
 pip in the running Python environment. A uv or pipx on PATH that did not build this environment
-changes nothing. pip's output goes to the terminal as it runs. When the pip step fails on an
-externally managed Python (PEP 668: an `EXTERNALLY-MANAGED` file in the stdlib directory, outside
-a virtual environment — Debian, Ubuntu, Homebrew), the update names `pipx install exoma` and `uv tool install exoma`
-as the routes that work. It invokes the newly installed Exoma to apply global config, upgrades the
+changes nothing. Each step's output goes to a log in the operation's folder (`package.log`,
+`install.log`, `check.log`). On an externally managed Python (PEP 668: Debian, Ubuntu, Homebrew)
+pip refuses and the package step fails; install with `pipx install exoma` or `uv tool install exoma`
+instead. It invokes the newly installed Exoma to apply global config, upgrades the
 workspace when cwd or a parent contains `.workflow/`, and checks the resulting install. The
 install it runs passes `--no-input`: every stored choice stands.
 If that directory has a missing, unreadable, or malformed `config.json`, update stops before
 changing the package. A later install or check failure reports an incomplete update and names
 any new global install receipt for an explicit rollback; workspace changes are outside it.
+
+In a terminal the command prints text. It has to exit before its own files can be replaced, so a
+small observer stays attached to the terminal and prints each step, then `UPDATE SUCCEEDED`,
+`UPDATE FAILED` with the failed step and what to do next, or `UPDATE RESULT UNKNOWN`. The shell
+prompt may appear before that text. Closing the terminal ends the observer, not the update;
+`exoma update --status` prints the same summary later. The command to cancel the running update is
+printed when it starts; it asks the update to stop and does not reopen the installed `exoma`. A pipe, a script or `--json` gets the JSON
+described below and no observer. Exit codes are the same in both forms.
 
 A `pip install --user` Exoma in a system Python is refused before the handoff, and the package
 stays unchanged. Its files are outside the target the worker replaces, and the worker's isolated
@@ -239,7 +248,7 @@ reserved; the owning installer can refresh its workspace without blocking itself
 
 Launch exit **3 means accepted/running, not complete**, with an operation ID and
 `completed:false`. This replaces both Windows acceptance-0 and POSIX synchronous update.
-Use the printed `observer_argv` with its external runtime and copied snapshot to wait
+Use `observer_argv` from that JSON with its external runtime and copied snapshot to wait
 for completion without reopening the target executable. `cancel_argv` records an explicit
 cancellation request; interrupting observation merely stops observing. Terminal observer
 codes are 0 succeeded, 1 failed, 4 unknown, and 130 confirmed cancellation; arguments use 2.
@@ -1344,6 +1353,7 @@ exoma upgrade --work-dir /path/to/target-app --pretty
 - refuses to run while a delegated job is active;
 - waits up to 30 seconds for the job store other sessions share, then returns `runtime_lock` (`capacity_guard_timeout`): retry it;
 - refuses before migration when cleanup is unconfirmed or the job/lock store cannot establish admission; invalid JSON, non-object records and unreadable records are not an empty job list;
+- prints text in a terminal: versions before and after, what changed, what stayed the same and what needs attention. A pipe, a script or `--pretty` gets JSON, where `meta.config_changes` lists each changed `config.json` key as `{key, before, after}` (`null`: absent);
 - regenerates the runner scripts and repoints `runtime.python`/`runtime.package_root` at the running build;
 - takes over a workspace agent-workflow wrote: `runtime.agent_workflow_path`, `main_py_path`, `check_py_path` and `tool_dir` are removed, and the scripts call `-m exoma` instead of a checkout's `main.py`;
 - migrates the agent-workflow 3.4.2 keys (`opencode_*` → `provider_*`, `.workflow/opencode.json` → `.workflow/second_agent.json`) once, moving their values;

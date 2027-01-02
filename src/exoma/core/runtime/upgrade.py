@@ -117,6 +117,125 @@ def _install_project_boundary(project_root: Path) -> dict:
         return skipped
     return installer(project_root)
 
+def _flat_config(project_root: Path) -> dict:
+    """config.json as `{dotted key: value}`; empty when it cannot be read."""
+    try:
+        config = read_json_file(workflow_paths(project_root)["config"])
+    except (OSError, ValueError):
+        return {}
+    flat: dict = {}
+
+    def walk(value, prefix: str) -> None:
+        for key, item in value.items():
+            if isinstance(item, dict) and item:
+                walk(item, f"{prefix}{key}.")
+            else:
+                flat[f"{prefix}{key}"] = item
+
+    if isinstance(config, dict):
+        walk(config, "")
+    return flat
+
+
+def _config_changes(before: dict, after: dict) -> list[dict]:
+    """Each config.json key an upgrade changed; None stands for a key that is not there."""
+    return [
+        {"key": key, "before": before.get(key), "after": after.get(key)}
+        for key in sorted(before.keys() | after.keys())
+        if before.get(key) != after.get(key)
+    ]
+
+
+def upgrade_text(result: dict) -> str:
+    """The upgrade result as a person reads it in a terminal."""
+    meta = result["meta"]
+    root = meta.get("project_root") or ""
+    if not result.get("ok"):
+        return f"UPGRADE FAILED  {root}\n\nReason\n  {result['content']}\n\nNext\n  {meta.get('next_action')}\n"
+
+    old, new = meta["from"], meta["to"]
+    rows = [
+        (label, str(old.get(f"installed_{key}_version") or "unknown"), str(new.get(f"installed_{key}_version") or "unknown"))
+        for label, key in (("Tool", "tool"), ("Runtime", "runtime"), ("Config", "config"))
+    ]
+    width = max(len("Before"), *(len(row[1]) for row in rows))
+    versions = [f"  {'':9}{'Before':{width}}  After", *(f"  {label:9}{a:{width}}  {b}" for label, a, b in rows)]
+
+    def shown(value) -> str:
+        return "(none)" if value is None else value if isinstance(value, str) else json.dumps(value)
+
+    def relative(path: str) -> str:
+        removed, _, name = path.rpartition("removed ")
+        try:
+            name = Path(name).relative_to(root).as_posix()
+        except ValueError:
+            pass
+        return f"{name} removed" if removed or path.startswith("removed ") else f"{name} rewritten"
+
+    changed, same, attention = [], [], []
+    for step in meta.get("migrations") or []:
+        changed.append(f"workspace layout {step.get('from')} -> {step.get('to')}: {len(step.get('moved') or [])} item(s) "
+                       f"moved into .workflow/data/; backup: {step.get('backup')}")
+        if step.get("removed"):
+            changed.append(f"old leftovers removed: {', '.join(step['removed'])}")
+        if step.get("secrets_converted"):
+            changed.append("e2e/secrets.json converted to the profile-list format (original in the backup)")
+        if step.get("stray"):
+            attention.append(f"not recognised, left at the .workflow root: {', '.join(step['stray'])}")
+    config = meta.get("config_changes") or []
+    changed += [f"config.json {item['key']}: {shown(item['before'])} -> {shown(item['after'])}" for item in config]
+    if not config:
+        same.append("config.json")
+    scripts = meta.get("regenerated_scripts") or []
+    changed += [relative(str(path)) for path in scripts]
+    if not scripts:
+        same.append("runner scripts")
+    if meta.get("gitignore_updated"):
+        changed.append(".gitignore: .workflow/ added")
+    else:
+        same.append(".gitignore")
+    boundary = meta.get("project_opencode") or {}
+    if boundary.get("status") in ("created", "merged"):
+        changed.append(f"opencode.json {boundary['status']} ({boundary.get('keys_added', 0)} key(s) added)")
+    elif boundary.get("status") == "unchanged":
+        same.append("opencode.json")
+    elif boundary.get("status") in ("source_missing", "invalid_json", "invalid_root"):
+        attention.append(f"opencode.json not updated: {boundary['status']}")
+    if boundary.get("status") == "not_enforceable":
+        # What no install can promise is the same on every run; doctor explains it. What this
+        # workspace's own settings cause is said here, because doctor does not.
+        attention.append("no installed file limits what this second agent can read; details: exoma doctor")
+        attention += boundary.get("workspace_warnings") or []
+    else:
+        attention += boundary.get("warnings") or []
+    added = meta.get("opencode_keys_added") or []
+    if added == ["(created)"]:
+        changed.append("second_agent.json created")
+    elif added:
+        changed.append(f"second_agent.json new settings at their defaults: {', '.join(added)}")
+    migration = meta.get("provider_migration") or {}
+    provider_file = migration.get("provider_config") or {}
+    if provider_file.get("status") == "unreadable":
+        attention.append(f"not readable, left as it is: {provider_file.get('file')}")
+    elif provider_file.get("status") in ("keys_migrated", "migrated", "legacy_discarded"):
+        changed.append({"keys_migrated": "second_agent.json: old key names translated",
+                        "migrated": "old provider config moved to second_agent.json",
+                        "legacy_discarded": "old provider config removed; second_agent.json is the one in use",
+                        }[provider_file["status"]])
+    sessions = (migration.get("sessions") or {}).get("migrated")
+    if sessions:
+        changed.append(f"{sessions} stored session(s) moved to the current key names")
+    changed += [f"folder restored: {path}" for path in meta.get("restored_dirs") or []]
+    attention += [f"config.json {item['key']} keeps your value {shown(item['yours'])} (default: {shown(item['shipped_default'])})"
+                  for item in meta.get("diverged_from_defaults") or []]
+
+    blocks = [f"{'UPGRADED' if changed else 'ALREADY UP TO DATE'}  {root}", "\n".join(versions)]
+    for title, items in (("Changed", changed), ("Unchanged", same), ("Kept", ["sessions and history"]), ("Note", attention)):
+        if items:
+            blocks.append("\n".join([title, *(f"  - {item}" for item in items)]))
+    return "\n\n".join(blocks) + "\n"
+
+
 def upgrade_workflow_workspace(
     project_root: Path,
     agent_workflow_path: str | None = None,
@@ -169,6 +288,7 @@ def upgrade_workflow_workspace(
         )
 
     before = workspace_versions(project_root)
+    config_before = _flat_config(project_root)
     tool = _tool_paths(agent_workflow_path)
 
     # Layout migrations first: every path below is resolved against the layout they leave.
@@ -277,6 +397,7 @@ def upgrade_workflow_workspace(
         "from": before,
         "to": workspace_versions(project_root),
         "config_updated": config_changed,
+        "config_changes": _config_changes(config_before, _flat_config(project_root)),
         "provider_migration": provider_migration,
         "opencode_keys_added": opencode_added,
         "project_opencode": project_boundary,

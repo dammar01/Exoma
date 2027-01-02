@@ -148,26 +148,49 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--timeout", type=_positive_seconds, default=STAGE_TIMEOUT_SECONDS,
                         metavar="SECONDS", help="deadline for each package, refresh and check step "
                         f"(default: {STAGE_TIMEOUT_SECONDS}s; cleanup can take additional time)")
+    parser.add_argument("--json", action="store_true", help="print JSON in a terminal too (a pipe always gets it)")
     queries = parser.add_mutually_exclusive_group()
     queries.add_argument("--check", action="store_true", help="query installed/latest public version; advisory, no upgrade")
     queries.add_argument("--status", action="store_true", help="read the last update admitted by preflight on this installation")
     args = parser.parse_args(argv)
+    # Agents and scripts capture stdout and parse it; only a person at a terminal gets text.
+    args.text = sys.stdout.isatty() and not args.json
     try:
         if args.check:
             from exoma.update_metadata import check_release
             try:
-                print(json.dumps(check_release(), indent=2))
+                release = check_release()
+                print(_release_text(release) if args.text else json.dumps(release, indent=2))
                 return 0
             except (OSError, ValueError, KeyError, TypeError) as exc:
                 print(f"[UPDATE] release query failed: {exc}", file=sys.stderr)
                 return 1
         if args.status:
-            return _status()
-        return _update(args)
+            return _status(args.text)
+        code = _update(args)
+        if args.text and code in (1, 2):
+            print("\nUPDATE NOT STARTED  the package is unchanged; the reason is above", file=sys.stderr)
+        return code
     except KeyboardInterrupt:
         print("[UPDATE] interrupted; inspect the last reported stage and installed version before retrying",
               file=sys.stderr, flush=True)
         return 130
+
+
+def _release_text(release: dict) -> str:
+    latest = release.get("latest_public") or release.get("latest_supported_stable") or "unknown"
+    verdict = {"newer_public_release": "A newer version is available. Run: exoma update",
+               "current_or_ahead": "This is the latest version."}.get(
+        release.get("comparison"), f"Cannot compare the versions: {release.get('comparison_reason') or 'unknown reason'}")
+    return f"Installed  {release.get('installed')}\nLatest     {latest}\n\n{verdict}"
+
+
+def _refusal_text(refusal: dict) -> str:
+    lines = [f"LAST ATTEMPT REFUSED  {refusal.get('refused_at')}", "  the package was not changed", "",
+             "Reason", f"  {refusal.get('reason')}"]
+    if refusal.get("next_steps"):
+        lines += ["", "Next", *(f"  {number}. {step}" for number, step in enumerate(refusal["next_steps"], 1))]
+    return "\n".join(lines)
 
 
 def _record_refusal(manager: str | None, reason: str, next_steps: list[str] | None = None) -> None:
@@ -225,7 +248,9 @@ def _refuse_user_site(workspace: Path | None) -> int:
 
 def _update(args: argparse.Namespace) -> int:
     cwd = Path.cwd().resolve()
-    print("[UPDATE] preflight: checking workspace and active jobs", flush=True)
+    text = getattr(args, "text", False)
+    print("Checking the workspace, active jobs and the package manager ..." if text
+          else "[UPDATE] preflight: checking workspace and active jobs", flush=True)
     workspace = _workspace_root(cwd)
     if workspace:
         config = workspace / ".workflow" / "config.json"
@@ -258,8 +283,9 @@ def _update(args: argparse.Namespace) -> int:
                 f"{len(active)} job(s) in {workspace} block the update; package unchanged:\n  "
                 + "\n  ".join(jobs.describe_update_blockers(
                     {job_id: reasons.get(job_id, "job is active or cleanup is unconfirmed") for job_id in ids})))
-    print(f"[UPDATE] detecting package manager ({args.manager}; "
-          f"uv detection limit {install_method.DETECTION_TIMEOUT_SECONDS}s)", flush=True)
+    if not text:
+        print(f"[UPDATE] detecting package manager ({args.manager}; "
+              f"uv detection limit {install_method.DETECTION_TIMEOUT_SECONDS}s)", flush=True)
     try:
         manager, package = _package_command(args.manager)
     except (OSError, ValueError) as exc:
@@ -267,10 +293,11 @@ def _update(args: argparse.Namespace) -> int:
         _record_refusal(None, f"cannot choose package manager: {exc}")
         return 2
 
-    print(f"[UPDATE] manager: {manager}; workspace: {workspace or 'none'}", flush=True)
+    print(f"  manager    {manager}\n  workspace  {workspace or 'none here'}" if text
+          else f"[UPDATE] manager: {manager}; workspace: {workspace or 'none'}", flush=True)
     if manager == "pip" and install_method.user_site_install():
         return _refuse_user_site(workspace)
-    return _handoff(manager, package, cwd, args.timeout)
+    return _handoff(manager, package, cwd, args.timeout, **({"text": True} if text else {}))
 
 
 def _report_package_uncertain(manager: str) -> None:
@@ -285,7 +312,7 @@ def _update_root() -> Path:
     return DATA_DIR / "updates"
 
 
-def _status() -> int:
+def _status(text: bool = False) -> int:
     """Read only: no directory creation, lock acquisition, manager spawn or repair."""
     from exoma import _update_worker as worker
     try:
@@ -299,6 +326,8 @@ def _status() -> int:
             if refusal is None:
                 print("[UPDATE] status unavailable/unknown: no update of this installation has been recorded",
                       file=sys.stderr)
+            elif text:
+                print(_refusal_text(refusal))
             else:
                 print(json.dumps({"status_scope": "last_refused_attempt", "last_refusal": refusal,
                                   "status_notice": "No update of this installation has been admitted. "
@@ -308,6 +337,13 @@ def _status() -> int:
         if not isinstance(latest, str) or not re.fullmatch(r"[a-f0-9]{32}", latest):
             raise ValueError("invalid operation ID")
         state, code = worker.outcome(root / latest, key)
+        if text:
+            print(worker.status_text(state, code, root / latest), end="")
+            print("\nThis is the last update that was started. An attempt that stopped before that is not shown here."
+                  if refusal is None else "\nA later attempt was refused:")
+            if refusal is not None:
+                print("\n" + _refusal_text(refusal))
+            return code
         state.update(status_scope="last_published_operation", status_notice=(
             "This is the last update admitted by preflight, not necessarily the last attempted command. "
             "Preflight refusals do not replace an active update. Inspect the refusing command's error and any printed log directory."))
@@ -336,7 +372,32 @@ def _wait_for_handshake(operation, name, token, proc, timeout):
     worker.wait_for_token(operation / name, token, timeout, check_worker)
 
 
-def _handoff(manager: str, package: list[str], cwd: Path, timeout: float) -> int:
+def _outliving_flags(api, flags: int) -> int:
+    """Windows creation flags for a child that must survive this process and its host job."""
+    if api.in_job():
+        flags |= subprocess.CREATE_BREAKAWAY_FROM_JOB
+    return flags
+
+
+def _spawn_follower(api, runtime: str, script: Path, operation: Path) -> bool:
+    """Leave a reader on this terminal that prints the result once this process is gone.
+
+    The update waits for this process to exit, so it cannot print its own result. The reader
+    runs outside the target installation and only reads; losing it does not touch the update.
+    """
+    options: dict = {"start_new_session": True}
+    if os.name == "nt":
+        # No CREATE_NO_WINDOW: it has to write to the console this process leaves behind.
+        options = {"creationflags": _outliving_flags(api, subprocess.CREATE_NEW_PROCESS_GROUP)}
+    try:
+        subprocess.Popen([runtime, "-I", "-S", "-B", str(script), "--follow", str(operation)],
+                         cwd=operation, stdin=subprocess.DEVNULL, **options)
+    except OSError:
+        return False
+    return True
+
+
+def _handoff(manager: str, package: list[str], cwd: Path, timeout: float, text: bool = False) -> int:
     from exoma import _update_worker as worker
     from exoma.update_metadata import distribution_info
 
@@ -390,10 +451,8 @@ def _handoff(manager: str, package: list[str], cwd: Path, timeout: float) -> int
         # This worker must survive the caller. Shared bounded-spawn cleanup is unsuitable.
         launch = {"start_new_session": True}
         if os.name == "nt":
-            flags = subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP
-            if api.in_job():
-                flags |= subprocess.CREATE_BREAKAWAY_FROM_JOB
-            launch = {"creationflags": flags}
+            launch = {"creationflags": _outliving_flags(
+                api, subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP)}
         worker.atomic_json(operation / "launch.json", {"options": launch, "runtime": descriptor["runtime"], "caller_job": request["caller_job"]})
         with (operation / "worker.log").open("ab") as log:
             launch_env = os.environ.copy()
@@ -412,6 +471,17 @@ def _handoff(manager: str, package: list[str], cwd: Path, timeout: float) -> int
             (operation.parent / REFUSAL_FILE).unlink(missing_ok=True)  # superseded by this one
         except OSError:
             pass
+        if text:
+            print(f"\nUpdate started from {request['version_before']}. This command exits now so that its own files "
+                  "can be replaced.", flush=True)
+            cancel = [descriptor["runtime"], "-I", "-S", "-B", str(script), "--cancel", str(operation)]
+            print(f"To cancel it, run:\n  {install_method.shell_line(cancel)}", flush=True)
+            if _spawn_follower(api, descriptor["runtime"], script, operation):
+                print("The result appears below; your prompt may show up first. "
+                      "To see it again: exoma update --status\n", flush=True)
+            else:
+                print("Not complete yet. For the result run: exoma update --status", flush=True)
+            return 3
         print(f"[UPDATE] accepted; not complete. Operation: {operation_id}", flush=True)
         print(f"[UPDATE] state: {operation / 'state.json'}", flush=True)
         print(f"[UPDATE] logs: {operation}", flush=True)

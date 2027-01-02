@@ -39,6 +39,7 @@ def _test_self_update() -> None:
         return
     _check_update_dispatch()
     _check_release_queries()
+    _check_update_text()
     _check_artifact_reporting()
     _check_contained_fixture_isolation()
     _check_handshake_reads()
@@ -950,6 +951,94 @@ def _check_release_queries() -> None:
             no_update.assert_not_called()
 
 
+class _Terminal(io.StringIO):
+    def isatty(self) -> bool:
+        return True
+
+
+def _check_update_text() -> None:
+    """A person sees the outcome in words; a pipe and --json keep the JSON."""
+    from exoma import _update_worker as worker, update_metadata as metadata
+
+    done = {name: {"exit_code": 0} for name in ("package", "probe", "install", "check")}
+    text = worker.status_text({"version_before": "1.0", "version_after": "1.1", "stages": done}, 0)
+    assert_true(text.startswith("UPDATE SUCCEEDED  1.0 -> 1.1\n") and text.count(" ok\n") == 4, text)
+    same = worker.status_text({"version_before": "1.1", "version_after": "1.1", "stages": done}, 0)
+    assert_true("version unchanged" in same.splitlines()[0], same)
+    broken = {"version_before": "1.0", "version_after": "1.1", "error": "install failed (exit 1); later stages skipped",
+              "recovery": "Package changed; repair it.", "stages": {**done, "install": {"exit_code": 1}},
+              "new_install_receipts": [{"rollback_argv": ["exoma", "install", "--rollback", "install_x", "--apply"]}]}
+    del broken["stages"]["check"]
+    text = worker.status_text(broken, 1, "/logs")
+    assert_true(text.startswith("UPDATE FAILED  1.0 -> 1.1\n") and "failed (exit 1)\n" in text and "not run\n" in text
+                and "Reason\n  install failed" in text and "  1. Package changed; repair it.\n" in text
+                and "exoma install --rollback install_x --apply" in text and "Logs: /logs" in text, text)
+    assert_true("package unchanged" in worker.status_text({"version_before": "1.0", "stages": {}}, 1)
+                and "not confirmed" in worker.status_text({"version_before": "1.0", "stages": {"package": {"exit_code": None}}}, 4)
+                and worker.status_text({"version_before": "1.0"}, 4).startswith("UPDATE RESULT UNKNOWN"),
+                "an unproven result never reads as success")
+
+    timed = worker.status_text({"version_before": "1.0", "version_after": "1.1", "stages": done,
+                                "started_at": 1_700_000_000.0, "finished_at": 1_700_000_120.0}, 0).splitlines()[1]
+    shown_at = [time.strftime("%Y-%m-%d %H:%M", time.localtime(at)) for at in (1_700_000_000, 1_700_000_120)]
+    assert_true(timed == f"  started {shown_at[0]}, finished {shown_at[1]}", timed)
+    recovered = worker.status_text({"version_before": "1.0", "version_after": "1.1", "stages": done, "recovered_at": 1.0,
+                                    "recovery": "Cleanup confirmed."}, 1)
+    assert_true(recovered.startswith("UPDATE FAILED") and "repaired afterwards" in recovered, recovered)
+
+    release = {"installed": "1.0", "latest_public": "1.1", "comparison": "newer_public_release"}
+    with patch.object(metadata, "check_release", return_value=release):
+        for stream, argv, is_text in ((_Terminal(), [], True), (_Terminal(), ["--json"], False), (io.StringIO(), [], False)):
+            with redirect_stdout(stream):
+                assert_true(self_update.main(["--check", *argv]) == 0, "query completes")
+            shown = stream.getvalue()
+            assert_true("Run: exoma update" in shown if is_text else json.loads(shown) == release, shown)
+    errors = io.StringIO()
+    with patch.object(self_update, "_update", return_value=1), redirect_stdout(_Terminal()), redirect_stderr(errors):
+        assert_true(self_update.main([]) == 1 and "UPDATE NOT STARTED" in errors.getvalue(), "a refusal says nothing changed")
+
+    with tempfile.TemporaryDirectory(prefix="exoma-follow-") as tmp:
+        operation = Path(tmp) / ("c" * 32)
+        operation.mkdir()
+        worker.atomic_json(operation / "request.json", {"installation_key": "k"})
+        worker.atomic_json(operation / "state.json", {
+            "schema_version": worker.SCHEMA, "operation_id": operation.name, "installation_key": "k", "phase": "succeeded",
+            "stages": done, "version_before": "1.0", "version_after": "1.1"})
+        follow = [sys.executable, "-I", "-S", "-B", worker.__file__, "--follow"]
+        result = subprocess.run([*follow, str(operation)], capture_output=True, text=True, timeout=30, **no_console())
+        assert_true(result.returncode == 0 and "UPDATE SUCCEEDED  1.0 -> 1.1" in result.stdout
+                    and result.stdout.startswith("  Update the package ...\n"), result.stdout + result.stderr)
+        cancel = [*follow[:-1], "--cancel", str(operation)]
+        ended = subprocess.run(cancel, capture_output=True, text=True, timeout=30, **no_console())
+        assert_true(ended.returncode == 0 and "No running update" in ended.stdout and not (operation / "cancel.json").exists(),
+                    "an ended update is not cancelled")
+        worker.atomic_json(operation / "request.json", {"installation_key": "k", "token": "t"})
+        with patch.object(worker, "outcome", return_value=({}, 3)):
+            assert_true("Cancel requested" in worker.cancel_text(operation)
+                        and worker.read_json(operation / "cancel.json")["token"] == "t", "a running one is asked to stop")
+        api = MagicMock()
+        api.user.return_value = "fixture-user"
+        folder = Path(tmp) / worker.installation_key(sys.prefix, "fixture-user")
+        folder.mkdir()
+        worker.atomic_json(folder / "latest.json", {"operation_id": operation.name})
+        for refusal, notice in ((None, "last update that was started"),
+                                ({"refused_at": "2027-01-01T00:00:00Z", "reason": "busy"}, "A later attempt was refused:")):
+            out = _Terminal()
+            with patch.object(self_update, "_update_root", return_value=Path(tmp)), patch.object(worker, "platform_api", return_value=api), \
+                 patch.object(self_update, "_last_refusal", return_value=refusal), \
+                 patch.object(worker, "outcome", return_value=({"version_before": "1.0", "version_after": "1.1", "stages": done}, 0)), \
+                 redirect_stdout(out):
+                assert_true(self_update.main(["--status"]) == 0, "status keeps its exit code")
+            assert_true(notice in out.getvalue(), out.getvalue())
+        lost = subprocess.run([*follow, str(operation) + "x"], capture_output=True, text=True, timeout=30, **no_console())
+        assert_true(lost.returncode == 4 and "exoma update --status" in lost.stdout and not lost.stderr,
+                    "a reader that cannot read says where the result is")
+    with patch.object(self_update.subprocess, "Popen", side_effect=OSError("no")), \
+         patch.object(self_update.subprocess, "CREATE_NEW_PROCESS_GROUP", 0, create=True):
+        assert_true(not self_update._spawn_follower(MagicMock(in_job=lambda: False), sys.executable, Path("w"), Path(".")),
+                    "a reader that cannot start never fails the accepted update")
+
+
 def _read_handoff_state(root):
     from exoma import _update_worker as worker
 
@@ -1658,6 +1747,23 @@ def _check_handoff_uncertainty():
                 code = self_update._handoff("pip", [sys.executable, "-m", "pip"], root, 1)
             assert_true(spawn.call_args.kwargs["env"]["EXOMA_HOME"] == str(Path("relative-update-home").resolve()),
                         "helper receives one absolute storage interpretation before its cwd changes")
+            if committed:
+                shown = io.StringIO()
+                with patch.object(job_manager, "JobManager", return_value=jobs), \
+                     patch.object(self_update.install_method, "update_descriptor", return_value=descriptor), \
+                     patch.object(worker, "platform_api", return_value=api), patch.object(worker, "callers", return_value=[]), \
+                     patch.object(self_update, "_update_root", return_value=root / "text"), \
+                     patch.object(update_metadata, "distribution_info", return_value={"installed": "fixture-A"}), \
+                     patch.object(self_update, "_receipt_names", return_value=set()), \
+                     patch.object(self_update, "_workspace_root", return_value=None), \
+                     patch.object(self_update.subprocess, "CREATE_NO_WINDOW", 0, create=True), \
+                     patch.object(self_update.subprocess, "CREATE_NEW_PROCESS_GROUP", 0, create=True), \
+                     patch.object(self_update.subprocess, "Popen"), patch.object(self_update, "_wait_for_handshake"), \
+                     redirect_stdout(shown):
+                    assert_true(self_update._handoff("pip", [sys.executable, "-m", "pip"], root, 1, text=True) == 3,
+                                "a terminal gets the same exit code")
+                assert_true("To cancel it, run:\n" in shown.getvalue() and "--cancel" in shown.getvalue()
+                            and "observer_argv" not in shown.getvalue(), shown.getvalue())
             assert_true(code == (4 if committed else 1) and bool(list(state_root.rglob("commit.json"))) == committed,
                         "only an acknowledged READY opens COMMIT publication")
             expected = "handoff outcome unknown" if committed else "refused before package mutation"
@@ -3308,3 +3414,5 @@ def _check_posix_uncertain_installation(root, api, stage):
         assert_true(not claim_path.exists() and not reservation.exists()
                     and worker.read_json(first / "state.json")["cleanup_confirmed"],
                     "confirmed recovery releases only the bound installation and reservation")
+        assert_true(not {"cleanup_error", "recovery_argv"} & worker.read_json(first / "state.json").keys(),
+                    "a recovered update no longer asks for the recovery it had")

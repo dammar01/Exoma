@@ -9,6 +9,7 @@ stayed green while every real CLI invocation printed its JSON and then died on a
 import json
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 from exoma import cli as main
@@ -155,6 +156,7 @@ def _test_cli_script_reaches_its_exit_code() -> None:
         assert_true(verify_ptr["ok"] is True and verify_ptr["meta"]["verdict"] == "fail",
                     f"a verify pointer carries its verdict beside ok: {verify_ptr}")
     _check_doctor_text()
+    _check_upgrade_text()
 
 
 def _check_doctor_text() -> None:
@@ -186,3 +188,63 @@ def _check_doctor_text() -> None:
     assert_true(shown(Terminal()).startswith("NOT_READY  /p"), "a terminal gets text")
     for stream, extra in ((io.StringIO(), ()), (Terminal(), ("--pretty",))):
         assert_true(json.loads(shown(stream, *extra))["meta"]["status"] == "NOT_READY", "a pipe or --pretty gets JSON")
+
+
+def _check_upgrade_text() -> None:
+    import io
+    from unittest.mock import patch
+
+    from exoma.core.runtime.state import ensure_workflow_workspace
+    from exoma.core.runtime.upgrade import upgrade_text, upgrade_workflow_workspace
+
+    with tempfile.TemporaryDirectory(prefix="exoma-upgrade-text-") as tmp:
+        root = Path(tmp).resolve()
+        ensure_workflow_workspace(root)
+        config = root / ".workflow" / "config.json"
+        stored = json.loads(config.read_text(encoding="utf-8"))
+        current = stored["runtime"]["tool_version"]
+        stored["runtime"]["tool_version"] = "0.0.1"
+        config.write_text(json.dumps(stored), encoding="utf-8")
+        (root / ".workflow" / "run.sh").write_text("old", encoding="utf-8")
+        meta = upgrade_workflow_workspace(root)
+        assert_true({"key": "runtime.tool_version", "before": "0.0.1", "after": current} in meta["config_changes"],
+                    f"each changed key carries both values: {meta['config_changes']}")
+        text = upgrade_text({"ok": True, "content": "x", "meta": meta})
+        assert_true(text.startswith(f"UPGRADED  {root}\n") and f"  Tool     0.0.1   {current}\n" in text
+                    and f"  - config.json runtime.tool_version: 0.0.1 -> {current}\n" in text
+                    and "  - .workflow/run.sh rewritten\n" in text, text)
+        again = upgrade_workflow_workspace(root)
+        text = upgrade_text({"ok": True, "content": "x", "meta": again})
+        assert_true(again["config_changes"] == [] and text.startswith("ALREADY UP TO DATE") and "Changed\n" not in text
+                    and "  - config.json\n  - runner scripts\n" in text, text)
+        quiet = {**again, "opencode_keys_added": ["effort"], "provider_migration": {
+            "provider_config": {"file": "x", "keys": [], "status": "legacy_discarded"}, "sessions": {"migrated": 2}},
+            "project_opencode": {"status": "unchanged", "warnings": ["your loose rule was replaced"]}}
+        text = upgrade_text({"ok": True, "content": "x", "meta": quiet})
+        assert_true(text.startswith("UPGRADED") and "second_agent.json new settings at their defaults: effort\n" in text
+                    and "old provider config removed" in text and "2 stored session(s)" in text
+                    and "  - your loose rule was replaced\n" in text, f"no write and no warning stays unsaid: {text}")
+        created = upgrade_text({"ok": True, "content": "x", "meta": {**again, "opencode_keys_added": ["(created)"],
+            "provider_migration": {"provider_config": {"file": "old.json", "keys": [], "status": "unreadable"}},
+            "project_opencode": {"status": "not_enforceable", "warnings": ["always the same", "effort is ignored"],
+                                 "workspace_warnings": ["effort is ignored"]}}})
+        assert_true("  - second_agent.json created\n" in created and "left as it is: old.json" in created
+                    and "exoma doctor\n  - effort is ignored\n" in created and "always the same" not in created, created)
+    failed = {"ok": False, "content": "1 job still running", "meta": {"project_root": "/p", "next_action": "Wait for it."}}
+
+    class Terminal(io.StringIO):
+        def isatty(self) -> bool:
+            return True
+
+    def shown(stream, *extra: str) -> str:
+        with patch.object(main, "run", return_value=failed), patch.object(sys, "stdout", stream):
+            try:
+                main.main(["upgrade", *extra])
+            except SystemExit as exc:
+                assert_true(exc.code == 1, f"a refused upgrade exits 1, got {exc.code}")
+        return stream.getvalue()
+
+    assert_true(shown(Terminal()) == "UPGRADE FAILED  /p\n\nReason\n  1 job still running\n\nNext\n  Wait for it.\n",
+                "a terminal gets the reason and the next step")
+    for stream, extra in ((io.StringIO(), ()), (Terminal(), ("--pretty",))):
+        assert_true(json.loads(shown(stream, *extra))["content"] == "1 job still running", "a pipe or --pretty gets JSON")

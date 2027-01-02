@@ -214,9 +214,12 @@ fresh-target import/version probe, install, check, and terminal journal. The upd
 spans cwd and storage overrides. New delegated jobs are refused while update admission is
 reserved; the owning installer can refresh its workspace without blocking itself.
 
+In a terminal the result is printed when the update ends, possibly after the shell prompt is back;
+`exoma update --status` prints it again. The command to cancel is printed when the update starts. A pipe, a script or `--json` gets JSON.
+
 Launch exit **3 means accepted/running, not complete**, with an operation ID and
 `completed:false`. This replaces both Windows acceptance-0 and POSIX synchronous update.
-Use the printed `observer_argv` with its external runtime and copied snapshot to wait
+Use `observer_argv` from the JSON output with its external runtime and copied snapshot to wait
 for completion without reopening the target executable. `cancel_argv` records an explicit
 cancellation request; interrupting observation merely stops observing. Terminal observer
 codes are 0 succeeded, 1 failed, 4 unknown, and 130 confirmed cancellation; arguments use 2.

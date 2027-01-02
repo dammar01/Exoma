@@ -25,6 +25,8 @@ SCHEMA = 1
 HANDSHAKE_SECONDS = 15
 CALLER_SECONDS = 60
 TERMINAL = {"succeeded", "failed", "interrupted"}
+STAGE_LABELS = {"package": "Update the package", "probe": "Start the new version",
+                "install": "Refresh global files and workspace", "check": "Check the installation"}
 GUARDIAN_RECEIPT_BYTES = 7168
 DIAGNOSTIC_PIDS = 8
 DIAGNOSTIC_RECORDS = 32
@@ -1281,12 +1283,102 @@ def outcome(operation, expected_key=None):
     return {**state, "completed": code in {0, 1, 130}, "exit_code": code}, code
 
 
+def status_text(state, code, logs=None):
+    """An update's state as a person reads it. Lives here: the observer runs this file alone."""
+    before, after = state.get("version_before") or "unknown", state.get("version_after")
+    stages = state.get("stages") or {}
+    title = {0: "UPDATE SUCCEEDED", 1: "UPDATE FAILED", 3: "UPDATE RUNNING", 130: "UPDATE CANCELLED"}.get(
+        code, "UPDATE RESULT UNKNOWN")
+    if after and after != before:
+        version = f"{before} -> {after}"
+    elif after:
+        version = f"{after} (version unchanged: the package manager found nothing newer)"
+    elif code == 3:
+        version = f"from {before}"
+    else:
+        version = f"{before} -> not confirmed" if "package" in stages else f"{before} (package unchanged)"
+    times = [f"{word} {time.strftime('%Y-%m-%d %H:%M', time.localtime(state[key]))}"
+             for word, key in (("started", "started_at"), ("finished", "finished_at"))
+             if isinstance(state.get(key), (int, float))]
+    lines = [f"{title}  {version}", *([f"  {', '.join(times)}"] if times else []), ""]
+    for name in ("package", "probe", "install", "check"):
+        exit_code = stages.get(name, {}).get("exit_code")
+        if name not in stages:
+            word = "waiting" if code == 3 else "not run"
+        elif exit_code is None:
+            word = "running" if code == 3 else "did not finish"
+        else:
+            word = "ok" if exit_code == 0 else f"failed (exit {exit_code})"
+        lines.append(f"  {name:8} {STAGE_LABELS[name]:36} {word}")
+    if code in (0, 3):
+        return "\n".join(lines) + "\n"
+    reason = state.get("cleanup_error") or state.get("error") or (
+        "the update could not confirm its own cleanup; that was repaired afterwards" if state.get("recovered_at") else None)
+    if reason:
+        lines += ["", "Reason", f"  {reason}"]
+    steps = [state["recovery"]] if state.get("recovery") else []
+    for item in state.get("new_install_receipts") or []:
+        steps.append("To undo the global files this update wrote: " + " ".join(item["rollback_argv"]))
+    for key, label in (("workspace_recovery_argv", "To refresh the workspace: "), ("recovery_argv", "To release the update lock: ")):
+        if state.get(key):
+            steps.append(label + subprocess.list2cmdline(state[key]))
+    if steps:
+        lines += ["", "Next", *(f"  {number}. {step}" for number, step in enumerate(steps, 1))]
+    if logs:
+        lines += ["", f"Logs: {logs}"]
+    return "\n".join(lines) + "\n"
+
+
+def follow(operation):
+    """Print an update's steps and its result to the terminal the launcher left behind.
+
+    Read only. Windows can refuse a read while the state file is being replaced, so a few
+    failed reads in a row are not yet an answer.
+    """
+    operation = Path(operation).resolve()
+    key = read_json(operation / "request.json")["installation_key"]
+    seen, failures = set(), 0
+    while True:
+        try:
+            state, code = outcome(operation, key)
+        except OSError:
+            failures += 1
+            if failures > 25:
+                raise
+            time.sleep(0.2)
+            continue
+        failures = 0
+        for name in state.get("stages") or {}:
+            if name not in seen:
+                seen.add(name)
+                print(f"  {STAGE_LABELS[name]} ...", flush=True)
+        if code != 3:
+            print("\n" + status_text(state, code, operation), flush=True)
+            return code
+        time.sleep(0.2)
+
+
+def request_cancel(operation, token):
+    atomic_json(Path(operation) / "cancel.json", {"token": token, "source": "explicit_observer", "at": time.time()})
+
+
+def cancel_text(operation):
+    """Ask a running update to stop, and say whether there was one to ask."""
+    operation = Path(operation).resolve()
+    request = read_json(operation / "request.json")
+    _state, code = outcome(operation, request["installation_key"])
+    if code != 3:
+        return "No running update to cancel. For its result run: exoma update --status"
+    request_cancel(operation, request["token"])
+    return "Cancel requested. For the result run: exoma update --status"
+
+
 def observe(operation, wait=False, cancel=False):
     """Read a copied operation without importing/restarting the target installation."""
     operation = Path(operation).resolve()
     request = read_json(operation / "request.json")
     if cancel:
-        atomic_json(operation / "cancel.json", {"token": request["token"], "source": "explicit_observer", "at": time.time()})
+        request_cancel(operation, request["token"])
     while True:
         state, code = outcome(operation, request["installation_key"])
         if not wait or code != 3:
@@ -1698,6 +1790,9 @@ def recover_posix(operation):
         lock.claim = claim
         lock.confirm_cleanup()
         state = read_json(operation / "state.json")
+        # Both describe the cleanup this call has just confirmed.
+        state.pop("cleanup_error", None)
+        state.pop("recovery_argv", None)
         state.update(phase="failed", completed=True, cleanup_confirmed=True,
                      recovered_at=time.time(), recovery="Cleanup confirmed; inspect stage outcomes before repair.")
         atomic_json(operation / "state.json", state)
@@ -1717,6 +1812,19 @@ if __name__ == "__main__":
             raise SystemExit("stage not admitted")
         argv = json.loads(sys.argv[2])
         os.execvpe(argv[0], argv, os.environ)
+    if sys.argv[1:2] == ["--follow"]:
+        try:
+            raise SystemExit(follow(sys.argv[2]))
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            print(f"Cannot follow the update ({exc}). Run: exoma update --status", flush=True)
+            raise SystemExit(4)
+    if sys.argv[1:2] == ["--cancel"]:
+        try:
+            print(cancel_text(sys.argv[2]))
+            raise SystemExit(0)
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            print(f"Cannot cancel the update ({exc}). Run: exoma update --status")
+            raise SystemExit(4)
     if sys.argv[1:2] == ["--observe"]:
         try:
             code = observe(sys.argv[2], wait="--wait" in sys.argv[3:], cancel="--cancel" in sys.argv[3:])
